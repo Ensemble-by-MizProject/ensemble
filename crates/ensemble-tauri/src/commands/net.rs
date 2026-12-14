@@ -1033,14 +1033,18 @@ pub async fn ao3_webview_reload(app: AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+pub(crate) fn close_ao3_webview_if_open(app: &AppHandle) {
+    if let Some(win) = app.get_window(AO3_WINDOW_LABEL) {
+        let _ = win.close();
+    }
+}
+
 #[tauri::command]
 pub async fn ao3_webview_close(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<Ao3WebviewStatusDto> {
-    if let Some(win) = app.get_window(AO3_WINDOW_LABEL) {
-        let _ = win.close();
-    }
+    close_ao3_webview_if_open(&app);
     let dto = {
         let mut guard = state.ao3_webview.lock();
         guard.is_open = false;

@@ -156,6 +156,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(app_state)
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                commands::net::close_ao3_webview_if_open(window.app_handle());
+            }
+        })
         .setup(move |app| {
             let app_handle = app.handle().clone();
 

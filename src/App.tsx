@@ -602,7 +602,7 @@ export function App() {
             allowWindowCloseRef.current = true;
             if (isTauriRuntime()) {
               const win = getCurrentWindow();
-              await win.destroy().catch(() => win.close());
+              await win.close().catch(() => win.destroy());
             }
             return;
           }
