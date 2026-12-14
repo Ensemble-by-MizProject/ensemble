@@ -227,21 +227,8 @@ pub async fn serve_ipc(
     use ensemble_core::fs_secure::win_acl::OwnerOnlySecurityDescriptor;
     use tokio::net::windows::named_pipe::ServerOptions;
 
-    let sd = OwnerOnlySecurityDescriptor::new().map_err(|e| {
-        let msg = format!("Failed to construct owner-only pipe DACL: {}", e);
-        msg
-    });
-    let sd = match sd {
-        Ok(sd) => sd,
-        Err(msg) => {
-            if let Some(tx) = ready_tx {
-                let _ = tx.send(Err(msg.clone()));
-            }
-            return Err(msg);
-        }
-    };
-
     let create_pipe = |first: bool| -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+        let sd = OwnerOnlySecurityDescriptor::new()?;
         let mut sa = sd.security_attributes();
         let mut opts = ServerOptions::new();
         opts.reject_remote_clients(true);
@@ -251,7 +238,7 @@ pub async fn serve_ipc(
         unsafe {
             opts.create_with_security_attributes_raw(
                 &ipc_path,
-                (&mut sa as *mut _).cast::<std::ffi::c_void>(),
+                std::ptr::addr_of_mut!(sa).cast::<std::ffi::c_void>(),
             )
         }
     };

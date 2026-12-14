@@ -143,6 +143,12 @@ pub mod win_acl {
         sd: PSECURITY_DESCRIPTOR,
     }
 
+    // SAFETY: The self-relative security descriptor returned by
+    // ConvertStringSecurityDescriptorToSecurityDescriptorW is immutable after allocation
+    // and exclusively freed with LocalFree in Drop.
+    unsafe impl Send for OwnerOnlySecurityDescriptor {}
+    unsafe impl Sync for OwnerOnlySecurityDescriptor {}
+
     impl OwnerOnlySecurityDescriptor {
         pub fn new() -> std::io::Result<Self> {
             let sddl = owner_only_sddl(false)?;

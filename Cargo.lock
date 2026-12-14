@@ -1238,7 +1238,6 @@ dependencies = [
  "tower",
  "url",
  "uuid",
- "windows-sys 0.52.0",
 ]
 
 [[package]]
