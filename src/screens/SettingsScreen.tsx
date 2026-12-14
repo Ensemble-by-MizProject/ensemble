@@ -955,8 +955,9 @@ export function SettingsScreen({
                       Bundled Agentic Skills (Offline) &amp; AGY Wrapper (Coming Soon)
                     </div>
                     <p className="settings-security-well__desc">
-                      Install MCP Client Config extracts 11 focused co-authoring skills locally (
+                      Install MCP Client Config extracts 12 focused co-authoring skills locally (
                       <code>ensemble-studio</code>, <code>ensemble-canon-research</code>,{" "}
+                      <code>ensemble-fandom-indexing</code>,{" "}
                       <code>ensemble-crackfic-oneshot</code>,{" "}
                       <code>ensemble-original-worldbuilding</code>,{" "}
                       <code>ensemble-mature-gore</code>,{" "}

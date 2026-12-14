@@ -1651,6 +1651,21 @@ export const api = {
         markdownPreview:
           "# Canon Research, Crossovers & OC Integration\n\nAnchor lore to verified sources and distinguish [Verified Canon] from [AU / Twist Divergence].",
       },
+      {
+        slug: "ensemble-fandom-indexing",
+        uri: "ensemble://guide/fandom-indexing",
+        title: "Mainstream & Niche Fandom Indexing & Lore Dossiers",
+        description:
+          "Structured fandom indexing for mainstream franchises and niche/indie canons: continuity cut-offs, canon-vs-fanon triage, author-led niche intake, provenance tags, and persistent fandom_index.md + Lore Graph synchronization.",
+        source: "bundled",
+        installedPath: null,
+        byteSize: 3150,
+        lineCount: 44,
+        securityPassed: true,
+        securityFindingsCount: 0,
+        markdownPreview:
+          "# Mainstream & Niche Fandom Indexing\n\nTriage mainstream continuity cut-offs vs niche author-led intake and persist fandom_index.md plus Lore Graph entities.",
+      },
     ];
   },
 

@@ -50,6 +50,15 @@ pub const BUNDLED_SKILLS: &[BundledSkill] = &[
         ),
     },
     BundledSkill {
+        slug: "ensemble-fandom-indexing",
+        uri: "ensemble://guide/fandom-indexing",
+        title: "Mainstream & Niche Fandom Indexing & Lore Dossiers",
+        description: "Structured fandom indexing for mainstream franchises and niche/indie canons: continuity cut-offs, canon-vs-fanon triage, author-led niche intake, provenance tags, and persistent fandom_index.md + Lore Graph synchronization.",
+        markdown: include_str!(
+            "../../../resources/agent-kit/skills/ensemble-fandom-indexing/SKILL.md"
+        ),
+    },
+    BundledSkill {
         slug: "ensemble-crackfic-oneshot",
         uri: "ensemble://guide/crackfic-oneshot",
         title: "Unhinged Comedy & Oneshot Stupidity Craft",
@@ -311,7 +320,7 @@ fn bounded_preview(raw: &str) -> String {
     raw[..end].to_string()
 }
 
-/// Lists all 11 bundled offline skills followed by validated user-imported
+/// Lists all bundled offline skills followed by validated user-imported
 /// local skills found under `local_skills_root`.
 pub fn list_available_skills(local_skills_root: &Path) -> Vec<InstalledSkillInfo> {
     let mut skills = Vec::with_capacity(BUNDLED_SKILLS.len() + 8);

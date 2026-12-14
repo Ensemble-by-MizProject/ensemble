@@ -240,7 +240,7 @@ export function MarketplaceScreen({
                 </h2>
                 <p className="marketplace-coming-soon__desc">
                   Curated online fanfiction writing skills and author reviews are coming soon.
-                  Meanwhile, Ensemble bundles 11 offline co-authoring skills locally and validates
+                  Meanwhile, Ensemble bundles 12 offline co-authoring skills locally and validates
                   custom <code>SKILL.md</code> imports in Skills.
                 </p>
                 <div className="marketplace-coming-soon__actions">
