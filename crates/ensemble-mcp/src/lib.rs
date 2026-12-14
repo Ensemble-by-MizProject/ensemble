@@ -29,7 +29,8 @@ pub use skill_security::{
     MAX_SKILL_BYTES,
 };
 pub use skills_bundle::{
-    compiled_legacy_guide_markdown, extract_skills_to_root, BundledSkill, BUNDLED_SKILLS,
+    compiled_legacy_guide_markdown, extract_skills_to_root, list_available_skills,
+    uninstall_local_skill, BundledSkill, InstalledSkillInfo, BUNDLED_SKILLS,
 };
 pub use tools::{all_tool_definitions, get_mcp_all_tool_definitions};
 pub use transport::ipc::default_ipc_path;

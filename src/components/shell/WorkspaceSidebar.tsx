@@ -5,7 +5,14 @@ import { Icon } from "../ui/Icon";
 import { PopoverMenu, type PopoverMenuItem } from "../ui/PopoverMenu";
 import { EmptyStateCard, LoadingStateCard } from "../ui/StateCards";
 
-export type WorkspaceDestination = "chapters" | "lore" | "snapshots" | "plugins" | "settings";
+export type WorkspaceDestination =
+  | "chapters"
+  | "lore"
+  | "snapshots"
+  | "plugins"
+  | "skills"
+  | "marketplace"
+  | "settings";
 
 export interface WorkspaceSidebarProps {
   collapsed: boolean;
@@ -56,7 +63,9 @@ const DESTINATION_ITEMS: DestinationItem[] = [
   { id: "chapters", label: "Chapters", icon: "view_list" },
   { id: "lore", label: "Lore & Notes", icon: "account_tree" },
   { id: "snapshots", label: "Snapshots", icon: "history" },
-  { id: "plugins", label: "Manage Plugins", icon: "extension" },
+  { id: "plugins", label: "Plugins", icon: "extension" },
+  { id: "skills", label: "Skills", icon: "menu_book" },
+  { id: "marketplace", label: "Marketplace", icon: "storefront" },
   { id: "settings", label: "Settings", icon: "tune", shortcut: "Ctrl+," },
 ];
 

@@ -31,7 +31,7 @@ import { SplitPillButton } from "../components/ui/SplitPillButton";
 import { SwitchControl } from "../components/ui/SwitchControl";
 import "../styles/plugins.css";
 
-export type PluginsScreenTab = "marketplace" | "samples" | "installed" | "security";
+export type PluginsScreenTab = "installed" | "samples" | "security";
 
 type CategoryFilter = "All Samples" | "Formatting" | "AO3 Export" | "Lore & Notes" | "Work Skins";
 
@@ -53,6 +53,7 @@ export interface PluginsScreenProps {
   onTogglePinPlugin?: (pluginId: string) => void;
   onPluginsChanged?: (plugins: PluginInfoDto[]) => void;
   onWorkspaceUpdated?: () => void;
+  onOpenMarketplace?: () => void;
   onNotify?: (message: string, tone?: "info" | "success" | "warning" | "danger") => void;
   onOpenPluginWindow?: (windowData: PluginWindowDescriptorDto) => void;
 }
@@ -113,6 +114,7 @@ export function PluginsScreen({
   onTogglePinPlugin,
   onPluginsChanged,
   onWorkspaceUpdated,
+  onOpenMarketplace,
   onNotify,
   onOpenPluginWindow,
 }: PluginsScreenProps) {
@@ -551,7 +553,6 @@ export function PluginsScreen({
   const tabs: { id: PluginsScreenTab; label: string; icon: string }[] = [
     { id: "installed", label: `Installed (${plugins.length})`, icon: "extension" },
     { id: "samples", label: `Samples (${catalog.length})`, icon: "science" },
-    { id: "marketplace", label: "Marketplace", icon: "storefront" },
     { id: "security", label: "Security & Permissions", icon: "verified_user" },
   ];
 
@@ -572,7 +573,7 @@ export function PluginsScreen({
   };
 
   return (
-    <section className="plugins-screen" aria-label="Plugins and Marketplace">
+    <section className="plugins-screen" aria-label="Plugins">
       <header className="plugins-header">
         <div className="plugins-header__top">
           <div className="plugins-header__title-row">
@@ -587,9 +588,9 @@ export function PluginsScreen({
               </Button>
             )}
             <div className="plugins-header__heading-group">
-              <h1 className="plugins-header__title">Plugins & Marketplace</h1>
+              <h1 className="plugins-header__title">Plugins</h1>
               <p className="plugins-header__subtitle">
-                Installed .er extensions, bundled samples, and sandbox permissions
+                Installed .er extensions, bundled samples, and AST sandbox permissions
               </p>
             </div>
           </div>
@@ -605,6 +606,17 @@ export function PluginsScreen({
                     : "Refreshing..."
                 }
               />
+            )}
+
+            {onOpenMarketplace && (
+              <Button
+                variant="outlined"
+                size="sm"
+                icon="storefront"
+                onClick={onOpenMarketplace}
+              >
+                Marketplace
+              </Button>
             )}
 
             <ContextualPillPopover
@@ -708,31 +720,29 @@ export function PluginsScreen({
             })}
           </div>
 
-          {activeTab !== "marketplace" && (
-            <div className="plugins-search">
-              <label htmlFor={searchInputId} className="sr-only">
-                Filter plugins
-              </label>
-              <Icon name="search" size={16} className="plugins-search__icon" />
-              <input
-                id={searchInputId}
-                type="search"
-                className="plugins-search__input"
-                placeholder={activeTab === "samples" ? "Filter samples..." : "Filter plugins..."}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+          <div className="plugins-search">
+            <label htmlFor={searchInputId} className="sr-only">
+              Filter plugins
+            </label>
+            <Icon name="search" size={16} className="plugins-search__icon" />
+            <input
+              id={searchInputId}
+              type="search"
+              className="plugins-search__input"
+              placeholder={activeTab === "samples" ? "Filter samples..." : "Filter plugins..."}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <Button
+                variant="icon"
+                size="sm"
+                icon="close"
+                aria-label="Clear plugin filter"
+                onClick={() => setSearchQuery("")}
               />
-              {searchQuery && (
-                <Button
-                  variant="icon"
-                  size="sm"
-                  icon="close"
-                  aria-label="Clear plugin filter"
-                  onClick={() => setSearchQuery("")}
-                />
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </header>
 
@@ -780,55 +790,6 @@ export function PluginsScreen({
             />
           ) : (
             <>
-              {activeTab === "marketplace" && (
-                <div
-                  id="plugins-panel-marketplace"
-                  role="tabpanel"
-                  aria-labelledby="plugins-tab-marketplace"
-                  className="plugins-panel"
-                >
-                  <div className="marketplace-coming-soon">
-                    <div className="marketplace-coming-soon__icon" aria-hidden="true">
-                      <Icon name="storefront" size={32} />
-                    </div>
-                    <h2 className="marketplace-coming-soon__title">
-                      Plugin Marketplace: Coming soon
-                    </h2>
-                    <p className="marketplace-coming-soon__desc">
-                      The curated online extension directory is still under construction. You can try
-                      the bundled <code>.er</code> extensions in Samples or load your own local{" "}
-                      <code>.er</code> script right now.
-                    </p>
-                    <div className="marketplace-coming-soon__actions">
-                      <Button
-                        variant="primary"
-                        size="md"
-                        icon="science"
-                        onClick={() => setActiveTab("samples")}
-                      >
-                        Browse Samples ({catalog.length})
-                      </Button>
-                      <Button
-                        variant="tonal"
-                        size="md"
-                        icon="upload_file"
-                        onClick={() => void handleInstallLocal()}
-                      >
-                        Install Local .er File
-                      </Button>
-                      <Button
-                        variant="text"
-                        size="md"
-                        icon="link"
-                        onClick={handleOpenRepoConfig}
-                      >
-                        Configure Repo URL
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
               {activeTab === "samples" && (
                 <div
                   id="plugins-panel-samples"

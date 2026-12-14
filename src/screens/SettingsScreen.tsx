@@ -29,6 +29,7 @@ export interface SettingsScreenProps {
   onInstallMcpConfigs: () => void;
   onCopyMcpEndpoint: () => void;
   onOpenPlugins?: () => void;
+  onOpenSkills?: () => void;
   onOpenMarketplace?: () => void;
   showHeaderBack?: boolean;
 }
@@ -219,6 +220,7 @@ export function SettingsScreen({
   onInstallMcpConfigs,
   onCopyMcpEndpoint,
   onOpenPlugins,
+  onOpenSkills,
   onOpenMarketplace,
   showHeaderBack = true,
 }: SettingsScreenProps) {
@@ -931,6 +933,11 @@ export function SettingsScreen({
                   <Button variant="tonal" icon="hub" onClick={onInstallMcpConfigs}>
                     Install MCP Client Config
                   </Button>
+                  {onOpenSkills && (
+                    <Button variant="outlined" icon="menu_book" onClick={onOpenSkills}>
+                      Manage Agent Skills
+                    </Button>
+                  )}
                   {mcpStatus.activeGrants.length > 0 && (
                     <Button variant="outlined" icon="block" onClick={onRevokeAllMcpGrants}>
                       Revoke grants ({mcpStatus.activeGrants.length})
@@ -1007,8 +1014,8 @@ export function SettingsScreen({
                       </Button>
                     )}
                     {onOpenMarketplace && (
-                      <Button variant="outlined" icon="science" onClick={onOpenMarketplace}>
-                        Browse Sample Plugins
+                      <Button variant="outlined" icon="storefront" onClick={onOpenMarketplace}>
+                        Open Marketplace
                       </Button>
                     )}
                   </div>

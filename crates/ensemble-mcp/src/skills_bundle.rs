@@ -1,5 +1,22 @@
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledSkillInfo {
+    pub slug: String,
+    pub uri: Option<String>,
+    pub title: String,
+    pub description: String,
+    pub source: String,
+    pub installed_path: Option<String>,
+    pub byte_size: usize,
+    pub line_count: usize,
+    pub security_passed: bool,
+    pub security_findings_count: usize,
+    pub markdown_preview: String,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct BundledSkill {
@@ -217,4 +234,208 @@ fn strip_frontmatter(raw: &str) -> &str {
         }
     }
     raw
+}
+
+fn parse_skill_frontmatter_and_heading(raw: &str, fallback_slug: &str) -> (String, String) {
+    let mut title = String::new();
+    let mut description = String::new();
+    let trimmed = raw.trim_start();
+
+    let frontmatter_block = trimmed
+        .strip_prefix("---\r\n")
+        .and_then(|rest| rest.find("\r\n---").map(|idx| &rest[..idx]))
+        .or_else(|| {
+            trimmed
+                .strip_prefix("---\n")
+                .and_then(|rest| rest.find("\n---").map(|idx| &rest[..idx]))
+        });
+
+    if let Some(fm) = frontmatter_block {
+        for line in fm.lines() {
+            let clean = line.trim();
+            if let Some(val) = clean.strip_prefix("title:") {
+                title = val.trim().trim_matches('"').trim_matches('\'').to_string();
+            } else if let Some(val) = clean.strip_prefix("name:") {
+                if title.is_empty() {
+                    title = val.trim().trim_matches('"').trim_matches('\'').to_string();
+                }
+            } else if let Some(val) = clean.strip_prefix("description:") {
+                description = val.trim().trim_matches('"').trim_matches('\'').to_string();
+            }
+        }
+    }
+
+    let body = strip_frontmatter(raw);
+    if title.is_empty() {
+        for line in body.lines() {
+            let trimmed_line = line.trim();
+            if let Some(heading) = trimmed_line.strip_prefix("# ") {
+                let clean_heading = heading.trim();
+                if !clean_heading.is_empty() {
+                    title = clean_heading.to_string();
+                    break;
+                }
+            }
+        }
+    }
+    if title.is_empty() {
+        title = fallback_slug.to_string();
+    }
+
+    if description.is_empty() {
+        for line in body.lines() {
+            let trimmed_line = line.trim();
+            if trimmed_line.is_empty()
+                || trimmed_line.starts_with('#')
+                || trimmed_line.starts_with("---")
+            {
+                continue;
+            }
+            description = trimmed_line.chars().take(180).collect();
+            break;
+        }
+    }
+    if description.is_empty() {
+        description = "Local Markdown skill guidance.".to_string();
+    }
+
+    (title, description)
+}
+
+fn bounded_preview(raw: &str) -> String {
+    let max_bytes = crate::skill_security::MAX_SKILL_BYTES.min(raw.len());
+    let mut end = max_bytes;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    raw[..end].to_string()
+}
+
+/// Lists all 11 bundled offline skills followed by validated user-imported
+/// local skills found under `local_skills_root`.
+pub fn list_available_skills(local_skills_root: &Path) -> Vec<InstalledSkillInfo> {
+    let mut skills = Vec::with_capacity(BUNDLED_SKILLS.len() + 8);
+
+    for bundled in BUNDLED_SKILLS {
+        let report =
+            crate::skill_security::validate_skill_markdown("SKILL.md", bundled.markdown);
+        let disk_path = local_skills_root.join(bundled.slug).join("SKILL.md");
+        let installed_path = if disk_path.is_file() {
+            Some(disk_path.to_string_lossy().to_string())
+        } else {
+            None
+        };
+
+        skills.push(InstalledSkillInfo {
+            slug: bundled.slug.to_string(),
+            uri: Some(bundled.uri.to_string()),
+            title: bundled.title.to_string(),
+            description: bundled.description.to_string(),
+            source: "bundled".to_string(),
+            installed_path,
+            byte_size: bundled.markdown.len(),
+            line_count: bundled.markdown.lines().count(),
+            security_passed: report.allowed,
+            security_findings_count: report.findings.len(),
+            markdown_preview: bounded_preview(bundled.markdown),
+        });
+    }
+
+    let mut local_entries = Vec::new();
+    if let Ok(read_dir) = fs::read_dir(local_skills_root) {
+        for entry in read_dir.flatten() {
+            let entry_path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&entry_path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                continue;
+            }
+            let Some(slug) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if BUNDLED_SKILLS.iter().any(|b| b.slug == slug) {
+                continue;
+            }
+            if crate::skill_security::validate_skill_slug(&slug).is_err() {
+                continue;
+            }
+            let skill_file = entry_path.join("SKILL.md");
+            let Ok(file_meta) = fs::symlink_metadata(&skill_file) else {
+                continue;
+            };
+            if file_meta.file_type().is_symlink() || !file_meta.is_file() {
+                continue;
+            }
+
+            let Ok(report) = crate::skill_security::inspect_skill_file(&skill_file) else {
+                continue;
+            };
+            let raw_text = if file_meta.len() <= crate::skill_security::MAX_SKILL_BYTES as u64 {
+                fs::read_to_string(&skill_file).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let (title, description) = if report.allowed && !raw_text.is_empty() {
+                parse_skill_frontmatter_and_heading(&raw_text, &slug)
+            } else if !report.allowed {
+                (
+                    slug.clone(),
+                    "Blocked by Ensemble static security check. Review or remove this file."
+                        .to_string(),
+                )
+            } else {
+                (slug.clone(), "Local Markdown skill file.".to_string())
+            };
+
+            let preview = if report.allowed {
+                bounded_preview(&raw_text)
+            } else {
+                format!(
+                    "# Security Check Blocked Preview\n\n{}\n",
+                    report.summary
+                )
+            };
+
+            local_entries.push(InstalledSkillInfo {
+                slug,
+                uri: None,
+                title,
+                description,
+                source: "local".to_string(),
+                installed_path: Some(skill_file.to_string_lossy().to_string()),
+                byte_size: report.byte_size,
+                line_count: report.line_count,
+                security_passed: report.allowed,
+                security_findings_count: report.findings.len(),
+                markdown_preview: preview,
+            });
+        }
+    }
+
+    local_entries.sort_by(|a, b| a.slug.cmp(&b.slug));
+    skills.extend(local_entries);
+    skills
+}
+
+/// Deletes a user-imported local skill directory under `local_skills_root`.
+/// Bundled offline skills are built-in and cannot be removed.
+pub fn uninstall_local_skill(local_skills_root: &Path, slug: &str) -> Result<(), String> {
+    let clean_slug = crate::skill_security::validate_skill_slug(slug)?;
+    if BUNDLED_SKILLS.iter().any(|b| b.slug == clean_slug) {
+        return Err("Bundled skills are built into Ensemble and cannot be deleted.".to_string());
+    }
+
+    let target_dir = local_skills_root.join(&clean_slug);
+    let meta = fs::symlink_metadata(&target_dir)
+        .map_err(|_| format!("Local skill '{}' is not installed.", clean_slug))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(format!(
+            "Refusing to remove invalid skill entry '{}'.",
+            clean_slug
+        ));
+    }
+
+    fs::remove_dir_all(&target_dir)
+        .map_err(|e| format!("Failed removing local skill '{}': {}", clean_slug, e))
 }

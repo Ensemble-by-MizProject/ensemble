@@ -93,9 +93,111 @@
 }
 
 .titlebar__menu-anchor,
+.titlebar__signin-anchor,
 .titlebar__theme-anchor {
   position: relative;
   display: inline-flex;
+}
+
+.titlebar__signin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-full);
+  background-color: var(--color-surface-container-high);
+  color: var(--color-text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-fast), border-color var(--motion-fast);
+}
+
+.titlebar__signin-btn:hover,
+.titlebar__signin-btn.is-open {
+  background-color: var(--color-surface-elevated);
+  border-color: var(--color-border-outline);
+}
+
+.titlebar-signin-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 95;
+  width: 288px;
+  padding: 12px;
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elevation-overlay);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.titlebar-signin-popover__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.titlebar-signin-popover__title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-primary);
+}
+
+.titlebar-signin-popover__title {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.titlebar-signin-popover__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent-tonal-bg);
+  color: var(--color-accent-on-tonal);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.titlebar-signin-popover__body {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--color-text-secondary);
+}
+
+.titlebar-signin-popover__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+}
+
+@media (max-width: 1040px) {
+  .titlebar__signin-btn {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .titlebar__signin-label {
+    display: none;
+  }
 }
 
 .titlebar__app-icon {

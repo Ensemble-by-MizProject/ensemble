@@ -4,9 +4,9 @@ use ensemble_core::serializer::ProjectSerializer;
 use ensemble_mcp::transport::ipc::connect_ipc;
 use ensemble_mcp::{
     compiled_legacy_guide_markdown, import_validated_skill, inspect_skill_file,
-    validate_skill_markdown, ApprovalDecision, McpAccessMode, McpAgentInstaller, McpBridge,
-    McpHandler, McpSecurityConfig, McpServer, PendingApprovalRequest, BUNDLED_SKILLS,
-    TEN_MINUTE_GRANT_DURATION,
+    list_available_skills, uninstall_local_skill, validate_skill_markdown, ApprovalDecision,
+    McpAccessMode, McpAgentInstaller, McpBridge, McpHandler, McpSecurityConfig, McpServer,
+    PendingApprovalRequest, BUNDLED_SKILLS, TEN_MINUTE_GRANT_DURATION,
 };
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
@@ -2187,4 +2187,20 @@ fn test_import_validated_skill_enforces_rules_on_disk() {
         fs::read_to_string(&installed_file).expect("read installed"),
         clean_body
     );
+
+    // 4. Listing skills includes all 11 bundled skills + the imported local skill,
+    // and uninstalling removes only local skills while protecting bundled skills.
+    let listed = list_available_skills(&root_dir);
+    assert_eq!(listed.len(), 12);
+    let custom = listed
+        .iter()
+        .find(|s| s.slug == "dialogue-polish")
+        .expect("custom skill listed");
+    assert_eq!(custom.source, "local");
+    assert!(custom.security_passed);
+
+    assert!(uninstall_local_skill(&root_dir, "ensemble-studio").is_err());
+    assert!(uninstall_local_skill(&root_dir, "dialogue-polish").is_ok());
+    assert!(!installed_file.exists());
+    assert_eq!(list_available_skills(&root_dir).len(), 11);
 }

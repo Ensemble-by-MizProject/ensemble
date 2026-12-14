@@ -416,6 +416,20 @@ export interface SkillImportResultDto {
   report: SkillSecurityReportDto;
 }
 
+export interface InstalledSkillInfoDto {
+  slug: string;
+  uri: string | null;
+  title: string;
+  description: string;
+  source: "bundled" | "local";
+  installedPath: string | null;
+  byteSize: number;
+  lineCount: number;
+  securityPassed: boolean;
+  securityFindingsCount: number;
+  markdownPreview: string;
+}
+
 export interface LoreEntityDto {
   id: string;
   name: string;

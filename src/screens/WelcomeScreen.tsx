@@ -17,6 +17,7 @@ export interface WelcomeScreenProps {
   onImportAo3: () => void;
   onOpenSettings: () => void;
   onOpenPlugins: () => void;
+  onOpenSkills: () => void;
   onOpenMarketplace: () => void;
   onOpenHelp: () => void;
 }
@@ -82,6 +83,7 @@ export function WelcomeScreen({
   onImportAo3,
   onOpenSettings,
   onOpenPlugins,
+  onOpenSkills,
   onOpenMarketplace,
   onOpenHelp,
 }: WelcomeScreenProps) {
@@ -300,8 +302,23 @@ export function WelcomeScreen({
                 <span className="welcome-launcher__left">
                   <Icon name="extension" size={18} />
                   <span className="welcome-launcher__text">
-                    <span className="welcome-launcher__label">Plugins & Samples</span>
-                    <span className="welcome-launcher__hint">Manage installed .er tools and bundled samples</span>
+                    <span className="welcome-launcher__label">Plugins</span>
+                    <span className="welcome-launcher__hint">Manage installed .er extensions and samples</span>
+                  </span>
+                </span>
+                <Icon name="chevron_right" size={18} className="welcome-launcher__arrow" />
+              </button>
+
+              <button
+                type="button"
+                className="welcome-launcher welcome-launcher--outlined"
+                onClick={onOpenSkills}
+              >
+                <span className="welcome-launcher__left">
+                  <Icon name="menu_book" size={18} />
+                  <span className="welcome-launcher__text">
+                    <span className="welcome-launcher__label">Skills</span>
+                    <span className="welcome-launcher__hint">Bundled offline guides and local SKILL.md imports</span>
                   </span>
                 </span>
                 <Icon name="chevron_right" size={18} className="welcome-launcher__arrow" />
@@ -315,8 +332,8 @@ export function WelcomeScreen({
                 <span className="welcome-launcher__left">
                   <Icon name="storefront" size={18} />
                   <span className="welcome-launcher__text">
-                    <span className="welcome-launcher__label">Plugin Marketplace</span>
-                    <span className="welcome-launcher__hint">Community registry (Coming soon)</span>
+                    <span className="welcome-launcher__label">Marketplace</span>
+                    <span className="welcome-launcher__hint">Online plugins and skills registry (Coming soon)</span>
                   </span>
                 </span>
                 <Icon name="chevron_right" size={18} className="welcome-launcher__arrow" />

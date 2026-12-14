@@ -1788,3 +1788,184 @@
     margin-left: 0;
   }
 }
+
+/* Skill Security Review Modal & Preview */
+.skill-review-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.skill-review-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.skill-review-verdict.is-passed {
+  background-color: color-mix(in srgb, var(--color-status-success) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-status-success) 40%, transparent);
+  color: var(--color-status-success);
+}
+
+.skill-review-verdict.is-blocked {
+  background-color: color-mix(in srgb, var(--color-status-danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-status-danger) 42%, transparent);
+  color: var(--color-status-danger);
+}
+
+.skill-review-verdict__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--color-text-primary);
+}
+
+.skill-review-verdict__copy strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.skill-review-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.skill-review-findings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.skill-review-findings__heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.skill-review-findings__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.skill-finding-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-container);
+  border: 1px solid color-mix(in srgb, var(--color-status-danger) 35%, transparent);
+}
+
+.skill-finding-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.skill-finding-item__code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-status-danger);
+}
+
+.skill-finding-item__line {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.skill-finding-item__msg {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--color-text-primary);
+}
+
+.skill-finding-item__excerpt {
+  display: block;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  background-color: var(--color-surface-base);
+  border: 1px solid var(--color-border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.skill-slug-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.skill-slug-field__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.skill-slug-field__input {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-outline);
+  background-color: var(--color-surface-base);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.skill-slug-field__input.has-error {
+  border-color: var(--color-status-danger);
+}
+
+.skill-slug-field__hint {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.skill-slug-field__hint code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  background-color: var(--color-surface-container-high);
+  color: var(--color-text-primary);
+}
+
+.skill-preview-markdown {
+  margin: 0;
+  max-height: 440px;
+  overflow: auto;
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-base);
+  border: 1px solid var(--color-border-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 19px;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

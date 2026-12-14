@@ -41,6 +41,8 @@ export interface TitlebarProps {
   onOpenAo3Import?: () => void;
   onOpenLore?: () => void;
   onOpenTaskManager?: () => void;
+  onOpenPlugins?: () => void;
+  onOpenSkills?: () => void;
   onOpenMarketplace?: () => void;
   onOpenSettings: () => void;
   onOpenHelp?: () => void;
@@ -77,6 +79,8 @@ export function Titlebar({
   onOpenAo3Import,
   onOpenLore,
   onOpenTaskManager,
+  onOpenPlugins,
+  onOpenSkills,
   onOpenMarketplace,
   onOpenSettings,
   onOpenHelp,
@@ -84,10 +88,13 @@ export function Titlebar({
 }: TitlebarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
 
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const themeBtnRef = useRef<HTMLButtonElement>(null);
+  const signInBtnRef = useRef<HTMLButtonElement>(null);
+  const signInPopoverRef = useRef<HTMLDivElement>(null);
 
   const inTauri = isTauriRuntime();
 
@@ -123,6 +130,36 @@ export function Titlebar({
       unlisten?.();
     };
   }, [inTauri]);
+
+  useEffect(() => {
+    if (!signInOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (
+        signInPopoverRef.current?.contains(target) ||
+        signInBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setSignInOpen(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSignInOpen(false);
+        signInBtnRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [signInOpen]);
 
   const handleMinimize = () => {
     if (!inTauri) return;
@@ -183,6 +220,7 @@ export function Titlebar({
             aria-expanded={menuOpen}
             onClick={() => {
               setThemeOpen(false);
+              setSignInOpen(false);
               setMenuOpen((prev) => !prev);
             }}
           />
@@ -199,6 +237,8 @@ export function Titlebar({
             onOpenAo3Import={onOpenAo3Import}
             onOpenLore={onOpenLore}
             onOpenTaskManager={onOpenTaskManager}
+            onOpenPlugins={onOpenPlugins}
+            onOpenSkills={onOpenSkills}
             onOpenMarketplace={onOpenMarketplace}
             onOpenSettings={onOpenSettings}
             onOpenHelp={onOpenHelp}
@@ -318,6 +358,74 @@ export function Titlebar({
 
         {rightExtra}
 
+        <div className="titlebar__signin-anchor">
+          {/* TODO: Wire Ensemble account OAuth / GitHub sign-in when Marketplace backend launches */}
+          <button
+            ref={signInBtnRef}
+            type="button"
+            className={`titlebar__signin-btn${signInOpen ? " is-open" : ""}`}
+            aria-label="Sign in (Coming soon)"
+            aria-haspopup="dialog"
+            aria-expanded={signInOpen}
+            title="Sign In (Coming soon)"
+            onClick={() => {
+              setMenuOpen(false);
+              setThemeOpen(false);
+              setSignInOpen((prev) => !prev);
+            }}
+          >
+            <Icon name="account_circle" size={16} />
+            <span className="titlebar__signin-label">Sign In</span>
+          </button>
+
+          {signInOpen && (
+            <div
+              ref={signInPopoverRef}
+              className="titlebar-signin-popover"
+              role="dialog"
+              aria-label="Ensemble Account"
+            >
+              <div className="titlebar-signin-popover__header">
+                <div className="titlebar-signin-popover__title-group">
+                  <Icon name="account_circle" size={18} />
+                  <span className="titlebar-signin-popover__title">Ensemble Account</span>
+                </div>
+                <span className="titlebar-signin-popover__badge">Coming soon</span>
+              </div>
+              <p className="titlebar-signin-popover__body">
+                Account sign-in is coming soon. Drafting, sandboxed plugins, and bundled offline
+                skills work locally without an account. Signing in will later enable Marketplace
+                reviews and replies.
+              </p>
+              <div className="titlebar-signin-popover__actions">
+                {onOpenMarketplace && (
+                  <Button
+                    variant="tonal"
+                    size="sm"
+                    icon="storefront"
+                    onClick={() => {
+                      setSignInOpen(false);
+                      onOpenMarketplace();
+                    }}
+                  >
+                    Open Marketplace
+                  </Button>
+                )}
+                <Button
+                  variant="text"
+                  size="sm"
+                  onClick={() => {
+                    setSignInOpen(false);
+                    signInBtnRef.current?.focus();
+                  }}
+                >
+                  Close
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+
         <div className="titlebar__theme-anchor">
           <Button
             ref={themeBtnRef}
@@ -331,6 +439,7 @@ export function Titlebar({
             aria-expanded={themeOpen}
             onClick={() => {
               setMenuOpen(false);
+              setSignInOpen(false);
               setThemeOpen((prev) => !prev);
             }}
           />

@@ -35,6 +35,8 @@ import { EditorWorkspace } from "./components/editor/EditorWorkspace";
 import { WelcomeScreen } from "./screens/WelcomeScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { PluginsScreen, type PluginsScreenTab } from "./screens/PluginsScreen";
+import { SkillsScreen, type SkillsScreenTab } from "./screens/SkillsScreen";
+import { MarketplaceScreen, type MarketplaceTab } from "./screens/MarketplaceScreen";
 import { LoreScreen } from "./screens/LoreScreen";
 import { ProjectPropertiesModal } from "./components/modals/ProjectPropertiesModal";
 import { SnapshotsModal } from "./components/modals/SnapshotsModal";
@@ -55,7 +57,14 @@ import { UndoToast } from "./components/ui/UndoToast";
 import { ContextMenu, type ContextMenuItem } from "./components/ui/ContextMenu";
 import type { PopoverMenuItem } from "./components/ui/PopoverMenu";
 
-type AppView = "welcome" | "editor" | "settings" | "plugins" | "lore";
+type AppView =
+  | "welcome"
+  | "editor"
+  | "settings"
+  | "plugins"
+  | "skills"
+  | "marketplace"
+  | "lore";
 type PendingUnsavedAction =
   | { kind: Exclude<UnsavedActionKind, "open-recent"> }
   | { kind: "open-recent"; path: string };
@@ -181,6 +190,8 @@ export function App() {
 
   const [view, setView] = useState<AppView>("welcome");
   const [pluginsTab, setPluginsTab] = useState<PluginsScreenTab>("installed");
+  const [skillsTab, setSkillsTab] = useState<SkillsScreenTab>("bundled");
+  const [marketplaceTab, setMarketplaceTab] = useState<MarketplaceTab>("plugins");
   const [activeModal, setActiveModal] = useState<ActiveModal>("none");
   const [openPluginSessions, setOpenPluginSessions] = useState<PluginFloatingSession[]>([]);
   const nextPluginZRef = useRef(20);
@@ -1268,6 +1279,12 @@ export function App() {
       else if (dest === "plugins") {
         setPluginsTab("installed");
         setView("plugins");
+      } else if (dest === "skills") {
+        setSkillsTab("bundled");
+        setView("skills");
+      } else if (dest === "marketplace") {
+        setMarketplaceTab("plugins");
+        setView("marketplace");
       } else if (dest === "settings") setView("settings");
     },
     [],
@@ -1357,12 +1374,20 @@ export function App() {
       ? "lore"
       : view === "plugins"
         ? "plugins"
-        : view === "settings"
-          ? "settings"
-          : "chapters";
+        : view === "skills"
+          ? "skills"
+          : view === "marketplace"
+            ? "marketplace"
+            : view === "settings"
+              ? "settings"
+              : "chapters";
 
   const titlebarBackLabel =
-    view === "settings" || view === "plugins" || view === "lore"
+    view === "settings" ||
+    view === "plugins" ||
+    view === "skills" ||
+    view === "marketplace" ||
+    view === "lore"
       ? workspace.hasProject
         ? "Back to Editor"
         : "Back to Welcome"
@@ -1393,10 +1418,14 @@ export function App() {
             : view === "settings"
               ? "Settings & Preferences"
               : view === "plugins"
-                ? "Plugins & Samples"
-                : view === "lore"
-                  ? "Lore & Notes"
-                  : workspace.activeChapter?.title
+                ? "Plugins"
+                : view === "skills"
+                  ? "Skills"
+                  : view === "marketplace"
+                    ? "Marketplace"
+                    : view === "lore"
+                      ? "Lore & Notes"
+                      : workspace.activeChapter?.title
         }
         hasProject={workspace.hasProject}
         isDirty={Boolean(workspace.metadata?.dirty)}
@@ -1444,9 +1473,17 @@ export function App() {
         onOpenAo3Import={() => setActiveModal("ao3-import")}
         onOpenLore={() => setView("lore")}
         onOpenTaskManager={() => setActiveModal("task-manager")}
-        onOpenMarketplace={() => {
-          setPluginsTab("marketplace");
+        onOpenPlugins={() => {
+          setPluginsTab("installed");
           setView("plugins");
+        }}
+        onOpenSkills={() => {
+          setSkillsTab("bundled");
+          setView("skills");
+        }}
+        onOpenMarketplace={() => {
+          setMarketplaceTab("plugins");
+          setView("marketplace");
         }}
         onOpenSettings={() => setView("settings")}
         onOpenHelp={() => setActiveModal("help")}
@@ -1469,9 +1506,13 @@ export function App() {
               setPluginsTab("installed");
               setView("plugins");
             }}
+            onOpenSkills={() => {
+              setSkillsTab("bundled");
+              setView("skills");
+            }}
             onOpenMarketplace={() => {
-              setPluginsTab("marketplace");
-              setView("plugins");
+              setMarketplaceTab("plugins");
+              setView("marketplace");
             }}
             onOpenHelp={() => setActiveModal("help")}
           />
@@ -1608,9 +1649,13 @@ export function App() {
               setPluginsTab("installed");
               setView("plugins");
             }}
+            onOpenSkills={() => {
+              setSkillsTab("bundled");
+              setView("skills");
+            }}
             onOpenMarketplace={() => {
-              setPluginsTab("samples");
-              setView("plugins");
+              setMarketplaceTab("plugins");
+              setView("marketplace");
             }}
           />
         )}
@@ -1626,9 +1671,42 @@ export function App() {
             onWorkspaceUpdated={() => {
               void api.getWorkspaceState().then((ws) => applyWorkspace(ws, false));
             }}
+            onOpenMarketplace={() => {
+              setMarketplaceTab("plugins");
+              setView("marketplace");
+            }}
             onNotify={(msg, tone) => showToast(msg, tone ?? "info")}
             onOpenPluginWindow={(win) => {
               openOrFocusPluginWindow(win);
+            }}
+          />
+        )}
+
+        {view === "skills" && (
+          <SkillsScreen
+            initialTab={skillsTab}
+            showHeaderBack={false}
+            onBack={() => setView(workspace.hasProject ? "editor" : "welcome")}
+            onOpenMarketplace={() => {
+              setMarketplaceTab("skills");
+              setView("marketplace");
+            }}
+            onNotify={(msg, tone) => showToast(msg, tone ?? "info")}
+          />
+        )}
+
+        {view === "marketplace" && (
+          <MarketplaceScreen
+            initialTab={marketplaceTab}
+            showHeaderBack={false}
+            onBack={() => setView(workspace.hasProject ? "editor" : "welcome")}
+            onOpenPlugins={(tab = "installed") => {
+              setPluginsTab(tab);
+              setView("plugins");
+            }}
+            onOpenSkills={(tab = "bundled") => {
+              setSkillsTab(tab);
+              setView("skills");
             }}
           />
         )}

@@ -1,10 +1,10 @@
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use ensemble_mcp::{
-    import_validated_skill, inspect_skill_file, ActiveGrantInfo, AgentActivityEvent,
-    AgentInstallResult, ApprovalDecision, McpAccessMode, McpAgentInstaller, McpAgentSession,
-    McpSecurityConfig, McpServer, McpTestResult, PendingApprovalRequest, SkillImportResult,
-    SkillSecurityReport,
+    import_validated_skill, inspect_skill_file, list_available_skills, ActiveGrantInfo,
+    AgentActivityEvent, AgentInstallResult, ApprovalDecision, InstalledSkillInfo, McpAccessMode,
+    McpAgentInstaller, McpAgentSession, McpSecurityConfig, McpServer, McpTestResult,
+    PendingApprovalRequest, SkillImportResult, SkillSecurityReport,
 };
 use ensemble_theme::{AppSettings, McpAccessMode as ThemeMcpAccessMode, ThemeManager};
 use serde::{Deserialize, Serialize};
@@ -238,6 +238,18 @@ pub fn import_local_skill(path: String, slug: Option<String>) -> AppResult<Skill
         slug.as_deref(),
     )
     .map_err(AppError::Validation)
+}
+
+#[tauri::command]
+pub fn list_installed_skills() -> AppResult<Vec<InstalledSkillInfo>> {
+    Ok(list_available_skills(&McpAgentInstaller::local_skills_root()))
+}
+
+#[tauri::command]
+pub fn uninstall_local_skill(slug: String) -> AppResult<Vec<InstalledSkillInfo>> {
+    let root = McpAgentInstaller::local_skills_root();
+    ensemble_mcp::uninstall_local_skill(&root, &slug).map_err(AppError::Validation)?;
+    Ok(list_available_skills(&root))
 }
 
 #[tauri::command]

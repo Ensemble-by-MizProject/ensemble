@@ -14,6 +14,8 @@ export interface AppMenuDropdownProps {
   onOpenAo3Import?: () => void;
   onOpenLore?: () => void;
   onOpenTaskManager?: () => void;
+  onOpenPlugins?: () => void;
+  onOpenSkills?: () => void;
   onOpenMarketplace?: () => void;
   onOpenSettings: () => void;
   onOpenHelp?: () => void;
@@ -33,6 +35,8 @@ export function AppMenuDropdown({
   onOpenAo3Import,
   onOpenLore,
   onOpenTaskManager,
+  onOpenPlugins,
+  onOpenSkills,
   onOpenMarketplace,
   onOpenSettings,
   onOpenHelp,
@@ -116,12 +120,32 @@ export function AppMenuDropdown({
           } satisfies PopoverMenuItem,
         ]
       : []),
+    ...(onOpenPlugins
+      ? [
+          {
+            id: "plugins",
+            label: "Plugins",
+            icon: "extension",
+            onSelect: onOpenPlugins,
+          } satisfies PopoverMenuItem,
+        ]
+      : []),
+    ...(onOpenSkills
+      ? [
+          {
+            id: "skills",
+            label: "Skills",
+            icon: "menu_book",
+            onSelect: onOpenSkills,
+          } satisfies PopoverMenuItem,
+        ]
+      : []),
     ...(onOpenMarketplace
       ? [
           {
-            id: "plugins-marketplace",
-            label: "Plugins & Marketplace",
-            icon: "extension",
+            id: "marketplace",
+            label: "Marketplace",
+            icon: "storefront",
             onSelect: onOpenMarketplace,
           } satisfies PopoverMenuItem,
         ]
