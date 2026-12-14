@@ -322,7 +322,7 @@ fn test_project_archive_full_suite() {
             "Primary architect",
         );
         agentic.register_agent_identifier("claude", "anthropic", "reviewer", "Style editor");
-        let encrypted_agentifiers = agentic.export_encrypted_agentifiers(b"");
+        let encrypted_agentifiers = agentic.export_encrypted_agentifiers(b"").unwrap();
         assert!(!encrypted_agentifiers.is_empty());
         let enc_str = String::from_utf8_lossy(&encrypted_agentifiers);
         assert!(enc_str.contains("aes-256-cbc-hmac-sha256"));

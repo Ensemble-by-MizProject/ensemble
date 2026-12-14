@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult};
+use crate::path_guard::validate_plugin_file_path;
 use crate::state::{AppState, PluginWidgetDescriptor, PluginWindowDescriptor};
 use ensemble_core::AppPaths;
 use ensemble_plugin_engine::{
@@ -11,6 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
 const DEFAULT_MARKETPLACE_REPO_URL: &str = "https://plugins.ensemble-ao3.org";
 
@@ -1161,22 +1163,43 @@ pub fn list_installed_plugins(state: State<'_, AppState>) -> AppResult<Vec<Plugi
 }
 
 #[tauri::command]
+pub async fn pick_plugin_file(
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<FilePath>>();
+    app_handle
+        .dialog()
+        .file()
+        .add_filter("Ensemble Plugin (.er)", &["er"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+
+    let selected = rx.await.unwrap_or(None);
+    let path_buf = match selected {
+        Some(FilePath::Path(p)) => p,
+        Some(FilePath::Url(u)) => match u.to_file_path() {
+            Ok(p) => p,
+            Err(_) => return Ok(None),
+        },
+        None => return Ok(None),
+    };
+    state.approved_paths.lock().approve_plugin_file(&path_buf);
+    Ok(Some(path_buf.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
 pub fn inspect_local_plugin(
     path: String,
     state: State<'_, AppState>,
 ) -> AppResult<PluginSecurityReviewDto> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::Validation("Plugin path cannot be empty".to_string()));
-    }
-    let file_path = Path::new(trimmed);
-    if !file_path.is_file() {
-        return Err(AppError::Validation(format!(
-            "Plugin file not found: {}",
-            trimmed
-        )));
-    }
-    let source = fs::read_to_string(file_path)?;
+    let file_path = {
+        let approved = state.approved_paths.lock();
+        validate_plugin_file_path(&path, &approved)?
+    };
+    let source = fs::read_to_string(&file_path)?;
+    let canonical_str = file_path.to_string_lossy().to_string();
     let plugin_id = file_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -1193,7 +1216,7 @@ pub fn inspect_local_plugin(
             source_code: &source,
             source_kind: "local",
             source_label,
-            source_path: trimmed,
+            source_path: &canonical_str,
             name_override: None,
             version_override: None,
             author_override: None,
@@ -1400,26 +1423,19 @@ pub fn install_local_plugin(
     permissions: Option<PluginPermissionsDto>,
     state: State<'_, AppState>,
 ) -> AppResult<Vec<PluginInfoDto>> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::Validation("Plugin path cannot be empty".to_string()));
-    }
-    let file_path = Path::new(trimmed);
-    if !file_path.is_file() {
-        return Err(AppError::Validation(format!(
-            "Plugin file not found: {}",
-            trimmed
-        )));
-    }
+    let file_path = {
+        let approved = state.approved_paths.lock();
+        validate_plugin_file_path(&path, &approved)?
+    };
 
-    let source = fs::read_to_string(file_path)?;
+    let source = fs::read_to_string(&file_path)?;
     let perms_override = permissions.map(|p| {
         let audit = PluginScanner::audit_script(&source);
         sanitize_permissions_against_audit(&audit, p)
     });
 
     let mut pm = state.plugin_manager.lock();
-    pm.load_plugin_from_file_with_permissions(file_path, perms_override)
+    pm.load_plugin_from_file_with_permissions(&file_path, perms_override)
         .map_err(AppError::Plugin)?;
     Ok(collect_installed_plugins(&pm))
 }

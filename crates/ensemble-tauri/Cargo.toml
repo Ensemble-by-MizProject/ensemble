@@ -42,3 +42,4 @@ sysinfo.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 url.workspace = true
+rand.workspace = true

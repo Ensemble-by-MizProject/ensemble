@@ -1806,6 +1806,17 @@ impl PluginSandbox {
                         ));
                     }
 
+                    const MAX_HTTP_REQUEST_BODY_BYTES: usize = 512 * 1024;
+                    if method == "POST" && body.len() > MAX_HTTP_REQUEST_BODY_BYTES {
+                        return Err(ScriptTrap::new(
+                            format!(
+                                "NetworkError: POST request body size ({} bytes) exceeds 512 KiB limit.",
+                                body.len()
+                            ),
+                            0,
+                        ));
+                    }
+
                     PluginLogger::log_event(
                         &lock.plugin_id,
                         "NETWORK",

@@ -79,6 +79,78 @@ fn unescape_quote_entities(text: &str) -> String {
     out
 }
 
+fn decode_basic_html_entities(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let chars: Vec<char> = raw.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '&' {
+            if let Some(rel_semi) = chars[i + 1..].iter().position(|&c| c == ';') {
+                let end = i + 1 + rel_semi;
+                let entity: String = chars[i + 1..end].iter().collect();
+                let decoded = if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+                    u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+                } else if let Some(dec) = entity.strip_prefix('#') {
+                    dec.parse::<u32>().ok().and_then(char::from_u32)
+                } else {
+                    match entity.to_ascii_lowercase().as_str() {
+                        "colon" => Some(':'),
+                        "tab" => Some('\t'),
+                        "newline" => Some('\n'),
+                        "amp" => Some('&'),
+                        "lt" => Some('<'),
+                        "gt" => Some('>'),
+                        "quot" => Some('"'),
+                        "apos" => Some('\''),
+                        "nbsp" => Some(' '),
+                        _ => None,
+                    }
+                };
+                if let Some(ch) = decoded {
+                    out.push(ch);
+                    i = end + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn is_safe_ao3_url(attr_name: &str, raw_value: &str) -> bool {
+    let decoded = decode_basic_html_entities(raw_value);
+    let trimmed = decoded.trim();
+    if trimmed.is_empty() {
+        return attr_name == "href";
+    }
+    // Strip ASCII whitespace and control characters before inspecting scheme, preventing
+    // obfuscated payloads like `java\tscript:` or `\u{00}javascript:`.
+    let normalized: String = trimmed
+        .chars()
+        .filter(|c| !c.is_ascii_control() && !c.is_ascii_whitespace())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+
+    if attr_name == "src" {
+        return normalized.starts_with("http://") || normalized.starts_with("https://");
+    }
+
+    // href: allow fragments, safe web/mailto schemes, or scheme-less relative paths.
+    if normalized.starts_with('#')
+        || normalized.starts_with("http://")
+        || normalized.starts_with("https://")
+        || normalized.starts_with("mailto:")
+    {
+        return true;
+    }
+
+    // Check if there is a scheme separator `:` before the first path/query/fragment delimiter.
+    let prefix = normalized.split(['/', '?', '#']).next().unwrap_or("");
+    !prefix.contains(':')
+}
+
 fn filter_attributes(attr_blob: &str, stripped_attrs: &mut BTreeSet<String>) -> String {
     let mut kept = Vec::new();
     for cap in ATTR_RE.captures_iter(attr_blob) {
@@ -93,6 +165,10 @@ fn filter_attributes(attr_blob: &str, stripped_attrs: &mut BTreeSet<String>) -> 
             .or_else(|| cap.get(4))
             .map(|m| m.as_str())
             .unwrap_or("");
+        if (name == "href" || name == "src") && !is_safe_ao3_url(&name, val) {
+            stripped_attrs.insert(format!("{} (unsafe URL)", name));
+            continue;
+        }
         let escaped_val = escape_html_preserving_entities(val).replace('"', "&quot;");
         kept.push(format!("{}=\"{}\"", name, escaped_val));
     }

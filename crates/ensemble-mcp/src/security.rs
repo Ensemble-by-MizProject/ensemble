@@ -543,7 +543,7 @@ impl McpAuditLog {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let clean_detail = detail.replace(['\r', '\n'], " ");
+        let clean_detail = sanitize_audit_detail(detail);
         let line = format!(
             "{} | {} | actor={} | tool={} | {}\n",
             Utc::now().to_rfc3339(),
@@ -555,6 +555,26 @@ impl McpAuditLog {
         if let Ok(mut file) = open_append_secure(&path) {
             let _ = file.write_all(line.as_bytes());
         }
+    }
+}
+
+pub fn sanitize_audit_detail(detail: &str) -> String {
+    let mut sanitized = detail.replace(['\r', '\n'], " ");
+    for var in ["HOME", "USERPROFILE"] {
+        if let Ok(home) = std::env::var(var) {
+            let trimmed = home.trim();
+            if trimmed.len() >= 2 && sanitized.contains(trimmed) {
+                sanitized = sanitized.replace(trimmed, "~");
+            }
+        }
+    }
+    const MAX_AUDIT_DETAIL_CHARS: usize = 256;
+    if sanitized.chars().count() > MAX_AUDIT_DETAIL_CHARS {
+        let mut out: String = sanitized.chars().take(MAX_AUDIT_DETAIL_CHARS).collect();
+        out.push_str("...");
+        out
+    } else {
+        sanitized
     }
 }
 

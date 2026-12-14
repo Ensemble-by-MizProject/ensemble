@@ -205,12 +205,19 @@ const AO3_CHROME_LABEL: &str = "ao3-chrome";
 const AO3_WEBVIEW_LABEL: &str = "ao3-browser";
 const AO3_CHROME_HEIGHT: f64 = 40.0;
 
-fn is_ao3_host(url: &Url) -> bool {
+pub fn is_ao3_host(url: &Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
     let lower = host.to_ascii_lowercase();
     lower == "archiveofourown.org" || lower.ends_with(".archiveofourown.org")
+}
+
+pub fn is_allowed_ao3_navigation(url: &Url) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    url.scheme() == "https" && is_ao3_host(url)
 }
 
 fn validate_ao3_https_url(raw: &str) -> AppResult<Url> {
@@ -868,6 +875,7 @@ pub async fn ao3_webview_open(
         .map_err(|e| AppError::Network(format!("Could not attach AO3 browser titlebar: {}", e)))?;
 
     let content_builder = WebviewBuilder::new(AO3_WEBVIEW_LABEL, WebviewUrl::External(target_url))
+        .on_navigation(|url| is_allowed_ao3_navigation(&url))
         .on_page_load(move |_wv, payload| {
             let url_str = payload.url().to_string();
             let st = app_for_load.state::<AppState>();

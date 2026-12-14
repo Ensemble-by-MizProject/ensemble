@@ -124,13 +124,30 @@ pub fn get_task_manager_telemetry(
     })
 }
 
+pub fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 #[tauri::command]
 pub fn get_help_topics() -> AppResult<Vec<HelpTopicDto>> {
-    let discovery_path = McpServer::discovery_file_path();
-    let app_exe = std::env::current_exe()
-        .ok()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| "ensemble".to_string());
+    let discovery_path = escape_html(&McpServer::discovery_file_path());
+    let app_exe = escape_html(
+        &std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "ensemble".to_string()),
+    );
 
     Ok(vec![
         HelpTopicDto {

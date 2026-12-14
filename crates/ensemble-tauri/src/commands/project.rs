@@ -1,11 +1,81 @@
 use crate::error::{AppError, AppResult};
+use crate::path_guard::{validate_project_open_path, validate_project_save_path};
 use crate::state::{AppState, DeletedChapterEntry, RecentProjectEntry};
 use ensemble_core::{Ao3Project, Chapter, ProjectSerializer};
 use ensemble_mcp::McpWorkspaceState;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::{DialogExt, FilePath};
 use uuid::Uuid;
+
+fn dialog_file_path_to_pathbuf(fp: FilePath) -> Option<PathBuf> {
+    match fp {
+        FilePath::Path(p) => Some(p),
+        FilePath::Url(u) => u.to_file_path().ok(),
+    }
+}
+
+#[tauri::command]
+pub async fn pick_open_project_file(
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<FilePath>>();
+    app_handle
+        .dialog()
+        .file()
+        .add_filter("Ensemble Projects", &["ao3proj", "ao3projasve", "json"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+
+    let selected = rx.await.unwrap_or(None);
+    let Some(path_buf) = selected.and_then(dialog_file_path_to_pathbuf) else {
+        return Ok(None);
+    };
+    state.approved_paths.lock().approve_project_open(&path_buf);
+    Ok(Some(path_buf.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+pub async fn pick_save_project_file(
+    default_name: Option<String>,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Option<String>> {
+    let file_name = default_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("{}.ao3proj", s))
+        .unwrap_or_else(|| "Untitled Work.ao3proj".to_string());
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<FilePath>>();
+    app_handle
+        .dialog()
+        .file()
+        .set_file_name(file_name)
+        .add_filter("Ensemble Project", &["ao3proj"])
+        .save_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+
+    let selected = rx.await.unwrap_or(None);
+    let Some(mut path_buf) = selected.and_then(dialog_file_path_to_pathbuf) else {
+        return Ok(None);
+    };
+    let has_ao3_ext = path_buf
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("ao3proj"))
+        .unwrap_or(false);
+    if !has_ao3_ext {
+        path_buf.set_extension("ao3proj");
+    }
+    state.approved_paths.lock().approve_project_save(&path_buf);
+    Ok(Some(path_buf.to_string_lossy().to_string()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -250,6 +320,13 @@ pub fn create_new_project(
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> AppResult<WorkspaceStateDto> {
+    {
+        let ws_arc = state.handler.workspace();
+        let ws = ws_arc.lock();
+        if let Some(prev) = ws.project.as_ref() {
+            prev.cleanup_chapter_caches();
+        }
+    }
     state.handler.open_new_project();
     state.deleted_chapters_undo.lock().clear();
 
@@ -268,14 +345,17 @@ pub async fn open_project_file(
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> AppResult<WorkspaceStateDto> {
-    let trimmed_path = path.trim().to_string();
-    if trimmed_path.is_empty() {
-        return Err(AppError::Validation(
-            "Project file path cannot be empty".to_string(),
-        ));
-    }
+    let active_path = {
+        let ws_arc = state.handler.workspace();
+        let ws = ws_arc.lock();
+        ws.project.as_ref().map(|p| p.file_path.clone())
+    };
+    let recent = AppState::load_recent_projects();
+    let load_path = {
+        let approved = state.approved_paths.lock();
+        validate_project_open_path(&path, &approved, &recent, active_path.as_deref())?
+    };
 
-    let load_path = PathBuf::from(&trimmed_path);
     let loaded_proj = tokio::task::spawn_blocking(move || -> AppResult<Ao3Project> {
         let mut proj = Ao3Project::new();
         let report = ProjectSerializer::load_with_validation(&load_path, &mut proj, None);
@@ -296,12 +376,21 @@ pub async fn open_project_file(
     let chapter_count = loaded_proj.chapters.len();
     let total_words: usize = loaded_proj.chapters.iter().map(|c| c.word_count()).sum();
 
+    if !file_path.trim().is_empty() {
+        state
+            .approved_paths
+            .lock()
+            .approve_project_open(Path::new(&file_path));
+    }
     AppState::record_recent_project(&file_path, &title, chapter_count, total_words);
     state.deleted_chapters_undo.lock().clear();
 
     let dto = {
         let ws_arc = state.handler.workspace();
         let mut ws = ws_arc.lock();
+        if let Some(prev) = ws.project.as_ref() {
+            prev.cleanup_chapter_caches();
+        }
         ws.project = Some(loaded_proj);
         build_workspace_state(&mut ws)
     };
@@ -316,7 +405,7 @@ pub async fn save_project(
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> AppResult<WorkspaceStateDto> {
-    let (target_path, proj_snapshot) = {
+    let (target_path, proj_snapshot, active_path) = {
         let ws_arc = state.handler.workspace();
         let ws = ws_arc.lock();
         let proj = ws.project.as_ref().ok_or(AppError::NoActiveProject)?;
@@ -330,12 +419,17 @@ pub async fn save_project(
                 "No target file path specified for saving project".to_string(),
             ));
         }
-        (resolved, proj.clone())
+        (resolved, proj.clone(), proj.file_path.clone())
     };
 
-    let save_path = target_path.clone();
+    let validated_save_path = {
+        let approved = state.approved_paths.lock();
+        validate_project_save_path(&target_path, &approved, Some(&active_path))?
+    };
+    let canonical_target_str = validated_save_path.to_string_lossy().to_string();
+
     tokio::task::spawn_blocking(move || -> AppResult<()> {
-        ProjectSerializer::save(Path::new(&save_path), &proj_snapshot)
+        ProjectSerializer::save(&validated_save_path, &proj_snapshot)
             .map_err(AppError::Project)
     })
     .await
@@ -345,7 +439,7 @@ pub async fn save_project(
         let ws_arc = state.handler.workspace();
         let mut ws = ws_arc.lock();
         let proj = ws.project.as_mut().ok_or(AppError::NoActiveProject)?;
-        proj.file_path = target_path.clone();
+        proj.file_path = canonical_target_str.clone();
         proj.is_legacy_format = false;
         proj.mark_all_chapters_saved();
 
@@ -356,7 +450,11 @@ pub async fn save_project(
         (title, chapter_count, total_words, dto)
     };
 
-    AppState::record_recent_project(&target_path, &title, chapter_count, total_words);
+    state
+        .approved_paths
+        .lock()
+        .approve_project_save(Path::new(&canonical_target_str));
+    AppState::record_recent_project(&canonical_target_str, &title, chapter_count, total_words);
 
     // Re-read recentProjects after recording the newly saved file.
     let mut final_dto = dto;
@@ -371,6 +469,13 @@ pub fn close_project_to_welcome(
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> AppResult<WorkspaceStateDto> {
+    {
+        let ws_arc = state.handler.workspace();
+        let ws = ws_arc.lock();
+        if let Some(proj) = ws.project.as_ref() {
+            proj.cleanup_chapter_caches();
+        }
+    }
     state.handler.set_project(None);
     state.deleted_chapters_undo.lock().clear();
 

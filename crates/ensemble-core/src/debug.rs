@@ -74,12 +74,7 @@ pub fn init_debug_system() {
     }
     AppPaths::ensure_directories_exist();
     let log_path = AppPaths::log_file_path();
-    if let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&log_path)
-    {
+    if let Ok(mut file) = crate::fs_secure::open_private_truncate(&log_path) {
         let _ = writeln!(
             file,
             "[{}] [INFO ] [app] Ensemble Debug Logging System Initialized ({})",
@@ -143,11 +138,7 @@ pub fn log_message(level: &str, category: &str, msg: &str) {
             state.log_buffer.drain(..50_000);
         }
 
-        if let Ok(mut file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(AppPaths::log_file_path())
-        {
+        if let Ok(mut file) = crate::fs_secure::open_private_append(&AppPaths::log_file_path()) {
             let _ = file.write_all(formatted.as_bytes());
         }
     }

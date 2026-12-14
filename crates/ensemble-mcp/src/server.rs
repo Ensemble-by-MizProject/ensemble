@@ -1037,6 +1037,73 @@ impl McpServer {
         }
     }
 
+    pub fn rotate_http_token(&self, preferred_port: u16) -> bool {
+        if !self.is_running() || !self.is_http_enabled() {
+            return true;
+        }
+        if let Some(ct) = self.http_shutdown_token.lock().take() {
+            ct.cancel();
+        }
+        std::thread::sleep(Duration::from_millis(25));
+
+        let Some(rt) = self.runtime_handle.lock().clone() else {
+            return false;
+        };
+        let Some(master_ct) = self.shutdown_token.lock().clone() else {
+            return false;
+        };
+        let handler = self.ensure_handler();
+        let h_ct = master_ct.child_token();
+        let token = generate_bearer_token();
+        let token_clone = token.clone();
+        let h_handler = Arc::clone(&handler);
+        let ct_clone = h_ct.clone();
+
+        let bind_res = rt.block_on(async move {
+            let (listener, port) = http::bind_loopback_http(preferred_port, DEFAULT_MCP_PORT).await?;
+            tokio::spawn(async move {
+                if let Err(e) = http::serve_streamable_http(
+                    h_handler,
+                    listener,
+                    port,
+                    token_clone,
+                    ct_clone,
+                )
+                .await
+                {
+                    log::warn!("Streamable HTTP server stopped: {}", e);
+                }
+            });
+            Ok::<u16, String>(port)
+        });
+
+        match bind_res {
+            Ok(port) => {
+                *self.http_shutdown_token.lock() = Some(h_ct);
+                let ipc_path = {
+                    let mut st = self.state.lock();
+                    st.http_enabled = true;
+                    st.actual_port = port;
+                    st.auth_token = token.clone();
+                    st.ipc_path.clone()
+                };
+                self.write_discovery_file(&ipc_path, true, port, &token);
+                handler.security.audit.record(
+                    "http_token_rotated",
+                    "user",
+                    "-",
+                    "Rotated Streamable HTTP Bearer token and restarted HTTP sessions",
+                );
+                handler.notify_status_changed();
+                true
+            }
+            Err(e) => {
+                log::warn!("Failed to rotate Streamable HTTP Bearer token: {}", e);
+                false
+            }
+        }
+    }
+
     pub fn stop(&self) {
         let (was_running, ipc_path_before_stop, port_before_stop) = {
             let mut st = self.state.lock();

@@ -10,6 +10,74 @@ pub const ZIP_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
 pub const ZIP_EMPTY_MAGIC: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
 pub const ZIP_SPANNED_MAGIC: [u8; 4] = [0x50, 0x4B, 0x07, 0x08];
 
+pub const MAX_COMPRESSED_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
+pub const MAX_DECOMPRESSED_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
+pub const MAX_ARCHIVE_ENTRY_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_ARCHIVE_ENTRIES: usize = 4096;
+pub const MAX_DECOMPRESSION_RATIO: usize = 100;
+const RATIO_CHECK_MIN_BYTES: usize = 1024 * 1024;
+
+fn validate_archive_entry_path(raw: &str) -> Result<String, String> {
+    if raw.contains('\0') || raw.chars().any(|c| c.is_control()) {
+        return Err("Archive contains entry with control characters".to_string());
+    }
+    let normalized = raw.replace('\\', "/");
+    if normalized.starts_with('/') {
+        return Err(format!("Archive entry uses absolute path: '{}'", raw));
+    }
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(format!("Archive entry uses drive prefix: '{}'", raw));
+    }
+    let trimmed = normalized.trim_start_matches("./");
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    for segment in trimmed.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(format!("Archive entry contains invalid path segment: '{}'", raw));
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
+fn read_bounded_stream<R: Read>(
+    reader: &mut R,
+    max_bytes: usize,
+    compressed_len: Option<usize>,
+    label: &str,
+) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Failed reading {}: {}", label, e))?;
+        if n == 0 {
+            break;
+        }
+        let next_len = out.len().saturating_add(n);
+        if next_len > max_bytes {
+            return Err(format!(
+                "{} exceeded maximum allowed size ({} bytes)",
+                label, max_bytes
+            ));
+        }
+        if let Some(comp_len) = compressed_len {
+            if next_len > RATIO_CHECK_MIN_BYTES
+                && next_len > comp_len.max(1).saturating_mul(MAX_DECOMPRESSION_RATIO)
+            {
+                return Err(format!(
+                    "{} exceeded maximum decompression ratio ({}x)",
+                    label, MAX_DECOMPRESSION_RATIO
+                ));
+            }
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+    Ok(out)
+}
+
 /// Pure-Rust in-memory archive handler for `.ao3proj` and `.ao3projasve` containers.
 /// Supports both native Zstandard tar frames (`0x28B52FFD`) and standard PKZIP (`0x504B0304`),
 /// with zero external subprocesses (`python`, `powershell`, or `tar`).
@@ -111,24 +179,47 @@ impl ZstdArchive {
         src_path: impl AsRef<Path>,
     ) -> Result<BTreeMap<String, Vec<u8>>, String> {
         let src = src_path.as_ref();
+        let meta = fs::metadata(src)
+            .map_err(|e| format!("Could not stat archive '{}': {}", src.display(), e))?;
+        if meta.len() > MAX_COMPRESSED_ARCHIVE_BYTES as u64 {
+            return Err(format!(
+                "Archive '{}' exceeds maximum compressed size ({} bytes)",
+                src.display(),
+                MAX_COMPRESSED_ARCHIVE_BYTES
+            ));
+        }
+
         let archive_bytes = fs::read(src)
             .map_err(|e| format!("Could not read archive '{}': {}", src.display(), e))?;
         if archive_bytes.len() < 4 {
             return Err("Archive is smaller than 4-byte magic header".to_string());
         }
+        if archive_bytes.len() > MAX_COMPRESSED_ARCHIVE_BYTES {
+            return Err(format!(
+                "Archive '{}' exceeds maximum compressed size ({} bytes)",
+                src.display(),
+                MAX_COMPRESSED_ARCHIVE_BYTES
+            ));
+        }
 
         let h4 = &archive_bytes[..4];
         if h4 == ZSTD_MAGIC {
-            let decompressed = zstd::stream::decode_all(Cursor::new(&archive_bytes))
-                .map_err(|e| format!("Zstandard decompression failed: {}", e))?;
+            let mut decoder = zstd::stream::read::Decoder::new(Cursor::new(&archive_bytes))
+                .map_err(|e| format!("Zstandard decoder init failed: {}", e))?;
+            let decompressed = read_bounded_stream(
+                &mut decoder,
+                MAX_DECOMPRESSED_ARCHIVE_BYTES,
+                Some(archive_bytes.len()),
+                "Zstandard archive stream",
+            )?;
             if decompressed.len() >= 4 && decompressed[..4] == ZIP_MAGIC {
-                return Self::extract_zip_bytes(&decompressed);
+                return Self::extract_zip_bytes(&decompressed, Some(archive_bytes.len()));
             }
             return Self::extract_tar_bytes(&decompressed);
         }
 
         if h4 == ZIP_MAGIC || h4 == ZIP_EMPTY_MAGIC || h4 == ZIP_SPANNED_MAGIC {
-            return Self::extract_zip_bytes(&archive_bytes);
+            return Self::extract_zip_bytes(&archive_bytes, Some(archive_bytes.len()));
         }
 
         Err(format!(
@@ -140,27 +231,54 @@ impl ZstdArchive {
     fn extract_tar_bytes(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
         let mut archive = tar::Archive::new(Cursor::new(bytes));
         let mut out_entries = BTreeMap::new();
+        let mut total_bytes = 0usize;
+        let mut entry_count = 0usize;
         let entries = archive
             .entries()
             .map_err(|e| format!("Invalid TAR stream: {}", e))?;
         for entry_res in entries {
+            entry_count += 1;
+            if entry_count > MAX_ARCHIVE_ENTRIES {
+                return Err(format!(
+                    "TAR archive exceeds maximum entry count ({})",
+                    MAX_ARCHIVE_ENTRIES
+                ));
+            }
             let mut entry = entry_res.map_err(|e| format!("Corrupt TAR entry: {}", e))?;
-            if entry.header().entry_type().is_dir() {
+            let entry_type = entry.header().entry_type();
+            if entry_type.is_dir() {
                 continue;
+            }
+            if !entry_type.is_file() {
+                return Err("TAR archive contains unsupported non-regular entry (symlink/special)".to_string());
             }
             let path_str = entry
                 .path()
                 .map_err(|e| format!("Invalid TAR entry path: {}", e))?
                 .to_string_lossy()
-                .replace('\\', "/");
-            let clean_path = path_str.trim_start_matches("./").to_string();
+                .to_string();
+            let clean_path = validate_archive_entry_path(&path_str)?;
             if clean_path.is_empty() {
                 continue;
             }
-            let mut data = Vec::new();
-            entry
-                .read_to_end(&mut data)
-                .map_err(|e| format!("Failed reading TAR entry '{}': {}", clean_path, e))?;
+            let declared_size = entry.size();
+            if declared_size > MAX_ARCHIVE_ENTRY_BYTES as u64 {
+                return Err(format!(
+                    "TAR entry '{}' exceeds per-entry size cap ({} bytes)",
+                    clean_path, MAX_ARCHIVE_ENTRY_BYTES
+                ));
+            }
+            let mut limited = (&mut entry).take((MAX_ARCHIVE_ENTRY_BYTES + 1) as u64);
+            let data = read_bounded_stream(&mut limited, MAX_ARCHIVE_ENTRY_BYTES, None, &clean_path)?;
+            total_bytes = total_bytes
+                .checked_add(data.len())
+                .ok_or_else(|| "TAR extracted size overflow".to_string())?;
+            if total_bytes > MAX_DECOMPRESSED_ARCHIVE_BYTES {
+                return Err(format!(
+                    "TAR extracted contents exceed maximum allowed size ({} bytes)",
+                    MAX_DECOMPRESSED_ARCHIVE_BYTES
+                ));
+            }
             out_entries.insert(clean_path, data);
         }
         if out_entries.is_empty() {
@@ -169,10 +287,20 @@ impl ZstdArchive {
         Ok(out_entries)
     }
 
-    fn extract_zip_bytes(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    fn extract_zip_bytes(
+        bytes: &[u8],
+        compressed_len: Option<usize>,
+    ) -> Result<BTreeMap<String, Vec<u8>>, String> {
         let mut zip = ZipArchive::new(Cursor::new(bytes))
             .map_err(|e| format!("Invalid ZIP archive: {}", e))?;
+        if zip.len() > MAX_ARCHIVE_ENTRIES {
+            return Err(format!(
+                "ZIP archive exceeds maximum entry count ({})",
+                MAX_ARCHIVE_ENTRIES
+            ));
+        }
         let mut out_entries = BTreeMap::new();
+        let mut total_bytes = 0usize;
         for i in 0..zip.len() {
             let mut file = zip
                 .by_index(i)
@@ -180,14 +308,41 @@ impl ZstdArchive {
             if file.is_dir() {
                 continue;
             }
-            let name = file.name().replace('\\', "/");
-            let clean_path = name.trim_start_matches("./").to_string();
+            if file.is_symlink() {
+                return Err(format!("ZIP entry '{}' is a symlink (not allowed)", file.name()));
+            }
+            let raw_name = file.name().to_string();
+            let clean_path = validate_archive_entry_path(&raw_name)?;
             if clean_path.is_empty() {
                 continue;
             }
-            let mut data = Vec::with_capacity(file.size() as usize);
-            file.read_to_end(&mut data)
-                .map_err(|e| format!("Failed reading ZIP entry '{}': {}", clean_path, e))?;
+            if file.size() > MAX_ARCHIVE_ENTRY_BYTES as u64 {
+                return Err(format!(
+                    "ZIP entry '{}' exceeds per-entry size cap ({} bytes)",
+                    clean_path, MAX_ARCHIVE_ENTRY_BYTES
+                ));
+            }
+            let mut limited = (&mut file).take((MAX_ARCHIVE_ENTRY_BYTES + 1) as u64);
+            let data = read_bounded_stream(&mut limited, MAX_ARCHIVE_ENTRY_BYTES, None, &clean_path)?;
+            total_bytes = total_bytes
+                .checked_add(data.len())
+                .ok_or_else(|| "ZIP extracted size overflow".to_string())?;
+            if total_bytes > MAX_DECOMPRESSED_ARCHIVE_BYTES {
+                return Err(format!(
+                    "ZIP extracted contents exceed maximum allowed size ({} bytes)",
+                    MAX_DECOMPRESSED_ARCHIVE_BYTES
+                ));
+            }
+            if let Some(comp_len) = compressed_len {
+                if total_bytes > RATIO_CHECK_MIN_BYTES
+                    && total_bytes > comp_len.max(1).saturating_mul(MAX_DECOMPRESSION_RATIO)
+                {
+                    return Err(format!(
+                        "ZIP archive exceeded maximum decompression ratio ({}x)",
+                        MAX_DECOMPRESSION_RATIO
+                    ));
+                }
+            }
             out_entries.insert(clean_path, data);
         }
         if out_entries.is_empty() {

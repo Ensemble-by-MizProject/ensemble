@@ -74,6 +74,12 @@ impl Chapter {
         AppPaths::autosave_dir().join(format!("ch_{}_autosave.html", self.id.simple()))
     }
 
+    /// Removes disk cache and autosave files associated with this chapter.
+    pub fn remove_cache_files(&self) {
+        let _ = fs::remove_file(self.clean_cache_path());
+        let _ = fs::remove_file(self.autosave_cache_path());
+    }
+
     /// Single-pass zero-allocation HTML word counter.
     /// Avoids allocating multiple multi-megabyte intermediate Strings on large chapters.
     pub fn fast_word_count(html: &str) -> usize {
@@ -123,17 +129,20 @@ impl Chapter {
         if self.unloaded {
             return;
         }
-        let _ = fs::create_dir_all(AppPaths::autosave_dir());
+        let _ = crate::fs_secure::ensure_private_dir(&AppPaths::autosave_dir());
         let wc = Self::fast_word_count(&self.html);
         self.cached_word_count = Some(wc);
         self.cached_byte_len = self.html.len();
 
         if self.dirty_chapter {
-            let _ = fs::write(self.autosave_cache_path(), self.html.as_bytes());
+            let _ = crate::fs_secure::write_private_file(
+                &self.autosave_cache_path(),
+                self.html.as_bytes(),
+            );
         } else {
             let clean_path = self.clean_cache_path();
             if !clean_path.exists() {
-                let _ = fs::write(&clean_path, self.html.as_bytes());
+                let _ = crate::fs_secure::write_private_file(&clean_path, self.html.as_bytes());
             }
             let _ = fs::remove_file(self.autosave_cache_path());
         }
@@ -178,14 +187,16 @@ impl Chapter {
 
     /// Marks this chapter as saved, promoting any autosave file to the clean disk cache.
     pub fn mark_saved(&mut self) {
-        let _ = fs::create_dir_all(AppPaths::autosave_dir());
+        let _ = crate::fs_secure::ensure_private_dir(&AppPaths::autosave_dir());
         let clean_path = self.clean_cache_path();
         let autosave_path = self.autosave_cache_path();
 
         if !self.unloaded {
-            let _ = fs::write(&clean_path, self.html.as_bytes());
+            let _ = crate::fs_secure::write_private_file(&clean_path, self.html.as_bytes());
         } else if self.dirty_chapter && autosave_path.exists() {
-            let _ = fs::copy(&autosave_path, &clean_path);
+            if let Ok(bytes) = fs::read(&autosave_path) {
+                let _ = crate::fs_secure::write_private_file(&clean_path, &bytes);
+            }
         }
         let _ = fs::remove_file(&autosave_path);
         self.dirty_chapter = false;
