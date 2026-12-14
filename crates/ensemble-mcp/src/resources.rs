@@ -1,10 +1,13 @@
+use crate::installer::McpAgentInstaller;
 use crate::server::McpHandler;
-use crate::skills_bundle::{compiled_legacy_guide_markdown, find_skill_by_uri, BUNDLED_SKILLS};
+use crate::skills_bundle::{
+    compiled_legacy_guide_markdown_for_root, list_available_skills, resolve_skill_for_mcp,
+};
 use crate::workspace::{
     generate_metadata_xml, parse_history_commits, total_word_count,
 };
 use ensemble_html::{CssLinter, HtmlLinter};
-use rmcp::model::{ReadResourceResult, Resource, ResourceContents};
+use rmcp::model::{ReadResourceResult, Resource, ResourceContents, ResourceTemplate};
 use rmcp::ErrorData as McpError;
 use serde_json::{json, Value};
 
@@ -39,7 +42,11 @@ pub fn list_project_resources() -> Vec<Resource> {
             .with_mime_type("text/markdown"),
     ];
 
-    for skill in BUNDLED_SKILLS {
+    let available_skills = list_available_skills(&McpAgentInstaller::local_skills_root());
+    for skill in available_skills {
+        if !skill.enabled || !skill.security_passed {
+            continue;
+        }
         resources.push(
             Resource::new(skill.uri, skill.title)
                 .with_description(skill.description)
@@ -48,6 +55,19 @@ pub fn list_project_resources() -> Vec<Resource> {
     }
 
     resources
+}
+
+pub fn list_project_resource_templates() -> Vec<ResourceTemplate> {
+    vec![
+        ResourceTemplate::new(
+            "ensemble://skills/community/{author}/{skillName}",
+            "Community / Custom Ensemble Skill",
+        )
+        .with_description(
+            "Fetches an enabled, security-validated custom or community skill installed in Ensemble.",
+        )
+        .with_mime_type("text/markdown"),
+    ]
 }
 
 pub fn read_project_resource(
@@ -224,10 +244,24 @@ pub fn read_project_resource(
                 .unwrap_or_default();
             ("application/xml", xml)
         }
-        "ensemble://guide/co-authoring" => ("text/markdown", compiled_legacy_guide_markdown()),
+        "ensemble://guide/co-authoring" => (
+            "text/markdown",
+            compiled_legacy_guide_markdown_for_root(&McpAgentInstaller::local_skills_root()),
+        ),
         other => {
-            if let Some(skill) = find_skill_by_uri(other) {
-                ("text/markdown", skill.markdown.to_string())
+            if other.starts_with("ensemble://guide/")
+                || other.starts_with("ensemble://skills/community/")
+            {
+                match resolve_skill_for_mcp(&McpAgentInstaller::local_skills_root(), other) {
+                    Ok(resolved) => ("text/markdown", resolved.markdown),
+                    Err(msg) => {
+                        let lower = msg.to_ascii_lowercase();
+                        if lower.contains("disabled") || lower.contains("security") {
+                            return Err(McpError::invalid_request(msg, None));
+                        }
+                        return Err(McpError::resource_not_found(msg, None));
+                    }
+                }
             } else {
                 return Err(McpError::resource_not_found(
                     format!("Resource not found: {}", trimmed),

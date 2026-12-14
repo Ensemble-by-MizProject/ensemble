@@ -1606,13 +1606,25 @@ export const api = {
     };
   },
 
-  async importLocalSkill(path: string, slug?: string): Promise<SkillImportResultDto> {
+  async importLocalSkill(
+    path: string,
+    slug?: string,
+    author?: string,
+  ): Promise<SkillImportResultDto> {
     if (isTauriRuntime()) {
-      return invoke("import_local_skill", { path, slug: slug ?? null });
+      return invoke("import_local_skill", {
+        path,
+        author: author ?? null,
+        slug: slug ?? null,
+      });
     }
+    const cleanAuthor = author?.trim().toLowerCase() || "local";
+    const cleanSlug = slug?.trim().toLowerCase() || "preview-skill";
     return {
       imported: false,
-      slug: slug ?? "preview-skill",
+      author: cleanAuthor,
+      slug: cleanSlug,
+      uri: `ensemble://skills/community/${cleanAuthor}/${cleanSlug}`,
       installedPath: null,
       report: await api.inspectSkillImport(path),
     };
@@ -1624,10 +1636,12 @@ export const api = {
       {
         slug: "ensemble-studio",
         uri: "ensemble://guide/studio",
+        author: "ensemble",
         title: "Ensemble Studio Core Co-Authoring Guide",
         description:
           "Core MCP workflow, live-state querying, voice preservation, approval batching, AO3 #workskin HTML, continuity guardrails, and prompt-injection refusal.",
         source: "bundled",
+        enabled: true,
         installedPath: null,
         byteSize: 2840,
         lineCount: 50,
@@ -1639,10 +1653,12 @@ export const api = {
       {
         slug: "ensemble-canon-research",
         uri: "ensemble://guide/canon-research",
+        author: "ensemble",
         title: "Canon Research, Crossovers & OC Integration",
         description:
           "Official canon guidelines, browser-first anti-bot research, niche fandom collaboration, and tagging [Verified Canon] vs [AU / Twist Divergence].",
         source: "bundled",
+        enabled: true,
         installedPath: null,
         byteSize: 1920,
         lineCount: 32,
@@ -1654,10 +1670,12 @@ export const api = {
       {
         slug: "ensemble-fandom-indexing",
         uri: "ensemble://guide/fandom-indexing",
+        author: "ensemble",
         title: "Mainstream & Niche Fandom Indexing & Lore Dossiers",
         description:
           "Structured fandom indexing for mainstream franchises and niche/indie canons: continuity cut-offs, canon-vs-fanon triage, author-led niche intake, provenance tags, and persistent fandom_index.md + Lore Graph synchronization.",
         source: "bundled",
+        enabled: true,
         installedPath: null,
         byteSize: 3150,
         lineCount: 44,
@@ -1667,6 +1685,17 @@ export const api = {
           "# Mainstream & Niche Fandom Indexing\n\nTriage mainstream continuity cut-offs vs niche author-led intake and persist fandom_index.md plus Lore Graph entities.",
       },
     ];
+  },
+
+  async toggleSkillEnabled(
+    skillId: string,
+    enabled: boolean,
+  ): Promise<InstalledSkillInfoDto[]> {
+    if (isTauriRuntime()) return invoke("toggle_skill_enabled", { skillId, enabled });
+    const list = await api.listInstalledSkills();
+    return list.map((s) =>
+      s.uri === skillId || s.slug === skillId ? { ...s, enabled } : s,
+    );
   },
 
   async uninstallLocalSkill(slug: string): Promise<InstalledSkillInfoDto[]> {

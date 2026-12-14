@@ -1,10 +1,10 @@
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use ensemble_mcp::{
-    import_validated_skill, inspect_skill_file, list_available_skills, ActiveGrantInfo,
-    AgentActivityEvent, AgentInstallResult, ApprovalDecision, InstalledSkillInfo, McpAccessMode,
-    McpAgentInstaller, McpAgentSession, McpSecurityConfig, McpServer, McpTestResult,
-    PendingApprovalRequest, SkillImportResult, SkillSecurityReport,
+    import_validated_community_skill, inspect_skill_file, list_available_skills, set_skill_enabled,
+    ActiveGrantInfo, AgentActivityEvent, AgentInstallResult, ApprovalDecision, InstalledSkillInfo,
+    McpAccessMode, McpAgentInstaller, McpAgentSession, McpSecurityConfig, McpServer,
+    McpTestResult, PendingApprovalRequest, SkillImportResult, SkillSecurityReport,
 };
 use ensemble_theme::{AppSettings, McpAccessMode as ThemeMcpAccessMode, ThemeManager};
 use serde::{Deserialize, Serialize};
@@ -231,10 +231,15 @@ pub fn inspect_skill_import(path: String) -> AppResult<SkillSecurityReport> {
 }
 
 #[tauri::command]
-pub fn import_local_skill(path: String, slug: Option<String>) -> AppResult<SkillImportResult> {
-    import_validated_skill(
+pub fn import_local_skill(
+    path: String,
+    author: Option<String>,
+    slug: Option<String>,
+) -> AppResult<SkillImportResult> {
+    import_validated_community_skill(
         Path::new(&path),
         &McpAgentInstaller::local_skills_root(),
+        author.as_deref(),
         slug.as_deref(),
     )
     .map_err(AppError::Validation)
@@ -243,6 +248,16 @@ pub fn import_local_skill(path: String, slug: Option<String>) -> AppResult<Skill
 #[tauri::command]
 pub fn list_installed_skills() -> AppResult<Vec<InstalledSkillInfo>> {
     Ok(list_available_skills(&McpAgentInstaller::local_skills_root()))
+}
+
+#[tauri::command]
+pub fn toggle_skill_enabled(
+    skill_id: String,
+    enabled: bool,
+) -> AppResult<Vec<InstalledSkillInfo>> {
+    let root = McpAgentInstaller::local_skills_root();
+    set_skill_enabled(&root, &skill_id, enabled).map_err(AppError::Validation)?;
+    Ok(list_available_skills(&root))
 }
 
 #[tauri::command]

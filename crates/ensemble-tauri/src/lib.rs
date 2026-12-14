@@ -286,6 +286,7 @@ pub fn run() {
             commands::mcp::inspect_skill_import,
             commands::mcp::import_local_skill,
             commands::mcp::list_installed_skills,
+            commands::mcp::toggle_skill_enabled,
             commands::mcp::uninstall_local_skill,
             commands::mcp::list_agent_activity,
             commands::lore::get_lore_workspace,

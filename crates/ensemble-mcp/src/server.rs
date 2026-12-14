@@ -1,5 +1,7 @@
 use crate::activity::{push_bounded_activity, AgentActivityEvent, AgentActivityType};
-use crate::resources::{list_project_resources, read_project_resource};
+use crate::resources::{
+    list_project_resource_templates, list_project_resources, read_project_resource,
+};
 use crate::security::{
     generate_bearer_token, write_secure_file, ActiveGrantInfo, ApprovalDecision,
     McpSecurityConfig, McpSecurityManager, PendingApprovalRequest,
@@ -15,9 +17,9 @@ use parking_lot::Mutex;
 use rmcp::handler::server::tool::{ToolCallContext, ToolRouter};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, CancelledNotificationParam,
-    ContentBlock, Implementation, InitializeRequestParams, InitializeResult, ListResourcesResult,
-    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities,
-    ServerConfig,
+    ContentBlock, Implementation, InitializeRequestParams, InitializeResult,
+    ListResourceTemplatesResult, ListResourcesResult, PaginatedRequestParams,
+    ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::{NotificationContext, RequestContext, RoleServer};
 use rmcp::{tool_handler, ErrorData as McpError, ServerHandler};
@@ -649,6 +651,21 @@ impl ServerHandler for EnsembleMcpService {
             .check_read_allowed(&caller.name, "resources/list")
             .map_err(|msg| McpError::invalid_request(msg, None))?;
         Ok(ListResourcesResult::with_all_items(list_project_resources()))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, McpError> {
+        let caller = self.caller_session();
+        self.handler
+            .security()
+            .check_read_allowed(&caller.name, "resources/templates/list")
+            .map_err(|msg| McpError::invalid_request(msg, None))?;
+        Ok(ListResourceTemplatesResult::with_all_items(
+            list_project_resource_templates(),
+        ))
     }
 
     async fn read_resource(

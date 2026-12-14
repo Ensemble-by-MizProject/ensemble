@@ -44,7 +44,9 @@ pub struct SkillSecurityReport {
 #[serde(rename_all = "camelCase")]
 pub struct SkillImportResult {
     pub imported: bool,
+    pub author: String,
     pub slug: String,
+    pub uri: String,
     pub installed_path: Option<String>,
     pub report: SkillSecurityReport,
 }
@@ -307,7 +309,39 @@ fn is_allowed_internal_uri(target: &str) -> bool {
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    clean.starts_with("ensemble://project/") || clean.starts_with("ensemble://guide/")
+    clean.starts_with("ensemble://project/")
+        || clean.starts_with("ensemble://guide/")
+        || clean.starts_with("ensemble://skills/community/")
+}
+
+pub const COMMUNITY_SKILL_URI_PREFIX: &str = "ensemble://skills/community/";
+
+pub fn format_community_skill_uri(author: &str, slug: &str) -> String {
+    format!("{}{}/{}", COMMUNITY_SKILL_URI_PREFIX, author, slug)
+}
+
+/// Parses `ensemble://skills/community/<author>/<skill-name>` and validates both segments.
+pub fn parse_community_skill_uri(uri: &str) -> Option<(String, String)> {
+    let trimmed = uri.trim();
+    let rest = if trimmed.len() >= COMMUNITY_SKILL_URI_PREFIX.len()
+        && trimmed[..COMMUNITY_SKILL_URI_PREFIX.len()]
+            .eq_ignore_ascii_case(COMMUNITY_SKILL_URI_PREFIX)
+    {
+        &trimmed[COMMUNITY_SKILL_URI_PREFIX.len()..]
+    } else {
+        return None;
+    };
+
+    let mut parts = rest.split('/');
+    let author_raw = parts.next()?;
+    let skill_raw = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+
+    let author = validate_skill_slug(author_raw).ok()?;
+    let slug = validate_skill_slug(skill_raw).ok()?;
+    Some((author, slug))
 }
 
 fn push_finding(
@@ -783,12 +817,8 @@ pub fn validate_skill_slug(raw: &str) -> Result<String, String> {
     Ok(trimmed)
 }
 
-fn derive_slug_from_path(source_path: &Path) -> Result<String, String> {
-    let stem = source_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| "Unable to derive skill slug from file name.".to_string())?;
-    let normalized: String = stem
+fn normalize_slug_candidate(raw: &str) -> Result<String, String> {
+    let normalized: String = raw
         .trim()
         .to_ascii_lowercase()
         .chars()
@@ -804,6 +834,37 @@ fn derive_slug_from_path(source_path: &Path) -> Result<String, String> {
     validate_skill_slug(trimmed)
 }
 
+fn derive_slug_from_path(source_path: &Path) -> Result<String, String> {
+    let stem = source_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "Unable to derive skill slug from file name.".to_string())?;
+    normalize_slug_candidate(stem)
+}
+
+fn extract_frontmatter_author(content: &str) -> Option<String> {
+    let trimmed = content.trim_start();
+    let fm = trimmed
+        .strip_prefix("---\r\n")
+        .and_then(|rest| rest.find("\r\n---").map(|idx| &rest[..idx]))
+        .or_else(|| {
+            trimmed
+                .strip_prefix("---\n")
+                .and_then(|rest| rest.find("\n---").map(|idx| &rest[..idx]))
+        })?;
+    for line in fm.lines() {
+        if let Some(val) = line.trim().strip_prefix("author:") {
+            let clean = val.trim().trim_matches('"').trim_matches('\'');
+            if !clean.is_empty() {
+                if let Ok(slug) = normalize_slug_candidate(clean) {
+                    return Some(slug);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Inspects a local `.md` skill file and imports it into `skills_root/<slug>/SKILL.md`
 /// ONLY when all security checks pass. Refused imports never touch `skills_root`.
 pub fn import_validated_skill(
@@ -815,12 +876,19 @@ pub fn import_validated_skill(
         Some(custom) => validate_skill_slug(custom)?,
         None => derive_slug_from_path(source_path)?,
     };
+    if slug == "community" {
+        return Err("Skill slug 'community' is reserved.".to_string());
+    }
+    let author = "local".to_string();
+    let uri = format_community_skill_uri(&author, &slug);
 
     let report = inspect_skill_file(source_path)?;
     if !report.allowed {
         return Ok(SkillImportResult {
             imported: false,
+            author,
             slug,
+            uri,
             installed_path: None,
             report,
         });
@@ -833,7 +901,9 @@ pub fn import_validated_skill(
     if !final_report.allowed {
         return Ok(SkillImportResult {
             imported: false,
+            author,
             slug,
+            uri,
             installed_path: None,
             report: final_report,
         });
@@ -848,7 +918,80 @@ pub fn import_validated_skill(
 
     Ok(SkillImportResult {
         imported: true,
+        author,
         slug,
+        uri,
+        installed_path: Some(dest.to_string_lossy().to_string()),
+        report: final_report,
+    })
+}
+
+/// Inspects a local `.md` skill file and installs it under the community namespace:
+/// `skills_root/community/<author>/<slug>/SKILL.md`, mapped to
+/// `ensemble://skills/community/<author>/<slug>`.
+pub fn import_validated_community_skill(
+    source_path: &Path,
+    skills_root: &Path,
+    author_override: Option<&str>,
+    slug_override: Option<&str>,
+) -> Result<SkillImportResult, String> {
+    let explicit_author = author_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(validate_skill_slug)
+        .transpose()?;
+
+    let slug = match slug_override.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => validate_skill_slug(custom)?,
+        None => derive_slug_from_path(source_path)?,
+    };
+
+    let report = inspect_skill_file(source_path)?;
+    if !report.allowed {
+        let author = explicit_author.unwrap_or_else(|| "local".to_string());
+        let uri = format_community_skill_uri(&author, &slug);
+        return Ok(SkillImportResult {
+            imported: false,
+            author,
+            slug,
+            uri,
+            installed_path: None,
+            report,
+        });
+    }
+
+    let content = fs::read_to_string(source_path)
+        .map_err(|e| format!("Failed reading validated skill {}: {}", source_path.display(), e))?;
+    // Re-check right before write so TOCTOU file swaps cannot bypass validation.
+    let final_report = validate_skill_markdown(&report.file_name, &content);
+    let author = explicit_author
+        .or_else(|| extract_frontmatter_author(&content))
+        .unwrap_or_else(|| "local".to_string());
+    let uri = format_community_skill_uri(&author, &slug);
+
+    if !final_report.allowed {
+        return Ok(SkillImportResult {
+            imported: false,
+            author,
+            slug,
+            uri,
+            installed_path: None,
+            report: final_report,
+        });
+    }
+
+    let target_dir = skills_root.join("community").join(&author).join(&slug);
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Failed creating {}: {}", target_dir.display(), e))?;
+    let dest = target_dir.join("SKILL.md");
+    fs::write(&dest, content.as_bytes())
+        .map_err(|e| format!("Failed writing {}: {}", dest.display(), e))?;
+
+    Ok(SkillImportResult {
+        imported: true,
+        author,
+        slug,
+        uri,
         installed_path: Some(dest.to_string_lossy().to_string()),
         report: final_report,
     })

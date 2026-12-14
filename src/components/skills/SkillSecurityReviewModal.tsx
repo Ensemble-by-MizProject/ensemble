@@ -14,7 +14,7 @@ export interface SkillSecurityReviewModalProps {
   submitting: boolean;
   onRetry: () => void;
   onClose: () => void;
-  onConfirm: (slugOverride?: string) => void;
+  onConfirm: (slugOverride?: string, authorOverride?: string) => void;
 }
 
 function formatByteSize(bytes: number): string {
@@ -43,42 +43,58 @@ export function SkillSecurityReviewModal({
   onClose,
   onConfirm,
 }: SkillSecurityReviewModalProps) {
+  const authorInputId = useId();
   const slugInputId = useId();
+  const [authorInput, setAuthorInput] = useState("local");
+  const [authorError, setAuthorError] = useState<string | null>(null);
   const [slugInput, setSlugInput] = useState("");
   const [slugError, setSlugError] = useState<string | null>(null);
 
   useEffect(() => {
     if (report) {
+      setAuthorInput("local");
+      setAuthorError(null);
       setSlugInput(suggestSlug(report.fileName));
       setSlugError(null);
     } else {
+      setAuthorInput("local");
+      setAuthorError(null);
       setSlugInput("");
       setSlugError(null);
     }
   }, [report]);
 
-  const validateSlug = (raw: string): string | null => {
+  const validateSlugField = (raw: string, label: string): string | null => {
     const trimmed = raw.trim().toLowerCase();
     if (!trimmed) return null;
     if (trimmed.length < 2 || trimmed.length > 64) {
-      return "Slug must be between 2 and 64 characters.";
+      return `${label} must be between 2 and 64 characters.`;
     }
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(trimmed)) {
-      return "Use lowercase letters, numbers, hyphens, and underscores starting with a letter or digit.";
+      return `${label}: use lowercase letters, numbers, hyphens, and underscores starting with a letter or digit.`;
     }
     return null;
   };
 
   const handleConfirm = () => {
     if (!report?.allowed || submitting) return;
-    const validationErr = validateSlug(slugInput);
-    if (validationErr) {
-      setSlugError(validationErr);
+    const authorErr = validateSlugField(authorInput, "Author namespace");
+    if (authorErr) {
+      setAuthorError(authorErr);
       return;
     }
-    const clean = slugInput.trim().toLowerCase();
-    onConfirm(clean || undefined);
+    const slugErr = validateSlugField(slugInput, "Skill slug");
+    if (slugErr) {
+      setSlugError(slugErr);
+      return;
+    }
+    const cleanAuthor = authorInput.trim().toLowerCase();
+    const cleanSlug = slugInput.trim().toLowerCase();
+    onConfirm(cleanSlug || undefined, cleanAuthor || undefined);
   };
+
+  const previewAuthor = authorInput.trim().toLowerCase() || "local";
+  const previewSlug = slugInput.trim().toLowerCase() || "skill-name";
 
   return (
     <ModalDialog
@@ -191,6 +207,28 @@ export function SkillSecurityReviewModal({
 
           {report.allowed && (
             <div className="skill-slug-field">
+              <label htmlFor={authorInputId} className="skill-slug-field__label">
+                Community Author Namespace
+              </label>
+              <input
+                id={authorInputId}
+                type="text"
+                className={`skill-slug-field__input${authorError ? " has-error" : ""}`}
+                value={authorInput}
+                onChange={(e) => {
+                  setAuthorInput(e.target.value);
+                  setAuthorError(null);
+                }}
+                placeholder="local or author handle"
+                aria-invalid={Boolean(authorError)}
+              />
+              {authorError && (
+                <div className="security-repo-form__feedback is-error" role="alert">
+                  <Icon name="error" size={14} />
+                  <span>{authorError}</span>
+                </div>
+              )}
+
               <label htmlFor={slugInputId} className="skill-slug-field__label">
                 Skill Folder Slug
               </label>
@@ -207,7 +245,8 @@ export function SkillSecurityReviewModal({
                 aria-invalid={Boolean(slugError)}
               />
               <span className="skill-slug-field__hint">
-                Stored under your local Ensemble skills directory as <code>&lt;slug&gt;/SKILL.md</code>.
+                Stored locally and exposed to MCP agents at{" "}
+                <code>ensemble://skills/community/{previewAuthor}/{previewSlug}</code>.
               </span>
               {slugError && (
                 <div className="security-repo-form__feedback is-error" role="alert">

@@ -411,17 +411,21 @@ export interface SkillSecurityReportDto {
 
 export interface SkillImportResultDto {
   imported: boolean;
+  author: string;
   slug: string;
+  uri: string;
   installedPath: string | null;
   report: SkillSecurityReportDto;
 }
 
 export interface InstalledSkillInfoDto {
   slug: string;
-  uri: string | null;
+  uri: string;
+  author: string;
   title: string;
   description: string;
-  source: "bundled" | "local";
+  source: "bundled" | "community" | "local";
+  enabled: boolean;
   installedPath: string | null;
   byteSize: number;
   lineCount: number;

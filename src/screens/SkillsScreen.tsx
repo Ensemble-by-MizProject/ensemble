@@ -15,6 +15,7 @@ import { Icon } from "../components/ui/Icon";
 import { M3LoadingIndicator } from "../components/ui/M3LoadingIndicator";
 import { ModalDialog } from "../components/ui/ModalDialog";
 import { SplitPillButton } from "../components/ui/SplitPillButton";
+import { SwitchControl } from "../components/ui/SwitchControl";
 import { EmptyStateCard, ErrorStateCard, LoadingStateCard } from "../components/ui/StateCards";
 import "../styles/plugins.css";
 
@@ -99,7 +100,12 @@ export function SkillsScreen({
   );
 
   const localSkills = useMemo(
-    () => skills.filter((s) => s.source === "local"),
+    () => skills.filter((s) => s.source === "community" || s.source === "local"),
+    [skills],
+  );
+
+  const enabledSkillsCount = useMemo(
+    () => skills.filter((s) => s.enabled).length,
     [skills],
   );
 
@@ -114,7 +120,7 @@ export function SkillsScreen({
     (items: InstalledSkillInfoDto[]) => {
       if (!normalizedQuery) return items;
       return items.filter((item) => {
-        const haystack = `${item.title} ${item.slug} ${item.uri ?? ""} ${item.description}`.toLowerCase();
+        const haystack = `${item.title} ${item.slug} ${item.author} ${item.uri} ${item.description}`.toLowerCase();
         return haystack.includes(normalizedQuery);
       });
     },
@@ -151,11 +157,11 @@ export function SkillsScreen({
     }
   };
 
-  const handleConfirmSkillImport = async (slugOverride?: string) => {
+  const handleConfirmSkillImport = async (slugOverride?: string, authorOverride?: string) => {
     if (!reviewPath) return;
     setReviewSubmitting(true);
     try {
-      const result = await api.importLocalSkill(reviewPath, slugOverride);
+      const result = await api.importLocalSkill(reviewPath, slugOverride, authorOverride);
       if (!result.imported) {
         setReviewReport(result.report);
         notify(result.report.summary || "Skill import blocked by security validation.", "danger");
@@ -166,7 +172,10 @@ export function SkillsScreen({
       setReviewError(null);
       await loadSkills();
       setActiveTab("local");
-      notify(`Imported skill "${result.slug}" after passing security validation.`, "success");
+      notify(
+        `Imported "${result.slug}" at ${result.uri} after passing security validation.`,
+        "success",
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setReviewError(message);
@@ -197,15 +206,36 @@ export function SkillsScreen({
     }
   };
 
-  const handleUninstallLocal = async (slug: string, title: string) => {
-    setBusySlug(slug);
+  const handleToggleSkillEnabled = async (skill: InstalledSkillInfoDto, enabled: boolean) => {
+    setBusySlug(skill.uri);
     try {
-      const updated = await api.uninstallLocalSkill(slug);
+      const updated = await api.toggleSkillEnabled(skill.uri, enabled);
       setSkills(updated);
-      if (previewSkill?.slug === slug) {
+      if (previewSkill?.uri === skill.uri) {
+        const refreshed = updated.find((s) => s.uri === skill.uri) ?? null;
+        setPreviewSkill(refreshed);
+      }
+      notify(
+        `${skill.title} ${enabled ? "enabled for MCP and AI agents" : "disabled"}.`,
+        "info",
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(`Failed updating skill state: ${message}`, "danger");
+    } finally {
+      setBusySlug(null);
+    }
+  };
+
+  const handleUninstallLocal = async (skill: InstalledSkillInfoDto) => {
+    setBusySlug(skill.uri);
+    try {
+      const updated = await api.uninstallLocalSkill(skill.uri);
+      setSkills(updated);
+      if (previewSkill?.uri === skill.uri) {
         setPreviewSkill(null);
       }
-      notify(`Removed local skill "${title}".`, "info");
+      notify(`Removed custom skill "${skill.title}".`, "info");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       notify(`Failed removing skill: ${message}`, "danger");
@@ -216,7 +246,7 @@ export function SkillsScreen({
 
   const tabs: { id: SkillsScreenTab; label: string; icon: string }[] = [
     { id: "bundled", label: `Bundled (${bundledSkills.length})`, icon: "menu_book" },
-    { id: "local", label: `Imported Local (${localSkills.length})`, icon: "folder_special" },
+    { id: "local", label: `Custom / Community (${localSkills.length})`, icon: "folder_special" },
     { id: "security", label: "Security Rules", icon: "verified_user" },
   ];
 
@@ -237,41 +267,57 @@ export function SkillsScreen({
   };
 
   const renderSkillCard = (skill: InstalledSkillInfoDto) => {
-    const isBusy = busySlug === skill.slug;
+    const isBusy = busySlug === skill.uri;
     const isBundled = skill.source === "bundled";
 
     return (
-      <article key={`${skill.source}-${skill.slug}`} className="plugin-card">
+      <article key={skill.uri} className="plugin-card">
         <div className="plugin-card__header">
           <div className="plugin-card__title-wrap">
             <h2 className="plugin-card__name">{skill.title}</h2>
             <div className="plugin-card__meta">
-              <code className="plugin-card__version">{skill.slug}</code>
+              <code className="plugin-card__version">{skill.author}/{skill.slug}</code>
               <span className="plugin-card__dot" aria-hidden="true">
                 ·
               </span>
               <span className="plugin-card__author">
                 {formatByteSize(skill.byteSize)} · {skill.lineCount} lines
               </span>
+              <span
+                className={`plugin-status-pill ${skill.enabled ? "is-success" : "is-muted"}`}
+              >
+                <Icon
+                  name={skill.enabled ? "check_circle" : "pause_circle"}
+                  size={12}
+                />
+                <span>{skill.enabled ? "Enabled" : "Disabled"}</span>
+              </span>
             </div>
           </div>
-          <span className="plugin-card__category">
-            {isBundled ? "Bundled Offline" : "Local .md"}
-          </span>
+          <SwitchControl
+            label={skill.enabled ? "Enabled" : "Disabled"}
+            checked={skill.enabled}
+            disabled={isBusy}
+            onChange={(checked) => void handleToggleSkillEnabled(skill, checked)}
+          />
         </div>
 
         <p className="plugin-card__description">{skill.description}</p>
 
         <div className="plugin-card__scopes" aria-label="Skill verification and scope">
-          {skill.uri && (
-            <span className="plugin-scope-chip is-chapter">
-              <Icon name="hub" size={13} />
-              <span>{skill.uri}</span>
-            </span>
-          )}
+          <span className="plugin-scope-chip is-chapter">
+            <Icon name="hub" size={13} />
+            <span>{skill.uri}</span>
+          </span>
           <span className="plugin-scope-chip is-ui">
             <Icon name="description" size={13} />
-            <span>Markdown Only</span>
+            <span>
+              {isBundled
+                ? "Bundled Offline"
+                : skill.source === "community"
+                  ? "Community .md"
+                  : "Local .md"}
+            </span>
           </span>
           <span
             className={`plugin-scope-chip ${skill.securityPassed ? "is-sandbox" : "is-network"}`}
@@ -286,10 +332,23 @@ export function SkillsScreen({
         </div>
 
         <div className="plugin-card__footer">
-          <span className="plugin-card__filename" title={skill.installedPath ?? skill.slug}>
+          <span className="plugin-card__filename" title={skill.installedPath ?? skill.uri}>
             {skill.installedPath ?? "Built into Ensemble binary"}
           </span>
           <div className="plugin-card__footer-actions">
+            <Button
+              variant="outlined"
+              size="sm"
+              icon="content_copy"
+              disabled={isBusy}
+              onClick={() =>
+                void copyToClipboard(skill.uri).then(() =>
+                  notify(`Copied ${skill.uri}`, "success"),
+                )
+              }
+            >
+              Copy URI
+            </Button>
             <Button
               variant="outlined"
               size="sm"
@@ -306,7 +365,7 @@ export function SkillsScreen({
                 icon="delete"
                 className="plugins-danger-btn"
                 disabled={isBusy}
-                onClick={() => void handleUninstallLocal(skill.slug, skill.title)}
+                onClick={() => void handleUninstallLocal(skill)}
               >
                 Remove
               </Button>
@@ -659,7 +718,7 @@ export function SkillsScreen({
                       <div className="security-well is-success">
                         <Icon name="check_circle" size={16} />
                         <span>
-                          {bundledSkills.length} bundled and {localSkills.length} local skills checked ({blockedSkillsCount} blocked alerts).
+                          {enabledSkillsCount} of {skills.length} skills active ({bundledSkills.length} bundled, {localSkills.length} custom; {blockedSkillsCount} blocked alerts).
                         </span>
                       </div>
                       <div className="settings-actions-row">
@@ -708,7 +767,9 @@ export function SkillsScreen({
           setReviewReport(null);
           setReviewError(null);
         }}
-        onConfirm={(slugOverride) => void handleConfirmSkillImport(slugOverride)}
+        onConfirm={(slugOverride, authorOverride) =>
+          void handleConfirmSkillImport(slugOverride, authorOverride)
+        }
       />
 
       <ModalDialog

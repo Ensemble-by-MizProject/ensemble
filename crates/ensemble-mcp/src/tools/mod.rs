@@ -3,6 +3,7 @@ mod chapters;
 mod lore;
 mod media;
 mod project;
+mod skills;
 
 use crate::activity::{AgentActivityEvent, AgentActivityType};
 use crate::security::{
@@ -163,6 +164,7 @@ pub fn build_tool_router() -> ToolRouter<EnsembleMcpService> {
     router.merge(EnsembleMcpService::lore_tool_router());
     router.merge(EnsembleMcpService::agentic_tool_router());
     router.merge(EnsembleMcpService::media_tool_router());
+    router.merge(EnsembleMcpService::skills_tool_router());
     router
 }
 

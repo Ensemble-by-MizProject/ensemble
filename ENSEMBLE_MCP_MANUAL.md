@@ -80,7 +80,9 @@ Ensemble bundles 12 focused co-authoring skills locally in `resources/agent-kit/
 11. `ensemble-gender-orientations` (`ensemble://guide/gender-orientations`): Gender identity, pronoun continuity, and orientation craft.
 12. `ensemble-reader-evaluation` (`ensemble://guide/reader-evaluation`): Reader-perspective beta evaluation, comprehension audit, and rating/warning alignment.
 
-- **Older / fileless harnesses:** Query `ensemble://guide/co-authoring` (compiled guide combining all 12 skills) or read `~/.config/Ensemble/mcp_manual.md`.
+- **Older / fileless harnesses:** Query `ensemble://guide/co-authoring` (compiled guide combining all enabled bundled skills) or read `~/.config/Ensemble/mcp_manual.md`.
+- **Custom & community skills:** Installed custom skills are mounted at `ensemble://skills/community/<author>/<skill-name>` (when enabled and validated) and can be discovered with `list_skills` or retrieved on demand via `fetch_skill`.
+- **Enable / Disable per skill:** Toggle any bundled or custom skill ON/OFF inside **Skills**. Disabled skills are excluded from MCP `resources/list`, `fetch_skill`, `resources/read`, and `ensemble://guide/co-authoring`.
 - **Antigravity (AGY) Plugin Wrapper:** **Coming Soon** (staged in `resources/agent-kit/agy-plugin/`).
 
 ### Skill Import Security Rules & Agent Refusal Policy

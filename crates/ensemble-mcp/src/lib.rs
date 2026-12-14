@@ -24,13 +24,16 @@ pub use server::{
     EnsembleMcpService, McpAgentSession, McpHandler, McpServer, McpTestResult, DEFAULT_MCP_PORT,
 };
 pub use skill_security::{
-    import_validated_skill, inspect_skill_file, validate_skill_markdown, validate_skill_slug,
+    format_community_skill_uri, import_validated_community_skill, import_validated_skill,
+    inspect_skill_file, parse_community_skill_uri, validate_skill_markdown, validate_skill_slug,
     SkillFindingSeverity, SkillImportResult, SkillSecurityFinding, SkillSecurityReport,
-    MAX_SKILL_BYTES,
+    COMMUNITY_SKILL_URI_PREFIX, MAX_SKILL_BYTES,
 };
 pub use skills_bundle::{
-    compiled_legacy_guide_markdown, extract_skills_to_root, list_available_skills,
-    uninstall_local_skill, BundledSkill, InstalledSkillInfo, BUNDLED_SKILLS,
+    compiled_legacy_guide_markdown, compiled_legacy_guide_markdown_for_root,
+    extract_skills_to_root, list_available_skills, load_disabled_skill_uris,
+    resolve_skill_for_mcp, set_skill_enabled, uninstall_local_skill, BundledSkill,
+    InstalledSkillInfo, ResolvedSkillContent, BUNDLED_SKILLS,
 };
 pub use tools::{all_tool_definitions, get_mcp_all_tool_definitions};
 pub use transport::ipc::default_ipc_path;

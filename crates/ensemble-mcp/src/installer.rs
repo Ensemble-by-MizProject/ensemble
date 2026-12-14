@@ -188,9 +188,10 @@ Ensemble applies explicit user-controlled gates to every MCP call:
 - `ensemble://project/lore`
 - `ensemble://project/metadata.xml`
 
-## Guide Resources (`ensemble://guide/*`)
+## Guide Resources (`ensemble://guide/*` & `ensemble://skills/community/*`)
 
 {guide_uris}
+- `ensemble://skills/community/{{author}}/{{skillName}}` (installed custom and community skills enabled in Ensemble; also queryable via `list_skills` and `fetch_skill`)
 
 ## Available MCP Tools ({tool_count})
 
