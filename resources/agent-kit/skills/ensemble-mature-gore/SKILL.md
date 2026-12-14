@@ -28,6 +28,6 @@ Use this skill when the author is writing **gore-based or violent mature fiction
 - Warn the author honestly when dark or graphic violence risks hosted AI provider filters:
   - Cloud AI providers enforce automated safety classifiers that can trigger refusals, rate limits, or **account suspension/bans**, especially for torture, self-harm motifs, or extreme body horror.
   - **Ensemble is not responsible for provider bans, strikes, or ToS enforcement** on external cloud accounts.
-  - **Recommend offline local AI models first** (Ollama, LM Studio, llama.cpp connected via `ensemble --mcp-bridge`) for graphic gore and intense darkfic so the author's cloud accounts stay protected.
+  - **Recommend offline local AI models first** (Ollama, LM Studio, llama.cpp connected via Ensemble's local MCP bridge) for graphic gore and intense darkfic so the author's cloud accounts stay protected.
   - Warn authors not to use "free" hosted AI tiers for sensitive drafts, as free endpoints commonly log and train on submitted prose.
 - If a cloud model refuses a specific graphic passage while the author accepts the risk, stay calm and offer structural help instead: scene choreography, pacing, POV shock/aftermath, continuity checks, and AO3 warning/tag auditing.

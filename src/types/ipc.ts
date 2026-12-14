@@ -389,6 +389,33 @@ export interface AgentActivityDto {
   timestamp: string;
 }
 
+export type SkillFindingSeverity = "block" | "warning";
+
+export interface SkillSecurityFindingDto {
+  code: string;
+  severity: SkillFindingSeverity;
+  line: number | null;
+  message: string;
+  excerpt: string;
+}
+
+export interface SkillSecurityReportDto {
+  allowed: boolean;
+  fileName: string;
+  byteSize: number;
+  lineCount: number;
+  sha256Hex: string;
+  summary: string;
+  findings: SkillSecurityFindingDto[];
+}
+
+export interface SkillImportResultDto {
+  imported: boolean;
+  slug: string;
+  installedPath: string | null;
+  report: SkillSecurityReportDto;
+}
+
 export interface LoreEntityDto {
   id: string;
   name: string;

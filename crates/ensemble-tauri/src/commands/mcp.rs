@@ -1,12 +1,14 @@
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use ensemble_mcp::{
-    ActiveGrantInfo, AgentActivityEvent, AgentInstallResult, ApprovalDecision, McpAccessMode,
-    McpAgentInstaller, McpAgentSession, McpSecurityConfig, McpServer, McpTestResult,
-    PendingApprovalRequest,
+    import_validated_skill, inspect_skill_file, ActiveGrantInfo, AgentActivityEvent,
+    AgentInstallResult, ApprovalDecision, McpAccessMode, McpAgentInstaller, McpAgentSession,
+    McpSecurityConfig, McpServer, McpTestResult, PendingApprovalRequest, SkillImportResult,
+    SkillSecurityReport,
 };
 use ensemble_theme::{AppSettings, McpAccessMode as ThemeMcpAccessMode, ThemeManager};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,6 +223,21 @@ pub fn install_mcp_agent_configs(state: State<'_, AppState>) -> AppResult<AgentI
         .unwrap_or_default();
     let port = state.mcp_server.actual_port();
     Ok(McpAgentInstaller::install_all(&exe, port))
+}
+
+#[tauri::command]
+pub fn inspect_skill_import(path: String) -> AppResult<SkillSecurityReport> {
+    inspect_skill_file(Path::new(&path)).map_err(AppError::Validation)
+}
+
+#[tauri::command]
+pub fn import_local_skill(path: String, slug: Option<String>) -> AppResult<SkillImportResult> {
+    import_validated_skill(
+        Path::new(&path),
+        &McpAgentInstaller::local_skills_root(),
+        slug.as_deref(),
+    )
+    .map_err(AppError::Validation)
 }
 
 #[tauri::command]

@@ -4,6 +4,7 @@ pub mod installer;
 pub mod resources;
 pub mod security;
 pub mod server;
+pub mod skill_security;
 pub mod skills_bundle;
 pub mod tools;
 pub mod transport;
@@ -21,6 +22,11 @@ pub use security::{
 };
 pub use server::{
     EnsembleMcpService, McpAgentSession, McpHandler, McpServer, McpTestResult, DEFAULT_MCP_PORT,
+};
+pub use skill_security::{
+    import_validated_skill, inspect_skill_file, validate_skill_markdown, validate_skill_slug,
+    SkillFindingSeverity, SkillImportResult, SkillSecurityFinding, SkillSecurityReport,
+    MAX_SKILL_BYTES,
 };
 pub use skills_bundle::{
     compiled_legacy_guide_markdown, extract_skills_to_root, BundledSkill, BUNDLED_SKILLS,

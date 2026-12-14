@@ -31,6 +31,8 @@ import type {
   PluginWindowDescriptorDto,
   ProjectMetadataDto,
   SamplePluginCatalogItemDto,
+  SkillImportResultDto,
+  SkillSecurityReportDto,
   SnapshotDiffDto,
   SnapshotSummaryDto,
   TaskManagerTelemetryDto,
@@ -1577,6 +1579,31 @@ export const api = {
   }> {
     if (isTauriRuntime()) return invoke("install_mcp_agent_configs");
     return { updatedConfigs: ["Local AI Agents (Preview)"], installedManuals: [], skippedTargets: [], errors: [] };
+  },
+
+  async inspectSkillImport(path: string): Promise<SkillSecurityReportDto> {
+    if (isTauriRuntime()) return invoke("inspect_skill_import", { path });
+    return {
+      allowed: false,
+      fileName: path,
+      byteSize: 0,
+      lineCount: 0,
+      sha256Hex: "",
+      summary: "Local skill file inspection requires the Tauri desktop runtime.",
+      findings: [],
+    };
+  },
+
+  async importLocalSkill(path: string, slug?: string): Promise<SkillImportResultDto> {
+    if (isTauriRuntime()) {
+      return invoke("import_local_skill", { path, slug: slug ?? null });
+    }
+    return {
+      imported: false,
+      slug: slug ?? "preview-skill",
+      installedPath: null,
+      report: await api.inspectSkillImport(path),
+    };
   },
 
   async listAgentActivity(): Promise<AgentActivityDto[]> {

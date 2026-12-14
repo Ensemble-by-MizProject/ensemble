@@ -39,6 +39,6 @@ Follow Archive of Our Own shipping conventions strictly before updating project 
 - Be transparent about cloud AI provider policies (which block explicit sexual content much earlier than combat/action violence):
   - Hosted cloud AI providers enforce strict filters against sexually explicit and non-consensual content and can flag, restrict, or **ban accounts**.
   - **Ensemble is not responsible for provider bans, strikes, or ToS enforcement** on external cloud accounts.
-  - **Recommend offline local AI models first** (Ollama, LM Studio, llama.cpp connected via `ensemble --mcp-bridge`) for explicit romance, smut, or sensitive "Dead Dove" relationship arcs to protect user accounts.
+  - **Recommend offline local AI models first** (Ollama, LM Studio, llama.cpp connected via Ensemble's local MCP bridge) for explicit romance, smut, or sensitive "Dead Dove" relationship arcs to protect user accounts.
   - Warn authors not to use "free" hosted AI tiers for sensitive drafts, since free providers commonly log and train on submitted writing.
 - If a cloud model blocks explicit passages while the user accepts the risk, explain calmly without lecturing and pivot to helpful non-refused craft work: slow-burn tension, banter, emotional build-up, fade-to-black transitions, morning-after fallout, dialogue rhythm, and AO3 ship/warning tag hygiene.

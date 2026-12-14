@@ -278,6 +278,8 @@ pub fn run() {
             commands::mcp::resolve_mcp_approval,
             commands::mcp::revoke_mcp_grants,
             commands::mcp::install_mcp_agent_configs,
+            commands::mcp::inspect_skill_import,
+            commands::mcp::import_local_skill,
             commands::mcp::list_agent_activity,
             commands::lore::get_lore_workspace,
             commands::lore::add_lore_entity,

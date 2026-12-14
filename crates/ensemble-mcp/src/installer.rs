@@ -46,6 +46,10 @@ impl McpAgentInstaller {
         ensemble_core::paths::AppPaths::app_config_dir()
     }
 
+    pub fn local_skills_root() -> PathBuf {
+        Self::ensemble_config_dir().join("skills")
+    }
+
     pub fn antigravity_config_path() -> String {
         Self::home_dir()
             .join(".gemini/antigravity/mcp_config.json")
@@ -271,7 +275,7 @@ Ensemble applies explicit user-controlled gates to every MCP call:
                 .push(format!("Claude Code ({} not found)", claude_code_cfg));
         }
 
-        let local_skills_root = Self::ensemble_config_dir().join("skills");
+        let local_skills_root = Self::local_skills_root();
         match extract_skills_to_root(&local_skills_root) {
             Ok(mut paths) => res.installed_manuals.append(&mut paths),
             Err(e) => res.errors.push(e),
