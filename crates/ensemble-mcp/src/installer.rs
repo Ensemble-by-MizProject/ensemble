@@ -116,6 +116,11 @@ impl McpAgentInstaller {
         for s in BUNDLED_SKILLS {
             skill_summary.push_str(&format!("- `{}` (`{}`): {}\n", s.slug, s.uri, s.description));
         }
+        let mut guide_uris = String::from("- `ensemble://guide/co-authoring` (compiled guide for older / fileless harnesses)\n");
+        for s in BUNDLED_SKILLS {
+            guide_uris.push_str(&format!("- `{}`\n", s.uri));
+        }
+        let skill_count = BUNDLED_SKILLS.len();
 
         format!(
             r#"# Ensemble MCP Server & Legacy Co-Authoring Manual
@@ -144,7 +149,7 @@ Ensemble (`ao3-typewriter`) embeds an `rmcp` MCP server inside the running deskt
 
 ## Bundled Agentic Skills (Offline, Progressive Disclosure)
 
-Install MCP Client Config extracts 5 self-contained skills locally (zero external skill host dependency) under `~/.config/Ensemble/skills/` and detected `~/.agents/skills/`, `~/.gemini/antigravity/skills/`, and `~/.claude/skills/` folders. Older or fileless harnesses can also read `ensemble://guide/co-authoring` or the individual skill URIs below:
+Install MCP Client Config extracts {skill_count} self-contained skills locally (zero external skill host dependency) under `~/.config/Ensemble/skills/` and detected `~/.agents/skills/`, `~/.gemini/antigravity/skills/`, and `~/.claude/skills/` folders. Older or fileless harnesses can also read `ensemble://guide/co-authoring` or the individual skill URIs below:
 
 {skill_summary}
 
@@ -181,12 +186,7 @@ Ensemble applies explicit user-controlled gates to every MCP call:
 
 ## Guide Resources (`ensemble://guide/*`)
 
-- `ensemble://guide/co-authoring` (compiled guide for older / fileless harnesses)
-- `ensemble://guide/studio`
-- `ensemble://guide/canon-research`
-- `ensemble://guide/crackfic-oneshot`
-- `ensemble://guide/original-worldbuilding`
-- `ensemble://guide/mature-content`
+{guide_uris}
 
 ## Available MCP Tools ({tool_count})
 
@@ -197,7 +197,9 @@ Ensemble applies explicit user-controlled gates to every MCP call:
             discovery_path = discovery_path,
             port = port,
             server_key = UNIFIED_SERVER_KEY,
+            skill_count = skill_count,
             skill_summary = skill_summary,
+            guide_uris = guide_uris.trim_end(),
             tool_count = tool_count,
             tool_summary = tool_summary
         )
@@ -275,7 +277,7 @@ Ensemble applies explicit user-controlled gates to every MCP call:
             Err(e) => res.errors.push(e),
         }
 
-        // 3. Extract the 5 bundled skills into existing harness/agent skill roots.
+        // 3. Extract all bundled skills into existing harness/agent skill roots.
         let home = Self::home_dir();
         let harness_skill_roots = [
             (home.join(".agents"), home.join(".agents/skills")),

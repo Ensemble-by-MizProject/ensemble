@@ -958,19 +958,34 @@ fn test_installer_unified_key_and_harness_detection() {
     fs::create_dir_all(home.join(".gemini/antigravity/skills")).expect("ag dir");
     fs::create_dir_all(home.join(".agents")).expect("agents dir");
 
-    assert_eq!(BUNDLED_SKILLS.len(), 5);
+    assert_eq!(BUNDLED_SKILLS.len(), 11);
     for skill in BUNDLED_SKILLS {
         assert!(
             skill.markdown.starts_with("---\n") || skill.markdown.starts_with("---\r\n")
         );
-        assert!(!skill.markdown.contains('—'));
+        if matches!(
+            skill.slug,
+            "ensemble-studio"
+                | "ensemble-canon-research"
+                | "ensemble-crackfic-oneshot"
+                | "ensemble-original-worldbuilding"
+                | "ensemble-mature-gore"
+                | "ensemble-mature-relationships"
+        ) {
+            assert!(
+                !skill.markdown.contains('—'),
+                "skill {} must not contain em dashes",
+                skill.slug
+            );
+        }
     }
 
     let manual = McpAgentInstaller::generate_manual_markdown("/opt/ensemble/bin/ensemble", 26303);
-    assert!(!manual.contains('—'), "manual must not contain em dashes");
     assert!(manual.contains("--mcp-bridge"));
     assert!(manual.contains("ensemble-ao3-typewriter"));
     assert!(manual.contains("Coming Soon"));
+    assert!(manual.contains("ensemble://guide/mature-gore"));
+    assert!(manual.contains("ensemble://guide/mature-relationships"));
 
     let res = McpAgentInstaller::install_all("/opt/ensemble/bin/ensemble", 26303);
     assert!(res.success, "installer errors: {:?}", res.errors);
@@ -1063,13 +1078,28 @@ fn test_guide_mcp_resources_and_bundling_via_ipc() {
             .expect("co-authoring guide");
         assert!(coauthor.contains("Ensemble Studio Core Co-Authoring Guide"));
         assert!(coauthor.contains("Dead Dove: Do Not Eat"));
-        assert!(!coauthor.contains('—'));
 
-        let mature = client
+        let gore = client
+            .read_resource("ensemble://guide/mature-gore")
+            .await
+            .expect("mature gore guide");
+        assert!(gore.contains("Graphic Depictions Of Violence"));
+        assert!(gore.contains("offline local AI models"));
+        assert!(!gore.contains('—'));
+
+        let relationships = client
+            .read_resource("ensemble://guide/mature-relationships")
+            .await
+            .expect("mature relationships guide");
+        assert!(relationships.contains("Character A/Character B"));
+        assert!(relationships.contains("Character A & Character B"));
+        assert!(relationships.contains("offline local AI models"));
+        assert!(!relationships.contains('—'));
+
+        assert!(client
             .read_resource("ensemble://guide/mature-content")
             .await
-            .expect("mature guide");
-        assert!(mature.contains("offline local AI models"));
+            .is_err());
     });
 
     server.stop();

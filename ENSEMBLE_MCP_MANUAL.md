@@ -65,15 +65,21 @@ All MCP traffic respects the security controls configured in **Settings > AI Age
 
 ## 4. Bundled Offline Skills & `ensemble://guide/*` Resources
 
-Ensemble bundles 5 focused co-authoring skills locally in `resources/agent-kit/skills/` (no external `skills.sh` dependency) and extracts them when you run **Install MCP Client Config** (`~/.config/Ensemble/skills/` plus detected `~/.agents/skills/`, `~/.gemini/antigravity/skills/`, and `~/.claude/skills/`):
+Ensemble bundles 11 focused co-authoring skills locally in `resources/agent-kit/skills/` (no external `skills.sh` dependency) and extracts them when you run **Install MCP Client Config** (`~/.config/Ensemble/skills/` plus detected `~/.agents/skills/`, `~/.gemini/antigravity/skills/`, and `~/.claude/skills/`):
 
 1. `ensemble-studio` (`ensemble://guide/studio`): Live state querying, voice preservation, approval batching, `#workskin` HTML, and continuity guardrails.
 2. `ensemble-canon-research` (`ensemble://guide/canon-research`): Official canon adherence, browser-first anti-bot research, niche fandom collaboration, and `[Verified Canon]` vs `[AU / Twist Divergence]` tagging.
 3. `ensemble-crackfic-oneshot` (`ensemble://guide/crackfic-oneshot`): Unhinged/crackfic timing, grammar, dialogue clarity, and AO3 HTML formatting.
 4. `ensemble-original-worldbuilding` (`ensemble://guide/original-worldbuilding`): `.grph` Lore Graph worldbuilding and multi-sided plausibility without preachiness.
-5. `ensemble-mature-content` (`ensemble://guide/mature-content`): Non-judgmental AO3 tagging for Dead Dove/explicit themes, cloud AI ToS warnings, offline local AI preference, and avoiding free hosted data-harvesting models.
+5. `ensemble-mature-gore` (`ensemble://guide/mature-gore`): Gore-based mature fiction, graphic violence, horror, combat/medical trauma, AO3 violence warnings, cloud ToS warnings, and offline local AI preference.
+6. `ensemble-mature-relationships` (`ensemble://guide/mature-relationships`): Relationship-based mature/explicit fiction, AO3 `/` vs `&` shipping precision, poly vs love triangles, dark romance consent tagging, cloud ToS warnings, and offline local AI preference.
+7. `ensemble-shipping-guidelines` (`ensemble://guide/shipping-guidelines`): Relationship roadmaps (`relationship_roadmap.md`), `/` vs `&` continuity, and respecting author ship choices across all ratings.
+8. `ensemble-localization` (`ensemble://guide/localization`): Translation and cross-cultural localization without stereotypes or stiff literal phrasing.
+9. `ensemble-rtl-cjk` (`ensemble://guide/rtl-cjk`): RTL and CJK punctuation, directionality, and AO3 typography rules.
+10. `ensemble-gender-orientations` (`ensemble://guide/gender-orientations`): Gender identity, pronoun continuity, and orientation craft.
+11. `ensemble-reader-evaluation` (`ensemble://guide/reader-evaluation`): Reader-perspective beta evaluation, comprehension audit, and rating/warning alignment.
 
-- **Older / fileless harnesses:** Query `ensemble://guide/co-authoring` (compiled guide combining all 5 skills) or read `~/.config/Ensemble/mcp_manual.md`.
+- **Older / fileless harnesses:** Query `ensemble://guide/co-authoring` (compiled guide combining all 11 skills) or read `~/.config/Ensemble/mcp_manual.md`.
 - **Antigravity (AGY) Plugin Wrapper:** **Coming Soon** (staged in `resources/agent-kit/agy-plugin/`).
 
 ---

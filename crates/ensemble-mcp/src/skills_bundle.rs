@@ -51,12 +51,21 @@ pub const BUNDLED_SKILLS: &[BundledSkill] = &[
         ),
     },
     BundledSkill {
-        slug: "ensemble-mature-content",
-        uri: "ensemble://guide/mature-content",
-        title: "Dark, Mature & Dead Dove Fiction Guide",
-        description: "Non-judgmental AO3 tagging, strictly fictional boundaries, cloud provider ToS warnings, and offline local AI model guidance.",
+        slug: "ensemble-mature-gore",
+        uri: "ensemble://guide/mature-gore",
+        title: "Gore, Graphic Violence & Dark Horror Fiction Guide",
+        description: "Guidance for gore-based mature fiction, graphic violence, body horror, combat/medical trauma, and violence Dead Dove darkfic, plus cloud ToS and local AI guidance.",
         markdown: include_str!(
-            "../../../resources/agent-kit/skills/ensemble-mature-content/SKILL.md"
+            "../../../resources/agent-kit/skills/ensemble-mature-gore/SKILL.md"
+        ),
+    },
+    BundledSkill {
+        slug: "ensemble-mature-relationships",
+        uri: "ensemble://guide/mature-relationships",
+        title: "Mature Relationships, Explicit Intimacy & AO3 Shipping Guide",
+        description: "Guidance for Mature/Explicit intimacy, AO3 `/` vs `&` shipping precision, poly vs love triangles, background ship discipline, dark romance consent tagging, and local AI guidance.",
+        markdown: include_str!(
+            "../../../resources/agent-kit/skills/ensemble-mature-relationships/SKILL.md"
         ),
     },
     BundledSkill {

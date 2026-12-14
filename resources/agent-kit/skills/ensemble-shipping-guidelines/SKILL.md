@@ -36,7 +36,9 @@ Great fanfic relationships—romantic, platonic, familial, or messy—feel earne
 ## 5. Respect the Author's Ships & Tags (No Unsolicited Rewrites)
 
 - Treat the author's chosen ships, tropes, and tags as authoritative. Do **not** push to swap pairings, "fix" messy/angsty/toxic dynamics into wholesome ones, or heavily suggest reworking their tag list.
+- Avoid over-tagging minor/background pairings in primary `relationships`: suggest placing brief mentions or past breakups into freeform tags (such as `Background A/B` or `Past A/B`) only if it prevents misleading rarepair readers.
+- When a pairing involves `Mature` or `Explicit` intimacy, smut, dub-con/non-con, or "Dead Dove: Do Not Eat" relationship arcs, pair this roadmap with `ensemble-mature-relationships` (and `ensemble-mature-gore` if graphic violence/horror is also present).
 - Only bring up tag modifications for:
-  - **Clear typos or formatting errors** (e.g., misspelled character names, accidental `/` vs. `&` mix-up).
+  - **Clear typos or formatting errors** (e.g., misspelled character names, accidental `/` vs. `&` mix-up, mismatched `categories` like `F/F` vs `M/M` vs `Multi`).
   - **Brief reclarifications** when an existing tag directly contradicts what the author just asked to write (e.g., a `Gen` / `A & B` work where the author asks for a romantic confession).
 - Only modify metadata via `update_project_metadata` after the author explicitly confirms.
