@@ -940,6 +940,12 @@ export const api = {
     return structuredClone(browserFallbackState.plugins);
   },
 
+  async trustPluginHash(sha256Hex: string, label: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("trust_plugin_hash", { sha256Hex, label });
+    }
+  },
+
   async inspectLocalPlugin(path: string): Promise<PluginSecurityReviewDto> {
     if (isTauriRuntime()) return invoke("inspect_local_plugin", { path });
     const filename = path.split("/").pop() || "community_quote_fetcher.er";
@@ -972,6 +978,8 @@ export const api = {
       alreadyInstalled: Boolean(existing),
       existingVersion: existing?.version ?? null,
       sha256Hex: "8f3c2d91a4e07b15620c9a3d55f8e12b90c4e1a6738f1d440a21c7b9e6a3d104",
+      trustStatus: "unverified",
+      trustSourceLabel: "Unverified Script (No Signature or Local Trust Entry)",
       byteSize: sourcePreview.length,
       lineCount: sourcePreview.split("\n").length,
       syntaxValid: true,
@@ -1070,6 +1078,8 @@ export const api = {
       alreadyInstalled: Boolean(existing),
       existingVersion: existing?.version ?? null,
       sha256Hex: "2b4d90c3e7f12844b89d01a5c4e2f80912d3c4b5a6e7f8091a2b3c4d5e6f7081",
+      trustStatus: "bundled_verified",
+      trustSourceLabel: `Ensemble Bundled Sample (${item.name})`,
       byteSize: sourcePreview.length,
       lineCount: sourcePreview.split("\n").length,
       syntaxValid: true,
@@ -1190,6 +1200,8 @@ export const api = {
       alreadyInstalled: true,
       existingVersion: plugin.version,
       sha256Hex: "4c1e8b30a9f275c1d6e092a384f5b71029c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4",
+      trustStatus: "unverified",
+      trustSourceLabel: "Unverified Script (No Signature or Local Trust Entry)",
       byteSize: sourcePreview.length,
       lineCount: sourcePreview.split("\n").length,
       syntaxValid: true,
@@ -1920,6 +1932,7 @@ export const api = {
       workSkinCss: resolvedCss,
       sourceKind: html.includes('id="preface"') ? "download-html" : "live-page",
       warnings: plainWords === 0 ? ["No chapter prose detected."] : [],
+      suspiciousDirectiveWarnings: [],
     };
   },
 

@@ -5,7 +5,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -781,44 +781,13 @@ pub fn verify_bearer_token(expected: &str, provided: &str) -> bool {
 }
 
 pub fn ensure_secure_dir(dir: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
-    }
-    Ok(())
+    ensemble_core::fs_secure::ensure_private_dir(dir)
 }
 
 pub fn write_secure_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        ensure_secure_dir(parent)?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut opts = OpenOptions::new();
-        opts.create(true).write(true).truncate(true).mode(0o600);
-        let mut file = opts.open(path)?;
-        file.write_all(contents)?;
-        file.flush()?;
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(path, contents)
-    }
+    ensemble_core::fs_secure::write_private_file(path, contents)
 }
 
 fn open_append_secure(path: &Path) -> std::io::Result<fs::File> {
-    let mut opts = OpenOptions::new();
-    opts.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    opts.open(path)
+    ensemble_core::fs_secure::open_private_append(path)
 }

@@ -84,13 +84,13 @@ export function McpApprovalReviewModal({
     >
       <div className="mcp-review-modal__body">
         <div className="modal-meta-strip">
-          <span className="modal-meta-chip">
-            <Icon name="smart_toy" size={14} />
-            <span>Client-reported agent: {actorLabel}</span>
-          </span>
           <span className="modal-meta-chip" title="Server-assigned MCP session identifier">
             <Icon name="badge" size={14} />
-            <span>Session: <code>{request.sessionId}</code></span>
+            <span>Session ID: <code>{request.sessionId}</code></span>
+          </span>
+          <span className="modal-meta-chip">
+            <Icon name="smart_toy" size={14} />
+            <span>Client-reported: {actorLabel}</span>
           </span>
           <span className="modal-meta-chip">
             <Icon name="build" size={14} />

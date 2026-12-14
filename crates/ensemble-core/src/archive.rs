@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 use zip::write::SimpleFileOptions;
@@ -126,20 +126,8 @@ impl ZstdArchive {
             .map_err(|e| format!("Zstandard compression failed: {}", e))?;
 
         let dest = dest_path.as_ref();
-        if let Some(parent) = dest.parent() {
-            if !parent.as_os_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
-        }
-        let mut out_file =
-            File::create(dest).map_err(|e| format!("Could not create '{}': {}", dest.display(), e))?;
-        out_file
-            .write_all(&compressed)
-            .map_err(|e| format!("Could not write archive '{}': {}", dest.display(), e))?;
-        out_file
-            .flush()
-            .map_err(|e| format!("Could not flush archive '{}': {}", dest.display(), e))?;
-        Ok(())
+        crate::fs_secure::write_private_file(dest, &compressed)
+            .map_err(|e| format!("Could not write archive '{}': {}", dest.display(), e))
     }
 
     /// Compresses `file_entries` into a standard PKZIP Deflate container (`0x504B0304`).
@@ -152,7 +140,7 @@ impl ZstdArchive {
             let mut zip = ZipWriter::new(&mut zip_buf);
             let options = SimpleFileOptions::default()
                 .compression_method(CompressionMethod::Deflated)
-                .unix_permissions(0o644);
+                .unix_permissions(0o600);
             for (rel_path, data) in file_entries {
                 let clean_path = rel_path.trim_start_matches("./").replace('\\', "/");
                 zip.start_file(&clean_path, options)
@@ -165,12 +153,7 @@ impl ZstdArchive {
         }
 
         let dest = dest_path.as_ref();
-        if let Some(parent) = dest.parent() {
-            if !parent.as_os_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
-        }
-        fs::write(dest, zip_buf.into_inner())
+        crate::fs_secure::write_private_file(dest, zip_buf.get_ref())
             .map_err(|e| format!("Could not write ZIP archive '{}': {}", dest.display(), e))
     }
 
@@ -179,7 +162,7 @@ impl ZstdArchive {
         src_path: impl AsRef<Path>,
     ) -> Result<BTreeMap<String, Vec<u8>>, String> {
         let src = src_path.as_ref();
-        let meta = fs::metadata(src)
+        let meta = std::fs::metadata(src)
             .map_err(|e| format!("Could not stat archive '{}': {}", src.display(), e))?;
         if meta.len() > MAX_COMPRESSED_ARCHIVE_BYTES as u64 {
             return Err(format!(
@@ -189,7 +172,7 @@ impl ZstdArchive {
             ));
         }
 
-        let archive_bytes = fs::read(src)
+        let archive_bytes = std::fs::read(src)
             .map_err(|e| format!("Could not read archive '{}': {}", src.display(), e))?;
         if archive_bytes.len() < 4 {
             return Err("Archive is smaller than 4-byte magic header".to_string());

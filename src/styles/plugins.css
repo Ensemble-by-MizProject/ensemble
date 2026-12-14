@@ -1353,6 +1353,63 @@
   color: var(--color-text-primary);
 }
 
+.security-review-trust-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-base);
+  color: var(--color-text-secondary);
+}
+
+.security-review-trust-pill.is-verified {
+  background: var(--color-accent-tonal-bg);
+  color: var(--color-accent-on-tonal);
+  border-color: var(--color-accent-text);
+}
+
+.security-review-verify-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.security-review-verify-row__input {
+  flex: 1;
+  min-width: 220px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-base);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.security-review-verify-row__input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.security-review-verify-status {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.security-review-verify-status.is-match {
+  color: var(--color-text-primary);
+}
+
+.security-review-verify-status.is-mismatch {
+  color: var(--color-accent-text);
+}
+
 .security-review-risk-pill {
   display: inline-flex;
   align-items: center;

@@ -254,6 +254,9 @@ fn test_sanitizer_blocks_dangerous_url_schemes() {
         r#"<p><a href="JavaScript&colon;alert(1)">named-colon</a></p>"#,
         r#"<p><a href="vbscript:msgbox(1)">vb</a></p>"#,
         r#"<p><a href="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;">data-link</a></p>"#,
+        r#"<p><a href="//evil.example/phish">proto-rel</a></p>"#,
+        r#"<p><a href="\\evil.example\share">backslash-rel</a></p>"#,
+        r#"<p><img src="http://example.org/insecure.png" alt="http-img" /></p>"#,
         r#"<p><img src="javascript:alert(1)" alt="bad" /></p>"#,
         r#"<p><img src="data:image/svg+xml,&lt;svg onload=alert(1)&gt;" alt="svg-data" /></p>"#,
     ];

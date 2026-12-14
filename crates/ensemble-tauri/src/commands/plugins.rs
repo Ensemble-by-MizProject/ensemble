@@ -113,6 +113,8 @@ pub struct PluginSecurityReviewDto {
     pub already_installed: bool,
     pub existing_version: Option<String>,
     pub sha256_hex: String,
+    pub trust_status: String,
+    pub trust_source_label: String,
     pub byte_size: usize,
     pub line_count: usize,
     pub syntax_valid: bool,
@@ -916,6 +918,8 @@ fn build_security_review_dto(
     }
 
     let audit = PluginScanner::audit_script(source_code);
+    let (trust_status, trust_source_label) =
+        resolve_plugin_provenance(&audit.sha256_hex, input.source_kind);
     let installed_list = pm.plugins();
     let existing = installed_list.iter().find(|p| p.id == plugin_id);
     let already_installed = existing.is_some();
@@ -1134,6 +1138,8 @@ fn build_security_review_dto(
         already_installed,
         existing_version,
         sha256_hex: audit.sha256_hex,
+        trust_status,
+        trust_source_label,
         byte_size: audit.byte_size,
         line_count: audit.line_count,
         syntax_valid: audit.syntax_valid,
@@ -1575,6 +1581,75 @@ pub fn get_plugin_window(
     Ok(wins.get(&plugin_id).cloned())
 }
 
+fn trusted_plugin_hashes_path() -> PathBuf {
+    AppPaths::app_config_dir().join("trusted_plugin_hashes.json")
+}
+
+fn load_trusted_plugin_hashes() -> BTreeMap<String, String> {
+    let path = trusted_plugin_hashes_path();
+    let Ok(bytes) = fs::read(path) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_slice::<BTreeMap<String, String>>(&bytes).unwrap_or_default()
+}
+
+fn resolve_plugin_provenance(sha256_hex: &str, source_kind: &str) -> (String, String) {
+    let norm = sha256_hex.trim().to_ascii_lowercase();
+    for sample in BUILTIN_SAMPLE_PLUGINS {
+        let sample_audit = PluginScanner::audit_script(sample.source);
+        if sample_audit.sha256_hex.eq_ignore_ascii_case(&norm) {
+            return (
+                "bundled_verified".to_string(),
+                format!("Ensemble Bundled Sample ({})", sample.name),
+            );
+        }
+    }
+    if source_kind == "sample" {
+        return (
+            "bundled_verified".to_string(),
+            "Ensemble Bundled Sample".to_string(),
+        );
+    }
+    if let Some(label) = load_trusted_plugin_hashes().get(&norm) {
+        return (
+            "user_trusted".to_string(),
+            format!("Local Trusted Hash ({})", label),
+        );
+    }
+    (
+        "unverified".to_string(),
+        "Unverified Script (No Signature or Local Trust Entry)".to_string(),
+    )
+}
+
+#[tauri::command]
+pub fn trust_plugin_hash(sha256_hex: String, label: String) -> AppResult<()> {
+    let clean = sha256_hex.trim().to_ascii_lowercase();
+    if clean.len() != 64 || !clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(AppError::Validation(
+            "Expected a 64-character hexadecimal SHA-256 hash.".to_string(),
+        ));
+    }
+    let clean_label: String = label
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(80)
+        .collect();
+    let display_label = if clean_label.is_empty() {
+        "Verified Publisher Hash".to_string()
+    } else {
+        clean_label
+    };
+    let mut map = load_trusted_plugin_hashes();
+    map.insert(clean, display_label);
+    let json = serde_json::to_vec_pretty(&map)?;
+    ensemble_core::fs_secure::write_private_file(&trusted_plugin_hashes_path(), &json)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_marketplace_repo_url() -> AppResult<String> {
     if let Ok(text) = fs::read_to_string(marketplace_repo_config_path()) {
@@ -1602,8 +1677,6 @@ pub fn set_marketplace_repo_url(url: String) -> AppResult<String> {
         ));
     }
 
-    let dir = AppPaths::app_config_dir();
-    fs::create_dir_all(&dir)?;
-    fs::write(marketplace_repo_config_path(), trimmed.as_bytes())?;
+    ensemble_core::fs_secure::write_private_file(&marketplace_repo_config_path(), trimmed.as_bytes())?;
     Ok(trimmed.to_string())
 }

@@ -222,6 +222,8 @@ export interface PluginSecurityReviewDto {
   alreadyInstalled: boolean;
   existingVersion: string | null;
   sha256Hex: string;
+  trustStatus: "bundled_verified" | "user_trusted" | "unverified";
+  trustSourceLabel: string;
   byteSize: number;
   lineCount: number;
   syntaxValid: boolean;
@@ -534,6 +536,7 @@ export interface Ao3HtmlPreviewDto {
   workSkinCss: string;
   sourceKind: string;
   warnings: string[];
+  suspiciousDirectiveWarnings?: string[];
 }
 
 export interface Ao3WebviewStatusDto {

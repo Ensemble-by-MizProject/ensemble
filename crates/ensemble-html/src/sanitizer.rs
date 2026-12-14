@@ -134,7 +134,16 @@ fn is_safe_ao3_url(attr_name: &str, raw_value: &str) -> bool {
         .collect();
 
     if attr_name == "src" {
-        return normalized.starts_with("http://") || normalized.starts_with("https://");
+        return normalized.starts_with("https://");
+    }
+
+    // href: block protocol-relative URLs (`//example.org`, `\\example.org`, `/\...`, `\/...`)
+    if normalized.starts_with("//")
+        || normalized.starts_with("\\\\")
+        || normalized.starts_with("/\\")
+        || normalized.starts_with("\\/")
+    {
+        return false;
     }
 
     // href: allow fragments, safe web/mailto schemes, or scheme-less relative paths.

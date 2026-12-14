@@ -1185,6 +1185,7 @@ dependencies = [
  "tar",
  "tempfile",
  "uuid",
+ "windows-sys 0.52.0",
  "zip",
  "zstd",
 ]
@@ -1215,6 +1216,7 @@ dependencies = [
  "ensemble-core",
  "ensemble-html",
  "http",
+ "libc",
  "log",
  "once_cell",
  "parking_lot",
@@ -1236,6 +1238,7 @@ dependencies = [
  "tower",
  "url",
  "uuid",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1287,6 +1290,7 @@ dependencies = [
  "ensemble-net",
  "ensemble-plugin-engine",
  "ensemble-theme",
+ "libc",
  "log",
  "parking_lot",
  "rand 0.8.8",

@@ -688,6 +688,21 @@ export function Ao3ImportModal({
                     <span>{w}</span>
                   </div>
                 ))}
+
+                {htmlPreview.suspiciousDirectiveWarnings &&
+                  htmlPreview.suspiciousDirectiveWarnings.length > 0 && (
+                    <div className="modal-alert is-warning" role="alert">
+                      <Icon name="gpp_maybe" size={18} />
+                      <div className="modal-alert__body">
+                        <p className="modal-alert__title">
+                          Suspicious instruction-like patterns detected in imported HTML
+                        </p>
+                        <p className="modal-alert__desc">
+                          {htmlPreview.suspiciousDirectiveWarnings.join(" ")}
+                        </p>
+                      </div>
+                    </div>
+                  )}
               </section>
             )}
 
@@ -872,6 +887,15 @@ export function Ao3ImportModal({
                       {webviewStatus.capturedDownloadPreview.totalWords.toLocaleString()} words
                     </span>
                   </div>
+                  {webviewStatus.capturedDownloadPreview.suspiciousDirectiveWarnings &&
+                    webviewStatus.capturedDownloadPreview.suspiciousDirectiveWarnings.length > 0 && (
+                      <div className="modal-alert is-warning" role="alert">
+                        <Icon name="gpp_maybe" size={18} />
+                        <span>
+                          Suspicious instruction-like or hidden control patterns detected in downloaded work.
+                        </span>
+                      </div>
+                    )}
                 </div>
                 <Button
                   variant="primary"

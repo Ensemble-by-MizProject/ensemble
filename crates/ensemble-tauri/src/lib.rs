@@ -290,6 +290,7 @@ pub fn run() {
             commands::plugins::get_plugin_window,
             commands::plugins::get_marketplace_repo_url,
             commands::plugins::set_marketplace_repo_url,
+            commands::plugins::trust_plugin_hash,
             commands::mcp::get_mcp_status,
             commands::mcp::set_mcp_enabled,
             commands::mcp::acknowledge_mcp_warning,

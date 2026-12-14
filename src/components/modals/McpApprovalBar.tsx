@@ -42,11 +42,17 @@ export function McpApprovalBar({
         />
         <div className="mcp-approval-bar__copy">
           <div className="mcp-approval-bar__headline">
-            <strong className="mcp-approval-bar__actor">{actorLabel}</strong>
+            <strong className="mcp-approval-bar__actor">Client-reported: {actorLabel}</strong>
             <span> is trying to </span>
             <span className="mcp-approval-bar__action">{current.plainActionSummary}</span>
           </div>
           <div className="mcp-approval-bar__meta">
+            <span
+              className="mcp-approval-bar__chip"
+              title={`Server-assigned session ID: ${current.sessionId}`}
+            >
+              Session {current.sessionId.slice(0, 8)}
+            </span>
             {current.targetLabel && <span className="mcp-approval-bar__chip">{current.targetLabel}</span>}
             {current.hasUnsavedEdits && (
               <span className="mcp-approval-bar__chip is-warning">Unsaved chapter edits in RAM</span>

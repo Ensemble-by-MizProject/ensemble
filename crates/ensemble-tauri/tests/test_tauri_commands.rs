@@ -259,5 +259,192 @@ fn single_instance_requires_auth_token_and_validates_open_target() {
     assert!(SingleInstanceManager::validate_open_file_argument(&invalid_file.to_string_lossy()).is_none());
     assert!(SingleInstanceManager::validate_open_file_argument("/nonexistent/story.ao3proj").is_none());
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir_mode = std::fs::metadata(&runtime).expect("runtime dir stat").permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700, "runtime dir must be 0700 on Unix");
+    }
+
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn app_commands_match_manifest_and_enforce_path_guards() {
+    use std::collections::BTreeSet;
+
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lib_src = std::fs::read_to_string(manifest_dir.join("src/lib.rs")).expect("read lib.rs");
+    let start = lib_src
+        .find("tauri::generate_handler![")
+        .expect("generate_handler block start");
+    let rest = &lib_src[start..];
+    let end = rest.find("])").expect("generate_handler block end");
+    let block = &rest["tauri::generate_handler![".len()..end];
+
+    let registered: BTreeSet<String> = block
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("//"))
+        .map(|l| l.trim_end_matches(',').trim().to_string())
+        .collect();
+
+    let expected_manifest: BTreeSet<String> = [
+        // Path-guarded project/plugin/skill file IO & pickers
+        "commands::project::pick_open_project_file",
+        "commands::project::pick_save_project_file",
+        "commands::project::open_project_file",
+        "commands::project::save_project",
+        "commands::plugins::pick_plugin_file",
+        "commands::plugins::inspect_local_plugin",
+        "commands::plugins::install_local_plugin",
+        "commands::mcp::pick_skill_file",
+        "commands::mcp::inspect_skill_import",
+        "commands::mcp::import_local_skill",
+        // Workspace & chapter editing
+        "commands::project::get_workspace_state",
+        "commands::project::create_new_project",
+        "commands::project::close_project_to_welcome",
+        "commands::project::update_project_metadata",
+        "commands::project::update_work_skin_css",
+        "commands::project::select_chapter",
+        "commands::project::add_chapter",
+        "commands::project::rename_chapter",
+        "commands::project::update_chapter_html",
+        "commands::project::delete_chapter",
+        "commands::project::restore_deleted_chapter",
+        "commands::project::duplicate_chapter",
+        "commands::project::reorder_chapter",
+        "commands::project::list_snapshots",
+        "commands::project::create_snapshot",
+        "commands::project::get_snapshot_diff",
+        // HTML/CSS diagnostics
+        "commands::html::lint_html",
+        "commands::html::lint_css",
+        "commands::html::sanitize_ao3_html",
+        "commands::html::format_html",
+        "commands::html::export_ao3_html",
+        "commands::html::generate_image_embed_html",
+        // Theme & settings
+        "commands::theme::get_theme_state",
+        "commands::theme::set_theme",
+        "commands::theme::set_skin_flavor",
+        "commands::theme::update_app_settings",
+        "commands::theme::reset_app_settings",
+        "commands::theme::rescan_wallpaper_color",
+        // Plugin management & trust
+        "commands::plugins::list_installed_plugins",
+        "commands::plugins::inspect_sample_plugin",
+        "commands::plugins::inspect_installed_plugin",
+        "commands::plugins::update_plugin_permissions",
+        "commands::plugins::list_sample_plugin_catalog",
+        "commands::plugins::install_sample_plugin",
+        "commands::plugins::toggle_plugin_enabled",
+        "commands::plugins::uninstall_plugin",
+        "commands::plugins::run_plugin_action",
+        "commands::plugins::trigger_plugin_widget_callback",
+        "commands::plugins::get_plugin_window",
+        "commands::plugins::get_marketplace_repo_url",
+        "commands::plugins::set_marketplace_repo_url",
+        "commands::plugins::trust_plugin_hash",
+        // MCP server & skills
+        "commands::mcp::get_mcp_status",
+        "commands::mcp::set_mcp_enabled",
+        "commands::mcp::acknowledge_mcp_warning",
+        "commands::mcp::test_mcp_connection",
+        "commands::mcp::resolve_mcp_approval",
+        "commands::mcp::revoke_mcp_grants",
+        "commands::mcp::rotate_mcp_token",
+        "commands::mcp::install_mcp_agent_configs",
+        "commands::mcp::list_installed_skills",
+        "commands::mcp::toggle_skill_enabled",
+        "commands::mcp::uninstall_local_skill",
+        "commands::mcp::list_agent_activity",
+        // Lore graph
+        "commands::lore::get_lore_workspace",
+        "commands::lore::add_lore_entity",
+        "commands::lore::delete_lore_entity",
+        "commands::lore::add_lore_history_event",
+        "commands::lore::update_lore_graph_dsl",
+        "commands::lore::upsert_lore_graph_node",
+        "commands::lore::move_lore_graph_node",
+        "commands::lore::delete_lore_graph_node",
+        "commands::lore::connect_lore_graph_nodes",
+        "commands::lore::delete_lore_graph_connector",
+        "commands::lore::auto_layout_lore_graph",
+        // AO3 network & isolated webview
+        "commands::net::ao3_get_auth_status",
+        "commands::net::ao3_login_with_cookie",
+        "commands::net::ao3_logout",
+        "commands::net::ao3_fetch_works",
+        "commands::net::ao3_fetch_work_skins",
+        "commands::net::ao3_import_work",
+        "commands::net::ao3_preview_html_import",
+        "commands::net::ao3_import_from_html",
+        "commands::net::ao3_extract_work_skin_css",
+        "commands::net::ao3_open_external_url",
+        "commands::net::ao3_webview_status",
+        "commands::net::ao3_webview_open",
+        "commands::net::ao3_webview_navigate",
+        "commands::net::ao3_webview_history_back",
+        "commands::net::ao3_webview_history_forward",
+        "commands::net::ao3_webview_reload",
+        "commands::net::ao3_webview_close",
+        "commands::net::ao3_webview_capture_work",
+        "commands::net::ao3_webview_capture_skin",
+        "commands::net::ao3_webview_import_captured_download",
+        // System telemetry & help
+        "commands::system::get_task_manager_telemetry",
+        "commands::system::get_help_topics",
+        "commands::system::get_about_info",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+
+    assert_eq!(
+        registered, expected_manifest,
+        "Registered Tauri commands diverged from security manifest; classify new commands before exposing them"
+    );
+
+    let project_src = std::fs::read_to_string(manifest_dir.join("src/commands/project.rs")).unwrap();
+    let plugins_src = std::fs::read_to_string(manifest_dir.join("src/commands/plugins.rs")).unwrap();
+    let mcp_src = std::fs::read_to_string(manifest_dir.join("src/commands/mcp.rs")).unwrap();
+    assert!(project_src.contains("validate_project_open_path"));
+    assert!(project_src.contains("validate_project_save_path"));
+    assert!(plugins_src.contains("validate_plugin_file_path"));
+    assert!(mcp_src.contains("validate_skill_file_path"));
+}
+
+#[test]
+fn release_workflow_pins_all_actions_by_commit_sha() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workflow = std::fs::read_to_string(
+        manifest_dir.join("../../.github/workflows/build.yaml"),
+    )
+    .expect("read build.yaml");
+
+    let mut count = 0usize;
+    for line in workflow.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("uses:").or_else(|| trimmed.strip_prefix("- uses:")) {
+            count += 1;
+            let without_comment = rest.split('#').next().unwrap_or("").trim();
+            let (_action, ref_part) = without_comment
+                .split_once('@')
+                .expect("every uses entry must pin @ref");
+            assert_eq!(
+                ref_part.len(),
+                40,
+                "GitHub Action '{}' must be pinned to a 40-char commit SHA",
+                without_comment
+            );
+            assert!(
+                ref_part.chars().all(|c| c.is_ascii_hexdigit()),
+                "GitHub Action '{}' ref must be hex commit SHA",
+                without_comment
+            );
+        }
+    }
+    assert!(count >= 8);
 }

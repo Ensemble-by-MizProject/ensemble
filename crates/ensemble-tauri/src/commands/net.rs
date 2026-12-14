@@ -183,6 +183,7 @@ pub struct Ao3HtmlPreviewDto {
     pub work_skin_css: String,
     pub source_kind: String,
     pub warnings: Vec<String>,
+    pub suspicious_directive_warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -326,6 +327,20 @@ fn build_html_preview(html: &str, custom_css: Option<&str>) -> Ao3HtmlPreviewDto
         parsed.summary.fandoms.clone()
     };
 
+    let mut suspicious_directive_warnings = Vec::new();
+    for ch in &parsed.chapters {
+        for w in ensemble_core::prompt_guard::detect_suspicious_directives(&ch.body_html) {
+            if !suspicious_directive_warnings.contains(&w) {
+                suspicious_directive_warnings.push(w);
+            }
+        }
+    }
+    for w in ensemble_core::prompt_guard::detect_suspicious_directives(&parsed.work_skin_css) {
+        if !suspicious_directive_warnings.contains(&w) {
+            suspicious_directive_warnings.push(w);
+        }
+    }
+
     Ao3HtmlPreviewDto {
         title: if parsed.summary.title.trim().is_empty() {
             "Untitled AO3 HTML Import".to_string()
@@ -346,6 +361,7 @@ fn build_html_preview(html: &str, custom_css: Option<&str>) -> Ao3HtmlPreviewDto
         work_skin_css: parsed.work_skin_css.clone(),
         source_kind,
         warnings,
+        suspicious_directive_warnings,
     }
 }
 

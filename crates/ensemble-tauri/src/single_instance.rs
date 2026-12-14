@@ -427,7 +427,12 @@ impl SingleInstanceManager {
                 #[cfg(unix)]
                 if let Some(ref ul) = unix_listener {
                     if let Ok((mut stream, _)) = ul.accept() {
-                        Self::handle_client_stream(&mut stream, &auth_token, &callback);
+                        if Self::verify_unix_peer_uid(&stream) {
+                            Self::handle_client_stream(&mut stream, &auth_token, &callback);
+                        } else {
+                            let _ = stream.write_all(b"STATUS:DENIED\n");
+                            let _ = stream.flush();
+                        }
                     }
                 }
                 #[cfg(not(unix))]
@@ -441,6 +446,36 @@ impl SingleInstanceManager {
         });
         self.worker_handle = Some(handle);
         true
+    }
+
+    #[cfg(unix)]
+    fn verify_unix_peer_uid(stream: &std::os::unix::net::UnixStream) -> bool {
+        use std::os::unix::io::AsRawFd;
+        let fd = stream.as_raw_fd();
+        #[cfg(target_os = "linux")]
+        {
+            let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            let rc = unsafe {
+                libc::getsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_PEERCRED,
+                    (&mut cred as *mut libc::ucred).cast(),
+                    &mut len,
+                )
+            };
+            rc == 0
+                && len as usize == std::mem::size_of::<libc::ucred>()
+                && cred.uid == unsafe { libc::geteuid() }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let mut euid: libc::uid_t = 0;
+            let mut egid: libc::gid_t = 0;
+            let rc = unsafe { libc::getpeereid(fd, &mut euid, &mut egid) };
+            rc == 0 && euid == unsafe { libc::geteuid() }
+        }
     }
 
     fn handle_client_stream<S: Read + Write>(
