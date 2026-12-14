@@ -2439,6 +2439,7 @@ fn test_readonly_mode_blocks_post_agent_thought_and_read_tools_do_not_mutate() {
     for ch in &mut sample.chapters {
         ch.dirty_chapter = false;
     }
+    let initial_history_len = sample.agentic_data.history_entries().len();
     handler.set_project(Some(sample));
     assert!(server.start(0));
     let ipc_path = server.ipc_path();
@@ -2475,7 +2476,8 @@ fn test_readonly_mode_blocks_post_agent_thought_and_read_tools_do_not_mutate() {
             ("get_lore_data", json!({})),
             ("get_lore_graph", json!({})),
             ("get_problems", json!({})),
-            ("get_word_count", json!({})),
+            ("get_project_history", json!({})),
+            ("list_image_embeds", json!({})),
             ("get_agent_presence", json!({})),
             ("get_agentic_summary", json!({})),
             ("get_agent_history", json!({})),
@@ -2491,7 +2493,7 @@ fn test_readonly_mode_blocks_post_agent_thought_and_read_tools_do_not_mutate() {
         let guard = ws.lock();
         let proj = guard.project.as_ref().expect("project");
         assert!(!proj.dirty, "read-only tools and blocked writes must not dirty project");
-        assert!(proj.agentic_data.history_entries().is_empty());
+        assert_eq!(proj.agentic_data.history_entries().len(), initial_history_len);
     }
 
     server.stop();

@@ -86,13 +86,18 @@ fn test_plugin_engine_full_suite() {
             "    status.set_badge(val)\n",
         );
 
+        let storage_perms = PluginPermissions {
+            allow_storage: true,
+            ..Default::default()
+        };
         assert!(
-            pm.load_plugin_from_source(
+            pm.load_plugin_from_source_with_permissions(
                 "test_plugin_b",
                 "Test Plugin B",
                 script2,
                 "",
-                "uidp_test_beta_secret_222"
+                "uidp_test_beta_secret_222",
+                Some(storage_perms)
             )
             .is_ok()
         );
@@ -112,13 +117,18 @@ fn test_plugin_engine_full_suite() {
             "    storage.get(\"../uidp_test_alpha_secret_111/saved_title\")\n",
         );
 
+        let storage_perms = PluginPermissions {
+            allow_storage: true,
+            ..Default::default()
+        };
         assert!(
-            pm.load_plugin_from_source(
+            pm.load_plugin_from_source_with_permissions(
                 "test_traversal",
                 "Traversal",
                 script_traversal,
                 "",
-                "uidp_test_trav_333"
+                "uidp_test_trav_333",
+                Some(storage_perms)
             )
             .is_ok()
         );

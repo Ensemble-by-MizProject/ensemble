@@ -33,6 +33,7 @@ impl AesCipher {
     pub const KEY_SIZE: usize = 32;
     pub const IV_SIZE: usize = 16;
     pub const LEGACY_PBKDF2_ITERATIONS: u32 = 1024;
+    pub const DEFAULT_SECRET_PBKDF2_ITERATIONS: u32 = 10_000;
     pub const CURRENT_PBKDF2_ITERATIONS: u32 = 600_000;
     pub const MIN_PBKDF2_ITERATIONS: u32 = 1024;
     pub const MAX_PBKDF2_ITERATIONS: u32 = 2_000_000;
@@ -62,11 +63,14 @@ impl AesCipher {
     }
 
     pub fn encrypt_envelope(plaintext: &[u8], passphrase_or_secret: &[u8]) -> Result<Vec<u8>, String> {
-        Self::encrypt_envelope_with_iterations(
-            plaintext,
-            passphrase_or_secret,
-            Self::CURRENT_PBKDF2_ITERATIONS,
-        )
+        // The empty-passphrase secret is a hardcoded public constant; using 600k iterations on it
+        // adds zero brute-force resistance while delaying regular saves, so keep 600k for real passphrases.
+        let iterations = if passphrase_or_secret.is_empty() {
+            Self::DEFAULT_SECRET_PBKDF2_ITERATIONS
+        } else {
+            Self::CURRENT_PBKDF2_ITERATIONS
+        };
+        Self::encrypt_envelope_with_iterations(plaintext, passphrase_or_secret, iterations)
     }
 
     pub fn encrypt_envelope_with_iterations(

@@ -190,22 +190,6 @@ function sanitizePreviewWorkSkinCss(
 
   return { css: next, externalCount };
 }
-  "p",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "blockquote",
-  "div",
-  "hr",
-  "ul",
-  "ol",
-  "pre",
-  "figure",
-  "table",
-]);
 
 const SYNC_TAGS = new Set([
   "p",
