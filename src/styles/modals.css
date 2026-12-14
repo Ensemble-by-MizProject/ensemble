@@ -633,8 +633,9 @@
 }
 
 .status-pill.is-warning {
-  background-color: color-mix(in srgb, var(--color-status-warning) 18%, transparent);
+  background-color: color-mix(in srgb, var(--color-status-warning) 10%, var(--color-surface-elevated));
   color: var(--color-status-warning);
+  border: 1px solid color-mix(in srgb, var(--color-status-warning) 35%, transparent);
 }
 
 .status-pill.is-danger {

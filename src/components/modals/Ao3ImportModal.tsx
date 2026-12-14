@@ -451,7 +451,7 @@ export function Ao3ImportModal({
       open={open}
       onClose={onClose}
       title="Import Work from AO3"
-      subtitle="Import downloaded AO3 HTML and Work Skins, browse in-app, or use legacy cookie fetch"
+      subtitle="Import downloaded AO3 HTML and Work Skins, browse in-app, or use legacy cookie fetch (deprecating soon in Q1 2027)"
       icon="cloud_download"
       size="lg"
       footer={
@@ -537,11 +537,13 @@ export function Ao3ImportModal({
               type="button"
               role="tab"
               aria-selected={sourceTab === "legacy"}
+              aria-label="Legacy Cookie (Deprecating soon in Q1 2027)"
               className={`editor-mode-tab${sourceTab === "legacy" ? " is-active" : ""}`}
               onClick={() => setSourceTab("legacy")}
             >
               <Icon name="cookie" size={15} />
               <span>Legacy Cookie</span>
+              <span className="status-pill is-warning">Deprecating Q1 2027</span>
             </button>
           </div>
         </div>
@@ -950,17 +952,17 @@ export function Ao3ImportModal({
           </div>
         )}
 
-        {/* TAB 3: Legacy Cookie Direct Fetch (Post-October Warning) */}
+        {/* TAB 3: Legacy Cookie Direct Fetch (Deprecating Q1 2027 & Post-October Warning) */}
         {sourceTab === "legacy" && (
           <div role="tabpanel" aria-label="Legacy cookie fetch" className="ao3-import-body">
             <div className="modal-alert is-warning" role="alert">
               <Icon name="warning" size={18} />
               <div className="modal-alert__body">
                 <p className="modal-alert__title">
-                  Legacy Direct Fetch: Mostly Unavailable After AO3&apos;s October Security Incident
+                  AO3 Import via Cookie Input: Deprecating soon in Q1 2027
                 </p>
                 <p className="modal-alert__desc">
-                  Following the October security incident and multi-week downtime, AO3 enforces stricter traffic delays and routes direct HTTP requests into heavily throttled bot servers (HTTP 429, HTTP 503, or timeouts). Use File &amp; Browser or In-App Browser for reliable imports.
+                  Direct cookie import will be removed in Q1 2027. Following the October security incident and multi-week downtime, AO3 enforces stricter traffic delays and routes direct HTTP requests into heavily throttled bot servers (HTTP 429, HTTP 503, or timeouts). Use File &amp; Browser or In-App Browser for reliable imports.
                 </p>
                 <div className="modal-alert__actions">
                   <Button variant="tonal" size="sm" icon="upload_file" onClick={() => setSourceTab("file")}>
@@ -1031,7 +1033,7 @@ export function Ao3ImportModal({
                     disabled={loggingIn}
                   />
                   <span className="form-field__helper">
-                    Copy the Cookie header from your signed-in browser session on archiveofourown.org.
+                    Copy the Cookie header from your signed-in browser session on archiveofourown.org. Deprecating soon in Q1 2027; switch to File &amp; Browser or In-App Browser.
                   </span>
                 </div>
 
