@@ -419,34 +419,85 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
 #[test]
 fn release_workflow_pins_all_actions_by_commit_sha() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let workflow = std::fs::read_to_string(
-        manifest_dir.join("../../.github/workflows/build.yaml"),
-    )
-    .expect("read build.yaml");
+    let workflows_dir = manifest_dir.join("../../.github/workflows");
 
-    let mut count = 0usize;
-    for line in workflow.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("uses:").or_else(|| trimmed.strip_prefix("- uses:")) {
-            count += 1;
-            let without_comment = rest.split('#').next().unwrap_or("").trim();
-            let (_action, ref_part) = without_comment
-                .split_once('@')
-                .expect("every uses entry must pin @ref");
-            assert_eq!(
-                ref_part.len(),
-                40,
-                "GitHub Action '{}' must be pinned to a 40-char commit SHA",
-                without_comment
-            );
-            assert!(
-                ref_part.chars().all(|c| c.is_ascii_hexdigit()),
-                "GitHub Action '{}' ref must be hex commit SHA",
-                without_comment
-            );
+    let mut workflow_files: Vec<std::path::PathBuf> = std::fs::read_dir(&workflows_dir)
+        .expect("read .github/workflows directory")
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            if !path.is_file() {
+                return None;
+            }
+            let ext = path.extension().and_then(|e| e.to_str())?;
+            if ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml") {
+                Some(path)
+            } else {
+                None
+            }
+        })
+        .collect();
+    workflow_files.sort();
+
+    let checked_names: Vec<String> = workflow_files
+        .iter()
+        .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+        .collect();
+    assert!(
+        checked_names.iter().any(|n| n == "build.yaml"),
+        "expected build.yaml in .github/workflows, found {:?}",
+        checked_names
+    );
+    assert!(
+        checked_names.iter().any(|n| n == "skills-security-scan.yaml"),
+        "expected skills-security-scan.yaml in .github/workflows, found {:?}",
+        checked_names
+    );
+
+    let mut total_count = 0usize;
+    for path in &workflow_files {
+        let workflow = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {}", path.display(), e));
+        let mut file_count = 0usize;
+        for line in workflow.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed
+                .strip_prefix("uses:")
+                .or_else(|| trimmed.strip_prefix("- uses:"))
+            {
+                file_count += 1;
+                total_count += 1;
+                let without_comment = rest.split('#').next().unwrap_or("").trim();
+                let (_action, ref_part) = without_comment
+                    .split_once('@')
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "every uses entry in {} must pin @ref: {}",
+                            path.display(),
+                            without_comment
+                        )
+                    });
+                assert_eq!(
+                    ref_part.len(),
+                    40,
+                    "GitHub Action '{}' in {} must be pinned to a 40-char commit SHA",
+                    without_comment,
+                    path.display()
+                );
+                assert!(
+                    ref_part.chars().all(|c| c.is_ascii_hexdigit()),
+                    "GitHub Action '{}' in {} ref must be hex commit SHA",
+                    without_comment,
+                    path.display()
+                );
+            }
         }
+        assert!(
+            file_count >= 1,
+            "expected at least one uses: entry in {}",
+            path.display()
+        );
     }
-    assert!(count >= 8);
+    assert!(total_count >= 11);
 }
 
 #[test]
