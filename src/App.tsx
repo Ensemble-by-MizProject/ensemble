@@ -43,6 +43,10 @@ import { ImageEmbedModal } from "./components/modals/ImageEmbedModal";
 import { McpApprovalBar } from "./components/modals/McpApprovalBar";
 import { McpApprovalReviewModal } from "./components/modals/McpApprovalReviewModal";
 import { McpFirstEnableWarningModal } from "./components/modals/McpFirstEnableWarningModal";
+import {
+  UnsavedChangesModal,
+  type UnsavedActionKind,
+} from "./components/modals/UnsavedChangesModal";
 import { Ao3ImportModal } from "./components/modals/Ao3ImportModal";
 import { HelpAboutModal } from "./components/modals/HelpAboutModal";
 import { PluginWindowsLayer, type PluginFloatingSession } from "./components/plugins/PluginWindowModal";
@@ -52,6 +56,9 @@ import { ContextMenu, type ContextMenuItem } from "./components/ui/ContextMenu";
 import type { PopoverMenuItem } from "./components/ui/PopoverMenu";
 
 type AppView = "welcome" | "editor" | "settings" | "plugins" | "lore";
+type PendingUnsavedAction =
+  | { kind: Exclude<UnsavedActionKind, "open-recent"> }
+  | { kind: "open-recent"; path: string };
 type ActiveModal =
   | "none"
   | "properties"
@@ -166,6 +173,9 @@ export function App() {
   const [approvalSubmitting, setApprovalSubmitting] = useState(false);
   const [showMcpWarningModal, setShowMcpWarningModal] = useState(false);
   const [mcpWarningSubmitting, setMcpWarningSubmitting] = useState(false);
+  const [pendingUnsavedAction, setPendingUnsavedAction] =
+    useState<PendingUnsavedAction | null>(null);
+  const [unsavedActionBusy, setUnsavedActionBusy] = useState(false);
   const [plugins, setPlugins] = useState<PluginInfoDto[]>([]);
   const [snapshotCount, setSnapshotCount] = useState(0);
 
@@ -202,6 +212,34 @@ export function App() {
   const htmlSaveTimerRef = useRef<number | null>(null);
   const cssSaveTimerRef = useRef<number | null>(null);
   const lintTimerRef = useRef<number | null>(null);
+  const hasUnsavedChangesRef = useRef(false);
+  const allowWindowCloseRef = useRef(false);
+
+  const isNeverSavedProject = Boolean(workspace.hasProject && !workspace.metadata?.filePath);
+  const hasUnsavedChanges = useMemo(() => {
+    if (!workspace.hasProject) return false;
+    if (saveStatus === "dirty" || saveStatus === "error" || workspace.metadata?.dirty) {
+      return true;
+    }
+    if (!workspace.metadata?.filePath) {
+      const title = (workspace.metadata?.title ?? "").trim();
+      const totalWords = workspace.metadata?.totalWords ?? 0;
+      return totalWords > 0 || workspace.chapters.length > 1 || (title !== "" && title !== "Untitled Work");
+    }
+    return false;
+  }, [
+    saveStatus,
+    workspace.chapters.length,
+    workspace.hasProject,
+    workspace.metadata?.dirty,
+    workspace.metadata?.filePath,
+    workspace.metadata?.title,
+    workspace.metadata?.totalWords,
+  ]);
+
+  useEffect(() => {
+    hasUnsavedChangesRef.current = hasUnsavedChanges;
+  }, [hasUnsavedChanges]);
 
   const showToast = useCallback(
     (
@@ -323,6 +361,10 @@ export function App() {
     });
 
     void api.onOpenFileRequest(async (path) => {
+      if (hasUnsavedChangesRef.current) {
+        setPendingUnsavedAction({ kind: "open-recent", path });
+        return;
+      }
       try {
         const ws = await api.openProjectFile(path);
         applyWorkspace(ws, true);
@@ -498,39 +540,6 @@ export function App() {
     [showToast, themeState.isDarkMode],
   );
 
-  const handleNewProject = useCallback(async () => {
-    try {
-      const ws = await api.createNewProject();
-      applyWorkspace(ws, true);
-      showToast("Created new project", "success");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "danger");
-    }
-  }, [applyWorkspace, showToast]);
-
-  const handleOpenRecent = useCallback(
-    async (path: string) => {
-      try {
-        const ws = await api.openProjectFile(path);
-        applyWorkspace(ws, true);
-        showToast(`Opened ${ws.metadata?.title ?? "project"}`, "success");
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err), "danger");
-      }
-    },
-    [applyWorkspace, showToast],
-  );
-
-  const handleOpenProject = useCallback(async () => {
-    try {
-      const path = await openProjectDialog();
-      if (!path) return;
-      await handleOpenRecent(path);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "danger");
-    }
-  }, [handleOpenRecent, showToast]);
-
   const flushPendingEdits = useCallback(async () => {
     if (htmlSaveTimerRef.current !== null && workspace.activeChapter) {
       window.clearTimeout(htmlSaveTimerRef.current);
@@ -545,8 +554,8 @@ export function App() {
   }, [workspace.activeChapter, workspace.metadata]);
 
   const handleSaveProject = useCallback(
-    async (forcePrompt = false) => {
-      if (!workspace.hasProject || !workspace.metadata) return;
+    async (forcePrompt = false): Promise<boolean> => {
+      if (!workspace.hasProject || !workspace.metadata) return false;
       try {
         setSaveStatus("saving");
         await flushPendingEdits();
@@ -555,33 +564,173 @@ export function App() {
           const chosen = await saveProjectDialog(workspace.metadata.title);
           if (!chosen) {
             setSaveStatus(workspace.metadata.dirty ? "dirty" : "saved");
-            return;
+            return false;
           }
           targetPath = chosen;
         }
         const ws = await api.saveProject(targetPath);
         applyWorkspace(ws, false);
         showToast(`Saved ${ws.metadata?.title ?? "project"}`, "success");
+        return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setSaveStatus("error");
         setSaveErrorDetail(msg);
         showToast(`Could not save project: ${msg}`, "danger");
+        return false;
       }
     },
     [applyWorkspace, flushPendingEdits, showToast, workspace.hasProject, workspace.metadata],
   );
 
-  const handleReturnToWelcome = useCallback(async () => {
+  const executePendingUnsavedAction = useCallback(
+    async (action: PendingUnsavedAction) => {
+      try {
+        switch (action.kind) {
+          case "close-window": {
+            allowWindowCloseRef.current = true;
+            if (isTauriRuntime()) {
+              const win = getCurrentWindow();
+              await win.destroy().catch(() => win.close());
+            }
+            return;
+          }
+          case "return-welcome": {
+            if (htmlSaveTimerRef.current !== null) {
+              window.clearTimeout(htmlSaveTimerRef.current);
+              htmlSaveTimerRef.current = null;
+            }
+            if (cssSaveTimerRef.current !== null) {
+              window.clearTimeout(cssSaveTimerRef.current);
+              cssSaveTimerRef.current = null;
+            }
+            const ws = await api.closeProjectToWelcome();
+            applyWorkspace(ws, false);
+            setView("welcome");
+            return;
+          }
+          case "new-project": {
+            const ws = await api.createNewProject();
+            applyWorkspace(ws, true);
+            showToast("Created new project", "success");
+            return;
+          }
+          case "open-project": {
+            const path = await openProjectDialog();
+            if (!path) return;
+            const ws = await api.openProjectFile(path);
+            applyWorkspace(ws, true);
+            showToast(`Opened ${ws.metadata?.title ?? "project"}`, "success");
+            return;
+          }
+          case "open-recent": {
+            const ws = await api.openProjectFile(action.path);
+            applyWorkspace(ws, true);
+            showToast(`Opened ${ws.metadata?.title ?? "project"}`, "success");
+            return;
+          }
+        }
+      } catch (err) {
+        allowWindowCloseRef.current = false;
+        showToast(err instanceof Error ? err.message : String(err), "danger");
+      }
+    },
+    [applyWorkspace, showToast],
+  );
+
+  const requestProtectedAction = useCallback(
+    (action: PendingUnsavedAction) => {
+      if (hasUnsavedChanges) {
+        setPendingUnsavedAction(action);
+        return;
+      }
+      void executePendingUnsavedAction(action);
+    },
+    [executePendingUnsavedAction, hasUnsavedChanges],
+  );
+
+  const handleUnsavedSaveAndContinue = useCallback(async () => {
+    if (!pendingUnsavedAction) return;
+    const action = pendingUnsavedAction;
+    setUnsavedActionBusy(true);
     try {
-      await flushPendingEdits();
-      const ws = await api.closeProjectToWelcome();
-      applyWorkspace(ws, false);
-      setView("welcome");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "danger");
+      const saved = await handleSaveProject(false);
+      if (!saved) return;
+      setPendingUnsavedAction(null);
+      await executePendingUnsavedAction(action);
+    } finally {
+      setUnsavedActionBusy(false);
     }
-  }, [applyWorkspace, flushPendingEdits, showToast]);
+  }, [executePendingUnsavedAction, handleSaveProject, pendingUnsavedAction]);
+
+  const handleUnsavedDiscardAndContinue = useCallback(async () => {
+    if (!pendingUnsavedAction) return;
+    const action = pendingUnsavedAction;
+    setUnsavedActionBusy(true);
+    try {
+      setPendingUnsavedAction(null);
+      await executePendingUnsavedAction(action);
+    } finally {
+      setUnsavedActionBusy(false);
+    }
+  }, [executePendingUnsavedAction, pendingUnsavedAction]);
+
+  const handleNewProject = useCallback(() => {
+    requestProtectedAction({ kind: "new-project" });
+  }, [requestProtectedAction]);
+
+  const handleOpenRecent = useCallback(
+    (path: string) => {
+      requestProtectedAction({ kind: "open-recent", path });
+    },
+    [requestProtectedAction],
+  );
+
+  const handleOpenProject = useCallback(async () => {
+    if (hasUnsavedChanges) {
+      try {
+        const path = await openProjectDialog();
+        if (!path) return;
+        setPendingUnsavedAction({ kind: "open-recent", path });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), "danger");
+      }
+      return;
+    }
+    void executePendingUnsavedAction({ kind: "open-project" });
+  }, [executePendingUnsavedAction, hasUnsavedChanges, showToast]);
+
+  const handleReturnToWelcome = useCallback(() => {
+    requestProtectedAction({ kind: "return-welcome" });
+  }, [requestProtectedAction]);
+
+  useEffect(() => {
+    if (isTauriRuntime()) {
+      let unlisten: (() => void) | null = null;
+      void getCurrentWindow()
+        .onCloseRequested((event) => {
+          if (hasUnsavedChangesRef.current && !allowWindowCloseRef.current) {
+            event.preventDefault();
+            setPendingUnsavedAction({ kind: "close-window" });
+          }
+        })
+        .then((fn) => {
+          unlisten = fn;
+        })
+        .catch(() => {});
+      return () => {
+        unlisten?.();
+      };
+    }
+
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!hasUnsavedChangesRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, []);
 
   const handleChapterHtmlChange = useCallback(
     (html: string) => {
@@ -1559,6 +1708,8 @@ export function App() {
         open={activeModal === "ao3-import"}
         onClose={() => setActiveModal("none")}
         hasActiveProject={workspace.hasProject}
+        hasUnsavedChanges={hasUnsavedChanges}
+        onSaveCurrentProject={() => handleSaveProject(false)}
         onApplyWorkSkinCss={(css) => {
           handleWorkSkinCssChange(css);
           showToast("Applied Work Skin CSS to active project", "success");
@@ -1623,6 +1774,19 @@ export function App() {
         submitting={mcpWarningSubmitting}
         onCancel={() => setShowMcpWarningModal(false)}
         onConfirmEnable={() => void handleConfirmMcpWarning()}
+      />
+
+      <UnsavedChangesModal
+        open={pendingUnsavedAction !== null}
+        projectTitle={workspace.metadata?.title ?? "Untitled Work"}
+        isNeverSaved={isNeverSavedProject}
+        actionKind={pendingUnsavedAction?.kind ?? null}
+        saving={unsavedActionBusy}
+        onSaveAndContinue={() => void handleUnsavedSaveAndContinue()}
+        onDiscardAndContinue={() => void handleUnsavedDiscardAndContinue()}
+        onCancel={() => {
+          if (!unsavedActionBusy) setPendingUnsavedAction(null);
+        }}
       />
 
       <ContextMenu

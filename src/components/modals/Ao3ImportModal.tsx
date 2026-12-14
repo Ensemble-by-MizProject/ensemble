@@ -29,6 +29,8 @@ export interface Ao3ImportModalProps {
   open: boolean;
   onClose: () => void;
   hasActiveProject?: boolean;
+  hasUnsavedChanges?: boolean;
+  onSaveCurrentProject?: () => Promise<boolean>;
   onApplyWorkSkinCss?: (css: string) => void;
   onImported: (workspace: WorkspaceStateDto) => void;
 }
@@ -53,6 +55,8 @@ export function Ao3ImportModal({
   open,
   onClose,
   hasActiveProject = false,
+  hasUnsavedChanges = false,
+  onSaveCurrentProject,
   onApplyWorkSkinCss,
   onImported,
 }: Ao3ImportModalProps) {
@@ -102,6 +106,8 @@ export function Ao3ImportModal({
   const [worksError, setWorksError] = useState("");
   const [importingWorkId, setImportingWorkId] = useState<number | null>(null);
   const [importError, setImportError] = useState("");
+  const [ownershipConfirmed, setOwnershipConfirmed] = useState(false);
+  const [savingCurrent, setSavingCurrent] = useState(false);
   const [skins, setSkins] = useState<Ao3WorkSkinDto[]>([]);
   const [loadingSkins, setLoadingSkins] = useState(false);
   const [skinsError, setSkinsError] = useState("");
@@ -139,6 +145,7 @@ export function Ao3ImportModal({
     setFileError("");
     setWebviewError("");
     setImportError("");
+    setOwnershipConfirmed(false);
   }, [open]);
 
   const refreshHtmlPreview = useCallback(async (html: string, cssOverride: string) => {
@@ -454,6 +461,56 @@ export function Ao3ImportModal({
       }
     >
       <div className="ao3-import-body">
+        {hasUnsavedChanges && (
+          <div className="modal-alert is-warning" role="alert">
+            <Icon name="warning" size={18} />
+            <div className="modal-alert__body">
+              <p className="modal-alert__title">Your currently open project has unsaved changes</p>
+              <p className="modal-alert__desc">
+                Importing a work replaces the active project in Ensemble. Save your current draft first so unsaved edits are not lost.
+              </p>
+              {onSaveCurrentProject && (
+                <div className="modal-alert__actions">
+                  <Button
+                    variant="tonal"
+                    size="sm"
+                    icon="save"
+                    disabled={savingCurrent || anyBusy}
+                    onClick={() => {
+                      setSavingCurrent(true);
+                      void onSaveCurrentProject().finally(() => setSavingCurrent(false));
+                    }}
+                  >
+                    {savingCurrent ? "Saving..." : "Save Current Project"}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="modal-alert is-warning" role="note">
+          <Icon name="verified_user" size={18} />
+          <div className="modal-alert__body">
+            <p className="modal-alert__title">Verify authorship before importing from AO3</p>
+            <p className="modal-alert__desc">
+              Public AO3 stories and Work Skins can be loaded without signing in, including pages written by other authors. Make sure any story or skin you import is your own work (or that you have the creator&apos;s explicit permission). Importing only reads a copy from the page and never modifies or submits drafts open in AO3.
+            </p>
+          </div>
+        </div>
+
+        <label className="ao3-ownership-ack">
+          <input
+            type="checkbox"
+            checked={ownershipConfirmed}
+            disabled={anyBusy}
+            onChange={(e) => setOwnershipConfirmed(e.target.checked)}
+          />
+          <span>
+            I confirm that the story or Work Skin I am importing belongs to me, or I have permission from the author.
+          </span>
+        </label>
+
         <div className="ao3-mode-header">
           <div className="editor-mode-track" role="tablist" aria-label="AO3 import methods">
             <button
@@ -616,7 +673,7 @@ export function Ao3ImportModal({
                   <Button
                     variant="primary"
                     icon="download_done"
-                    disabled={importingFile || htmlPreview.chapterCount === 0}
+                    disabled={!ownershipConfirmed || importingFile || htmlPreview.chapterCount === 0}
                     onClick={() => void handleImportLoadedHtml()}
                   >
                     {importingFile ? "Importing..." : "Import into Workspace"}
@@ -818,7 +875,7 @@ export function Ao3ImportModal({
                   variant="primary"
                   size="sm"
                   icon="download_done"
-                  disabled={webviewBusy !== ""}
+                  disabled={!ownershipConfirmed || webviewBusy !== ""}
                   onClick={() => void handleImportCapturedDownload()}
                 >
                   {webviewBusy === "download" ? "Importing..." : "Import Downloaded Work"}
@@ -839,7 +896,7 @@ export function Ao3ImportModal({
                 <Button
                   variant="tonal"
                   icon="article"
-                  disabled={!webviewStatus.isOpen || !webviewStatus.canImportWork || webviewBusy !== ""}
+                  disabled={!ownershipConfirmed || !webviewStatus.isOpen || !webviewStatus.canImportWork || webviewBusy !== ""}
                   onClick={() => void handleCaptureWebviewWork()}
                 >
                   {webviewBusy === "work" ? "Capturing Work..." : "Import Open Page as Project"}
@@ -847,7 +904,7 @@ export function Ao3ImportModal({
                 <Button
                   variant="outlined"
                   icon="brush"
-                  disabled={!webviewStatus.isOpen || !webviewStatus.canImportSkin || webviewBusy !== ""}
+                  disabled={!ownershipConfirmed || !webviewStatus.isOpen || !webviewStatus.canImportSkin || webviewBusy !== ""}
                   onClick={() => void handleCaptureWebviewSkin()}
                 >
                   {webviewBusy === "skin" ? "Extracting CSS..." : "Extract Work Skin CSS"}

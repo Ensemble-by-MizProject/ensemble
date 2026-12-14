@@ -2146,3 +2146,55 @@
   gap: 8px;
   width: 100%;
 }
+
+/* Unsaved Changes Confirmation & AO3 Import Ownership Notice */
+.unsaved-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.unsaved-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.unsaved-modal__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.m3-btn--danger-outline {
+  color: var(--color-status-danger);
+  border-color: color-mix(in srgb, var(--color-status-danger) 55%, var(--color-border-outline-elevated));
+}
+
+.m3-btn--danger-outline:hover:not(:disabled) {
+  background-color: var(--diff-del-bg, rgba(248, 113, 113, 0.14));
+}
+
+.ao3-ownership-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-container);
+  border: 1px solid var(--color-border-subtle);
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.ao3-ownership-ack input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--color-accent-primary);
+  cursor: pointer;
+}
