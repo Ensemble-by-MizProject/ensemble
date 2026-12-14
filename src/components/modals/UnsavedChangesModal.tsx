@@ -7,7 +7,8 @@ export type UnsavedActionKind =
   | "return-welcome"
   | "new-project"
   | "open-project"
-  | "open-recent";
+  | "open-recent"
+  | "import-ao3";
 
 export interface UnsavedChangesModalProps {
   open: boolean;
@@ -50,6 +51,12 @@ function actionVerb(kind: UnsavedActionKind | null): {
         title: "Open Another Project?",
         discardLabel: "Discard & Open",
         saveLabel: "Save & Open",
+      };
+    case "import-ao3":
+      return {
+        title: "Save or Discard Current Work?",
+        discardLabel: "Discard & Import",
+        saveLabel: "Save & Import",
       };
     default:
       return {

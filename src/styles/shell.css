@@ -1253,6 +1253,11 @@
   white-space: nowrap;
 }
 
+.ao3-chrome-bar__notice.is-error {
+  color: var(--color-status-danger);
+  max-width: 320px;
+}
+
 .ao3-chrome-btn:focus-visible,
 .ao3-chrome-import-btn:focus-visible {
   outline: 2px solid var(--color-focus-ring);

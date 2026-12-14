@@ -31,6 +31,7 @@ export interface Ao3ImportModalProps {
   hasActiveProject?: boolean;
   hasUnsavedChanges?: boolean;
   onSaveCurrentProject?: () => Promise<boolean>;
+  onDiscardCurrentProject?: () => Promise<boolean>;
   onApplyWorkSkinCss?: (css: string) => void;
   onImported: (workspace: WorkspaceStateDto) => void;
 }
@@ -57,6 +58,7 @@ export function Ao3ImportModal({
   hasActiveProject = false,
   hasUnsavedChanges = false,
   onSaveCurrentProject,
+  onDiscardCurrentProject,
   onApplyWorkSkinCss,
   onImported,
 }: Ao3ImportModalProps) {
@@ -108,12 +110,18 @@ export function Ao3ImportModal({
   const [importError, setImportError] = useState("");
   const [ownershipConfirmed, setOwnershipConfirmed] = useState(false);
   const [savingCurrent, setSavingCurrent] = useState(false);
+  const [discardingCurrent, setDiscardingCurrent] = useState(false);
   const [skins, setSkins] = useState<Ao3WorkSkinDto[]>([]);
   const [loadingSkins, setLoadingSkins] = useState(false);
   const [skinsError, setSkinsError] = useState("");
   const [copiedSkinId, setCopiedSkinId] = useState<number | null>(null);
 
-  const anyBusy = importingFile || webviewBusy !== "" || importingWorkId !== null;
+  const anyBusy =
+    importingFile ||
+    webviewBusy !== "" ||
+    importingWorkId !== null ||
+    savingCurrent ||
+    discardingCurrent;
 
   // Keep In-App WebView status synchronized while modal is open
   useEffect(() => {
@@ -222,6 +230,12 @@ export function Ao3ImportModal({
 
   const handleImportLoadedHtml = async () => {
     if (!loadedHtml.trim() || importingFile) return;
+    if (hasUnsavedChanges) {
+      setFileError(
+        "Save or discard your current unsaved work before importing another project.",
+      );
+      return;
+    }
     setImportingFile(true);
     setFileError("");
     try {
@@ -274,6 +288,12 @@ export function Ao3ImportModal({
   };
 
   const handleCaptureWebviewWork = async () => {
+    if (hasUnsavedChanges) {
+      setWebviewError(
+        "Save or discard your current unsaved work before importing another project.",
+      );
+      return;
+    }
     setWebviewBusy("work");
     setWebviewError("");
     try {
@@ -288,6 +308,12 @@ export function Ao3ImportModal({
   };
 
   const handleImportCapturedDownload = async () => {
+    if (hasUnsavedChanges) {
+      setWebviewError(
+        "Save or discard your current unsaved work before importing another project.",
+      );
+      return;
+    }
     setWebviewBusy("download");
     setWebviewError("");
     try {
@@ -414,6 +440,12 @@ export function Ao3ImportModal({
 
   const handleLegacyImportWork = async (workId: number) => {
     if (importingWorkId !== null) return;
+    if (hasUnsavedChanges) {
+      setImportError(
+        "Save or discard your current unsaved work before importing another project.",
+      );
+      return;
+    }
     setImportingWorkId(workId);
     setImportError("");
     try {
@@ -465,24 +497,43 @@ export function Ao3ImportModal({
           <div className="modal-alert is-warning" role="alert">
             <Icon name="warning" size={18} />
             <div className="modal-alert__body">
-              <p className="modal-alert__title">Your currently open project has unsaved changes</p>
-              <p className="modal-alert__desc">
-                Importing a work replaces the active project in Ensemble. Save your current draft first so unsaved edits are not lost.
+              <p className="modal-alert__title">
+                Save or discard your current unsaved work before importing
               </p>
-              {onSaveCurrentProject && (
+              <p className="modal-alert__desc">
+                You already have unsaved changes in your open project. Save it to disk or discard it first before importing another AO3 work.
+              </p>
+              {(onSaveCurrentProject || onDiscardCurrentProject) && (
                 <div className="modal-alert__actions">
-                  <Button
-                    variant="tonal"
-                    size="sm"
-                    icon="save"
-                    disabled={savingCurrent || anyBusy}
-                    onClick={() => {
-                      setSavingCurrent(true);
-                      void onSaveCurrentProject().finally(() => setSavingCurrent(false));
-                    }}
-                  >
-                    {savingCurrent ? "Saving..." : "Save Current Project"}
-                  </Button>
+                  {onSaveCurrentProject && (
+                    <Button
+                      variant="tonal"
+                      size="sm"
+                      icon="save"
+                      disabled={anyBusy}
+                      onClick={() => {
+                        setSavingCurrent(true);
+                        void onSaveCurrentProject().finally(() => setSavingCurrent(false));
+                      }}
+                    >
+                      {savingCurrent ? "Saving..." : "Save Current Project"}
+                    </Button>
+                  )}
+                  {onDiscardCurrentProject && (
+                    <Button
+                      variant="outlined"
+                      size="sm"
+                      icon="delete_outline"
+                      className="m3-btn--danger-outline"
+                      disabled={anyBusy}
+                      onClick={() => {
+                        setDiscardingCurrent(true);
+                        void onDiscardCurrentProject().finally(() => setDiscardingCurrent(false));
+                      }}
+                    >
+                      {discardingCurrent ? "Discarding..." : "Discard Current Work"}
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
@@ -675,7 +726,7 @@ export function Ao3ImportModal({
                   <Button
                     variant="primary"
                     icon="download_done"
-                    disabled={!ownershipConfirmed || importingFile || htmlPreview.chapterCount === 0}
+                    disabled={!ownershipConfirmed || hasUnsavedChanges || importingFile || htmlPreview.chapterCount === 0}
                     onClick={() => void handleImportLoadedHtml()}
                   >
                     {importingFile ? "Importing..." : "Import into Workspace"}
@@ -767,7 +818,7 @@ export function Ao3ImportModal({
             <div className="modal-info-banner">
               <Icon name="security" size={18} />
               <p className="modal-info-banner__text">
-                Opens an isolated Tauri browser window to archiveofourown.org. Sign in and open your work, draft, or Work Skin: clicking AO3&apos;s Download HTML captures it automatically, or click Import Open Page below. On Linux (WebKitGTK), AO3&apos;s post-incident traffic delays may still appear; if it stalls, use File &amp; Browser instead.
+                Opens an isolated Tauri browser window to archiveofourown.org. Sign in and open your work, draft, or Work Skin: clicking AO3&apos;s Download HTML captures it automatically. On Linux (WebKitGTK), AO3&apos;s post-incident traffic delays may still appear; if it stalls, use File &amp; Browser instead.
               </p>
             </div>
 
@@ -901,7 +952,7 @@ export function Ao3ImportModal({
                   variant="primary"
                   size="sm"
                   icon="download_done"
-                  disabled={!ownershipConfirmed || webviewBusy !== ""}
+                  disabled={!ownershipConfirmed || hasUnsavedChanges || webviewBusy !== ""}
                   onClick={() => void handleImportCapturedDownload()}
                 >
                   {webviewBusy === "download" ? "Importing..." : "Import Downloaded Work"}
@@ -922,7 +973,7 @@ export function Ao3ImportModal({
                 <Button
                   variant="tonal"
                   icon="article"
-                  disabled={!ownershipConfirmed || !webviewStatus.isOpen || !webviewStatus.canImportWork || webviewBusy !== ""}
+                  disabled={!ownershipConfirmed || hasUnsavedChanges || !webviewStatus.isOpen || !webviewStatus.canImportWork || webviewBusy !== ""}
                   onClick={() => void handleCaptureWebviewWork()}
                 >
                   {webviewBusy === "work" ? "Capturing Work..." : "Import Open Page as Project"}
@@ -1227,7 +1278,7 @@ export function Ao3ImportModal({
                                   variant="tonal"
                                   size="sm"
                                   icon="download"
-                                  disabled={importingWorkId !== null}
+                                  disabled={hasUnsavedChanges || importingWorkId !== null}
                                   onClick={() => void handleLegacyImportWork(work.workId)}
                                 >
                                   Import Work

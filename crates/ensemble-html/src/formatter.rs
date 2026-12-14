@@ -6,18 +6,25 @@ use regex::Regex;
 static P_BETWEEN_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)</p>\s*<p(\s+[^>]*)?>").unwrap());
 static DIV_CLOSE_OPEN_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)</(div|blockquote|h[1-6])>\s*<(div|blockquote|h[1-6]|p)(\s+[^>]*)?>").unwrap()
+    Regex::new(r"(?i)</(div|blockquote|h[1-6]|ul|ol|dl|pre|table|center|details|figure)>\s*<(div|blockquote|h[1-6]|ul|ol|dl|pre|table|center|details|figure|p)(\s+[^>]*)?>").unwrap()
 });
 static P_DIV_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)</p>\s*<(div|blockquote|h[1-6])(\s+[^>]*)?>").unwrap());
+    Lazy::new(|| Regex::new(r"(?i)</p>\s*<(div|blockquote|h[1-6]|ul|ol|dl|pre|table|center|details|figure)(\s+[^>]*)?>").unwrap());
 static DIV_P_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)</(div|blockquote|h[1-6])>\s*<p(\s+[^>]*)?>").unwrap());
+    Lazy::new(|| Regex::new(r"(?i)</(div|blockquote|h[1-6]|ul|ol|dl|pre|table|center|details|figure)>\s*<p(\s+[^>]*)?>").unwrap());
+static CONTAINER_OPEN_CHILD_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)<(div|blockquote|center|details|figure)(\s+[^>]*)?>\s*<(p|div|blockquote|h[1-6]|ul|ol|dl|pre|table|hr)(\s+[^>]*)?>").unwrap()
+});
+static CHILD_CLOSE_CONTAINER_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)</(p|div|blockquote|h[1-6]|ul|ol|dl|pre|table)>\s*</(div|blockquote|center|details|figure)>").unwrap()
+});
 static LI_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)</li>\s*<li(\s+[^>]*)?>").unwrap());
 static UL_LI_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)<(ul|ol)(\s+[^>]*)?>\s*<li(\s+[^>]*)?>").unwrap());
 static LI_UL_CLOSE_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)</li>\s*</(ul|ol)>").unwrap());
 static HR_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s*<hr\s*/?>\s*").unwrap());
+static MULTI_NEWLINE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").unwrap());
 
 static TOKEN_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?s)<!--.*?-->|<(/)?([a-zA-Z0-9:-]+)([^>]*)>").unwrap());
@@ -92,6 +99,30 @@ impl HtmlFormatter {
             .to_string();
 
         html = HR_RE.replace_all(&html, "\n\n<hr />\n\n").to_string();
+
+        // Repeat container boundary splits so nested containers (e.g. <div><blockquote><p>) expand cleanly.
+        for _ in 0..8 {
+            let after_open = CONTAINER_OPEN_CHILD_RE
+                .replace_all(&html, |caps: &regex::Captures| {
+                    let outer = &caps[1];
+                    let outer_attrs = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+                    let child = &caps[3];
+                    let child_attrs = caps.get(4).map(|m| m.as_str()).unwrap_or("");
+                    format!("<{}{}>\n<{}{}>", outer, outer_attrs, child, child_attrs)
+                })
+                .to_string();
+            let after_close = CHILD_CLOSE_CONTAINER_RE
+                .replace_all(&after_open, |caps: &regex::Captures| {
+                    format!("</{}>\n</{}>", &caps[1], &caps[2])
+                })
+                .to_string();
+            if after_close == html {
+                break;
+            }
+            html = after_close;
+        }
+
+        html = MULTI_NEWLINE_RE.replace_all(&html, "\n\n").to_string();
 
         html.trim().to_string()
     }

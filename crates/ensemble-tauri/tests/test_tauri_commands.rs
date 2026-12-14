@@ -448,3 +448,70 @@ fn release_workflow_pins_all_actions_by_commit_sha() {
     }
     assert!(count >= 8);
 }
+
+#[test]
+fn ao3_html_import_auto_formats_chapters_and_blocks_unsaved_overwrite() {
+    use ensemble_mcp::{McpHandler, McpServer};
+    use ensemble_tauri_lib::commands::net::{
+        ensure_no_unsaved_project_before_import, import_parsed_html_to_project,
+    };
+    use ensemble_tauri_lib::state::AppState;
+    use std::sync::Arc;
+
+    let sample_html = r#"<!DOCTYPE html>
+<html>
+<body>
+<div id="preface">
+  <h2 class="title heading">Formatted Test Work</h2>
+  <h3 class="byline heading"><a rel="author">Tester</a></h3>
+</div>
+<div id="chapters">
+  <div class="userstuff"><p>Line one.</p><div class="note-box"><p>Inside div.</p></div><ul><li>First</li><li>Second</li></ul><hr /><p>Final paragraph.</p></div>
+</div>
+</body>
+</html>"#;
+
+    let proj = import_parsed_html_to_project(sample_html, None, 0, "Test import")
+        .expect("import_parsed_html_to_project should succeed");
+    assert_eq!(proj.chapters.len(), 1);
+    let chapter_html = proj.chapters[0].html_for_save();
+    assert!(
+        chapter_html.lines().count() > 5,
+        "Imported chapter HTML should be formatted onto multiple lines, got:\n{}",
+        chapter_html
+    );
+    assert!(chapter_html.contains("</p>\n\n<div class=\"note-box\">"));
+
+    let mcp_server = Arc::new(McpServer::new());
+    let handler = McpHandler::new(&mcp_server);
+    let state = AppState::new(handler.clone(), mcp_server, 0);
+
+    // No project open -> import allowed
+    ensure_no_unsaved_project_before_import(&state)
+        .expect("import should be allowed when no project is open");
+
+    // Unsaved imported project open -> import blocked
+    handler.set_project(Some(proj));
+    let blocked = ensure_no_unsaved_project_before_import(&state);
+    assert!(
+        blocked.is_err(),
+        "import must be blocked when an unsaved project is open"
+    );
+
+    // Saved clean project -> import allowed
+    {
+        let ws_arc = handler.workspace();
+        let mut ws = ws_arc.lock();
+        if let Some(active) = ws.project.as_mut() {
+            active.file_path = "/tmp/formatted_test_work.ao3proj".to_string();
+            active.dirty = false;
+        }
+    }
+    ensure_no_unsaved_project_before_import(&state)
+        .expect("import should be allowed after saving cleanly");
+
+    // Closed project -> import allowed
+    handler.set_project(None);
+    ensure_no_unsaved_project_before_import(&state)
+        .expect("import should be allowed after discarding to welcome");
+}

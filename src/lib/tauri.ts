@@ -2102,6 +2102,11 @@ export const api = {
     return () => {};
   },
 
+  async onProjectImported(cb: () => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) return listen("project-imported", () => cb());
+    return () => {};
+  },
+
   async onAgentActivity(cb: (ev: AgentActivityDto) => void): Promise<UnlistenFn> {
     if (isTauriRuntime()) return listen<AgentActivityDto>("agent-activity", (e) => cb(e.payload));
     return () => {};

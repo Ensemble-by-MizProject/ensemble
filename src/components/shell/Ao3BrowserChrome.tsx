@@ -24,7 +24,7 @@ export function Ao3BrowserChrome() {
   const [status, setStatus] = useState<Ao3WebviewStatusDto>(EMPTY_STATUS);
   const [isMaximized, setIsMaximized] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
   const inTauri = isTauriRuntime();
 
   useEffect(() => {
@@ -117,20 +117,19 @@ export function Ao3BrowserChrome() {
   };
 
   const handleQuickImport = async () => {
-    if (importing) return;
+    if (importing || !status.hasCapturedDownload) return;
     setImporting(true);
-    setNotice("");
+    setNotice(null);
     try {
-      if (status.hasCapturedDownload) {
-        await api.ao3WebviewImportCapturedDownload();
-        setNotice("Imported download to Ensemble");
-      } else if (status.canImportWork) {
-        await api.ao3WebviewCaptureWork();
-        setNotice("Imported story to Ensemble");
-      }
-      window.setTimeout(() => setNotice(""), 2200);
+      await api.ao3WebviewImportCapturedDownload();
+      setNotice({ text: "Imported download to Ensemble", isError: false });
+      window.setTimeout(() => setNotice(null), 2200);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
+      setNotice({
+        text: err instanceof Error ? err.message : String(err),
+        isError: true,
+      });
+      window.setTimeout(() => setNotice(null), 5000);
     } finally {
       setImporting(false);
     }
@@ -195,9 +194,17 @@ export function Ao3BrowserChrome() {
       </div>
 
       <div className="ao3-chrome-bar__right">
-        {notice && <span className="ao3-chrome-bar__notice">{notice}</span>}
+        {notice && (
+          <span
+            role="status"
+            className={`ao3-chrome-bar__notice${notice.isError ? " is-error" : ""}`}
+            title={notice.text}
+          >
+            {notice.text}
+          </span>
+        )}
 
-        {(status.hasCapturedDownload || status.canImportWork) && (
+        {status.hasCapturedDownload && (
           <button
             type="button"
             className="ao3-chrome-import-btn"
@@ -205,13 +212,7 @@ export function Ao3BrowserChrome() {
             onClick={() => void handleQuickImport()}
           >
             <Icon name="download_done" size={14} />
-            <span>
-              {importing
-                ? "Importing..."
-                : status.hasCapturedDownload
-                  ? "Import Download"
-                  : "Import Open Page"}
-            </span>
+            <span>{importing ? "Importing..." : "Import Download"}</span>
           </button>
         )}
 

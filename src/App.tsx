@@ -224,6 +224,7 @@ export function App() {
   const cssSaveTimerRef = useRef<number | null>(null);
   const lintTimerRef = useRef<number | null>(null);
   const hasUnsavedChangesRef = useRef(false);
+  const activeViewRef = useRef<AppView>(view);
   const allowWindowCloseRef = useRef(false);
 
   const isNeverSavedProject = Boolean(workspace.hasProject && !workspace.metadata?.filePath);
@@ -251,6 +252,10 @@ export function App() {
   useEffect(() => {
     hasUnsavedChangesRef.current = hasUnsavedChanges;
   }, [hasUnsavedChanges]);
+
+  useEffect(() => {
+    activeViewRef.current = view;
+  }, [view]);
 
   const showToast = useCallback(
     (
@@ -353,6 +358,7 @@ export function App() {
   // Listen to backend Tauri events (MCP updates, approval requests, agent activity, single-instance file open)
   useEffect(() => {
     let unlistenWs: (() => void) | null = null;
+    let unlistenImported: (() => void) | null = null;
     let unlistenOpen: (() => void) | null = null;
     let unlistenActivity: (() => void) | null = null;
     let unlistenMcpStatus: (() => void) | null = null;
@@ -364,11 +370,37 @@ export function App() {
         const ws = await api.getWorkspaceState();
         setWorkspace(ws);
         setSaveStatus(ws.metadata?.dirty ? "dirty" : "saved");
+        setSaveErrorDetail(undefined);
+        if (ws.hasProject) {
+          setView((curr) => (curr === "welcome" ? "editor" : curr));
+        } else {
+          setView((curr) => (curr === "editor" || curr === "lore" ? "welcome" : curr));
+        }
+        void refreshAuxiliaryState(ws.hasProject);
       } catch {
         // Ignore transient background refresh errors
       }
     }).then((fn) => {
       unlistenWs = fn;
+    });
+
+    void api.onProjectImported(async () => {
+      try {
+        const ws = await api.getWorkspaceState();
+        const shouldToast = activeViewRef.current !== "editor";
+        applyWorkspace(ws, true);
+        setActiveModal((curr) => (curr === "ao3-import" ? "none" : curr));
+        if (isTauriRuntime()) {
+          void getCurrentWindow().setFocus().catch(() => {});
+        }
+        if (shouldToast && ws.hasProject) {
+          showToast(`Imported "${ws.metadata?.title ?? "AO3 Work"}"`, "success");
+        }
+      } catch {
+        // Ignore transient background refresh errors
+      }
+    }).then((fn) => {
+      unlistenImported = fn;
     });
 
     void api.onOpenFileRequest(async (path) => {
@@ -438,13 +470,14 @@ export function App() {
 
     return () => {
       unlistenWs?.();
+      unlistenImported?.();
       unlistenOpen?.();
       unlistenActivity?.();
       unlistenMcpStatus?.();
       unlistenApprovalReq?.();
       unlistenApprovalRes?.();
     };
-  }, [applyWorkspace, showToast]);
+  }, [applyWorkspace, refreshAuxiliaryState, showToast]);
 
   // Track window focus for titlebar 0.65 opacity when unfocused
   useEffect(() => {
@@ -640,6 +673,10 @@ export function App() {
             showToast(`Opened ${ws.metadata?.title ?? "project"}`, "success");
             return;
           }
+          case "import-ao3": {
+            setActiveModal("ao3-import");
+            return;
+          }
         }
       } catch (err) {
         allowWindowCloseRef.current = false;
@@ -674,17 +711,45 @@ export function App() {
     }
   }, [executePendingUnsavedAction, handleSaveProject, pendingUnsavedAction]);
 
+  const handleDiscardCurrentProject = useCallback(async (): Promise<boolean> => {
+    try {
+      if (htmlSaveTimerRef.current !== null) {
+        window.clearTimeout(htmlSaveTimerRef.current);
+        htmlSaveTimerRef.current = null;
+      }
+      if (cssSaveTimerRef.current !== null) {
+        window.clearTimeout(cssSaveTimerRef.current);
+        cssSaveTimerRef.current = null;
+      }
+      const ws = await api.closeProjectToWelcome();
+      applyWorkspace(ws, false);
+      showToast("Discarded unsaved project changes", "info");
+      return true;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "danger");
+      return false;
+    }
+  }, [applyWorkspace, showToast]);
+
   const handleUnsavedDiscardAndContinue = useCallback(async () => {
     if (!pendingUnsavedAction) return;
     const action = pendingUnsavedAction;
     setUnsavedActionBusy(true);
     try {
+      if (action.kind === "import-ao3") {
+        const discarded = await handleDiscardCurrentProject();
+        if (!discarded) return;
+      }
       setPendingUnsavedAction(null);
       await executePendingUnsavedAction(action);
     } finally {
       setUnsavedActionBusy(false);
     }
-  }, [executePendingUnsavedAction, pendingUnsavedAction]);
+  }, [executePendingUnsavedAction, handleDiscardCurrentProject, pendingUnsavedAction]);
+
+  const handleOpenAo3Import = useCallback(() => {
+    requestProtectedAction({ kind: "import-ao3" });
+  }, [requestProtectedAction]);
 
   const handleNewProject = useCallback(() => {
     requestProtectedAction({ kind: "new-project" });
@@ -1397,7 +1462,8 @@ export function App() {
     view === "plugins" ||
     view === "skills" ||
     view === "marketplace" ||
-    view === "lore"
+    view === "lore" ||
+    (view === "welcome" && workspace.hasProject)
       ? workspace.hasProject
         ? "Back to Editor"
         : "Back to Welcome"
@@ -1480,7 +1546,7 @@ export function App() {
         onOpenProject={() => void handleOpenProject()}
         onSaveAs={() => void handleSaveProject(true)}
         onOpenProperties={() => setActiveModal("properties")}
-        onOpenAo3Import={() => setActiveModal("ao3-import")}
+        onOpenAo3Import={handleOpenAo3Import}
         onOpenLore={() => setView("lore")}
         onOpenTaskManager={() => setActiveModal("task-manager")}
         onOpenPlugins={() => {
@@ -1510,7 +1576,7 @@ export function App() {
             onNewProject={() => void handleNewProject()}
             onOpenProject={() => void handleOpenProject()}
             onOpenRecent={(path) => void handleOpenRecent(path)}
-            onImportAo3={() => setActiveModal("ao3-import")}
+            onImportAo3={handleOpenAo3Import}
             onOpenSettings={() => setView("settings")}
             onOpenPlugins={() => {
               setPluginsTab("installed");
@@ -1799,6 +1865,7 @@ export function App() {
         hasActiveProject={workspace.hasProject}
         hasUnsavedChanges={hasUnsavedChanges}
         onSaveCurrentProject={() => handleSaveProject(false)}
+        onDiscardCurrentProject={handleDiscardCurrentProject}
         onApplyWorkSkinCss={(css) => {
           handleWorkSkinCssChange(css);
           showToast("Applied Work Skin CSS to active project", "success");
