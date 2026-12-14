@@ -41,45 +41,11 @@ pub struct RegisterAgentPresenceArgs {
     pub status: Option<String>,
 }
 
-fn sanitize_identity_field(raw: Option<&str>, fallback: &str, max_chars: usize) -> String {
-    let cleaned: String = raw
-        .unwrap_or("")
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(max_chars)
-        .collect();
-    if cleaned.is_empty() {
-        fallback.to_string()
-    } else {
-        cleaned
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadAgenticFileArgs {
     /// Name of the agentic file ('instructions', 'style_guide', 'outline', 'character_notes', 'research', or custom filename).
     pub file: String,
-}
-
-fn sanitize_identity_field(raw: Option<&str>, fallback: &str, max_chars: usize) -> String {
-    let cleaned: String = raw
-        .unwrap_or("")
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(max_chars)
-        .collect();
-    if cleaned.is_empty() {
-        fallback.to_string()
-    } else {
-        cleaned
-    }
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -93,23 +59,6 @@ pub struct WriteAgenticFileArgs {
     pub append: Option<bool>,
     /// Optional AI model identifier.
     pub model: Option<String>,
-}
-
-fn sanitize_identity_field(raw: Option<&str>, fallback: &str, max_chars: usize) -> String {
-    let cleaned: String = raw
-        .unwrap_or("")
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(max_chars)
-        .collect();
-    if cleaned.is_empty() {
-        fallback.to_string()
-    } else {
-        cleaned
-    }
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -133,23 +82,6 @@ pub struct AppendAgentHistoryArgs {
     pub agent_role: Option<String>,
 }
 
-fn sanitize_identity_field(raw: Option<&str>, fallback: &str, max_chars: usize) -> String {
-    let cleaned: String = raw
-        .unwrap_or("")
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(max_chars)
-        .collect();
-    if cleaned.is_empty() {
-        fallback.to_string()
-    } else {
-        cleaned
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PostAgentThoughtArgs {
@@ -159,23 +91,6 @@ pub struct PostAgentThoughtArgs {
     pub category: Option<String>,
     /// Optional AI model identifier.
     pub model: Option<String>,
-}
-
-fn sanitize_identity_field(raw: Option<&str>, fallback: &str, max_chars: usize) -> String {
-    let cleaned: String = raw
-        .unwrap_or("")
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(max_chars)
-        .collect();
-    if cleaned.is_empty() {
-        fallback.to_string()
-    } else {
-        cleaned
-    }
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

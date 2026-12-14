@@ -244,3 +244,40 @@ fn test_editor_diagnostics_full_suite() {
             .any(|r| r.message.contains("Missing space after punctuation")));
     }
 }
+
+#[test]
+fn test_sanitizer_blocks_dangerous_url_schemes() {
+    let malicious_samples = [
+        r#"<p><a href="javascript:alert(1)">click</a></p>"#,
+        r#"<p><a href="&#106;avascript:alert(1)">decimal</a></p>"#,
+        r#"<p><a href="java&#x09;script:alert(1)">tab-hex</a></p>"#,
+        r#"<p><a href="JavaScript&colon;alert(1)">named-colon</a></p>"#,
+        r#"<p><a href="vbscript:msgbox(1)">vb</a></p>"#,
+        r#"<p><a href="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;">data-link</a></p>"#,
+        r#"<p><img src="javascript:alert(1)" alt="bad" /></p>"#,
+        r#"<p><img src="data:image/svg+xml,&lt;svg onload=alert(1)&gt;" alt="svg-data" /></p>"#,
+    ];
+
+    for sample in malicious_samples {
+        let res = Ao3HtmlSanitizer::sanitize_detailed(sample);
+        let lower = res.clean_html.to_ascii_lowercase();
+        assert!(
+            !lower.contains("javascript:")
+                && !lower.contains("vbscript:")
+                && !lower.contains("data:")
+                && !lower.contains("href=")
+                && !lower.contains("src="),
+            "Dangerous URL leaked in '{}': {}",
+            sample,
+            res.clean_html
+        );
+        assert!(res.was_modified, "Expected '{}' to be flagged modified", sample);
+    }
+
+    let safe_sample = r##"<p><a href="https://archiveofourown.org/works/1">AO3</a> <a href="mailto:author@example.com">Mail</a> <a href="#endnote-1">Note</a> <img src="https://example.org/cover.png" alt="Cover" /></p>"##;
+    let safe_res = Ao3HtmlSanitizer::sanitize_detailed(safe_sample);
+    assert!(safe_res.clean_html.contains(r#"href="https://archiveofourown.org/works/1""#));
+    assert!(safe_res.clean_html.contains(r#"href="mailto:author@example.com""#));
+    assert!(safe_res.clean_html.contains(r##"href="#endnote-1""##));
+    assert!(safe_res.clean_html.contains(r#"src="https://example.org/cover.png""#));
+}

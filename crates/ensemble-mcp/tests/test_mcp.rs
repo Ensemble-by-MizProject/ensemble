@@ -2419,3 +2419,162 @@ fn test_custom_community_skill_mcp_fetch_and_enable_disable() {
 
     server.stop();
 }
+
+#[test]
+fn test_readonly_mode_blocks_post_agent_thought_and_read_tools_do_not_mutate() {
+    let _guard = TEST_SERIAL_LOCK.lock();
+    let _env = TestEnv::new();
+
+    let server = McpServer::new();
+    let handler = McpHandler::new_with_config(
+        &server,
+        McpSecurityConfig {
+            allow_mcp_access: true,
+            access_mode: McpAccessMode::ReadOnly,
+            ..Default::default()
+        },
+    );
+    let mut sample = make_sample_project_with_two_chapters();
+    sample.dirty = false;
+    for ch in &mut sample.chapters {
+        ch.dirty_chapter = false;
+    }
+    handler.set_project(Some(sample));
+    assert!(server.start(0));
+    let ipc_path = server.ipc_path();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("rt");
+
+    rt.block_on(async {
+        let mut client = IpcTestClient::connect(&ipc_path, "ReadOnlyVerifier", "1.0").await;
+
+        // 1. post_agent_thought mutates history, so ReadOnly mode must reject it
+        let (thought_res, thought_err) = client
+            .call_tool(
+                "post_agent_thought",
+                json!({ "thought": "Sneaky write attempt in ReadOnly", "category": "audit" }),
+            )
+            .await;
+        assert!(thought_err, "post_agent_thought must fail in ReadOnly: {}", thought_res);
+
+        // 2. get_chapter wraps untrusted manuscript data notice
+        let (ch_res, ch_err) = client
+            .call_tool("get_chapter", json!({ "chapterIndex": 0 }))
+            .await;
+        assert!(!ch_err);
+        assert_eq!(ch_res["contentTrust"], "untrusted_manuscript_data");
+
+        // 3. Read-only tools must leave clean project unmodified
+        for (tool, args) in [
+            ("get_project_summary", json!({})),
+            ("list_chapters", json!({})),
+            ("get_workskin_css", json!({})),
+            ("get_lore_data", json!({})),
+            ("get_lore_graph", json!({})),
+            ("get_problems", json!({})),
+            ("get_word_count", json!({})),
+            ("get_agent_presence", json!({})),
+            ("get_agentic_summary", json!({})),
+            ("get_agent_history", json!({})),
+            ("list_skills", json!({})),
+        ] {
+            let (_, is_err) = client.call_tool(tool, args).await;
+            assert!(!is_err, "read-only tool {} failed", tool);
+        }
+    });
+
+    {
+        let ws = handler.workspace();
+        let guard = ws.lock();
+        let proj = guard.project.as_ref().expect("project");
+        assert!(!proj.dirty, "read-only tools and blocked writes must not dirty project");
+        assert!(proj.agentic_data.history_entries().is_empty());
+    }
+
+    server.stop();
+}
+
+#[test]
+fn test_http_token_rotation_and_audit_redaction() {
+    let _guard = TEST_SERIAL_LOCK.lock();
+    let _env = TestEnv::new();
+
+    // 1. Audit log sanitization strips newlines, redacts HOME, and truncates long lines
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    let detail = format!("{}/secret/notes.ao3proj\ninjected line", home);
+    let sanitized = ensemble_mcp::security::sanitize_audit_detail(&detail);
+    assert!(!sanitized.contains('\n'));
+    assert!(!sanitized.contains('\r'));
+    assert!(sanitized.starts_with("~/secret/notes.ao3proj"));
+
+    let server = McpServer::new();
+    let handler = McpHandler::new_with_config(
+        &server,
+        McpSecurityConfig {
+            allow_mcp_access: true,
+            access_mode: McpAccessMode::ReadOnly,
+            http_enabled: true,
+            ..Default::default()
+        },
+    );
+    handler.set_project(Some(make_sample_project_with_two_chapters()));
+    assert!(server.start_with_options(0, true));
+
+    let token_v1 = server.auth_token();
+    let port_v1 = server.actual_port();
+    assert!(!token_v1.is_empty());
+    assert!(port_v1 > 0);
+
+    // 2. Rotate HTTP token
+    assert!(server.rotate_http_token(port_v1));
+    let token_v2 = server.auth_token();
+    let url_v2 = server.url();
+    assert_ne!(token_v1, token_v2);
+
+    let discovery = McpServer::read_discovery_file();
+    assert_eq!(discovery["authToken"].as_str(), Some(token_v2.as_str()));
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("rt");
+
+    rt.block_on(async {
+        let http = reqwest::Client::new();
+        let init_body = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "RotateClient", "version": "1.0" }
+            }
+        });
+
+        let old_resp = http
+            .post(&url_v2)
+            .header("Authorization", format!("Bearer {}", token_v1))
+            .header("Accept", "application/json, text/event-stream")
+            .json(&init_body)
+            .send()
+            .await
+            .expect("old token req");
+        assert_eq!(old_resp.status().as_u16(), 401);
+
+        let new_resp = http
+            .post(&url_v2)
+            .header("Authorization", format!("Bearer {}", token_v2))
+            .header("Accept", "application/json, text/event-stream")
+            .json(&init_body)
+            .send()
+            .await
+            .expect("new token req");
+        assert_eq!(new_resp.status().as_u16(), 200);
+    });
+
+    server.stop();
+}

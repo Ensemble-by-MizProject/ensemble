@@ -875,7 +875,7 @@ pub async fn ao3_webview_open(
         .map_err(|e| AppError::Network(format!("Could not attach AO3 browser titlebar: {}", e)))?;
 
     let content_builder = WebviewBuilder::new(AO3_WEBVIEW_LABEL, WebviewUrl::External(target_url))
-        .on_navigation(|url| is_allowed_ao3_navigation(&url))
+        .on_navigation(is_allowed_ao3_navigation)
         .on_page_load(move |_wv, payload| {
             let url_str = payload.url().to_string();
             let st = app_for_load.state::<AppState>();

@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -41,6 +42,170 @@ export interface Ao3LivePreviewProps {
   onToggleSync?: () => void;
   onPreviewScrollSync?: (payload: PreviewScrollPayload) => void;
 }
+
+const PREVIEW_DROPPED_TAGS = new Set([
+  "script",
+  "style",
+  "iframe",
+  "object",
+  "embed",
+  "svg",
+  "math",
+  "form",
+  "input",
+  "textarea",
+  "select",
+  "button",
+]);
+
+const PREVIEW_ALLOWED_ATTRS = new Set([
+  "class",
+  "id",
+  "title",
+  "alt",
+  "href",
+  "src",
+  "width",
+  "height",
+  "colspan",
+  "rowspan",
+  "align",
+  "name",
+  "rel",
+  "target",
+  "cite",
+  "start",
+  "reversed",
+]);
+
+function isSafePreviewUrl(attr: "href" | "src", rawVal: string): boolean {
+  const normalized = rawVal
+    .replace(/[\u0000-\u0020]+/g, "")
+    .trim()
+    .toLowerCase();
+  if (!normalized) {
+    return attr === "href";
+  }
+  if (attr === "src") {
+    return normalized.startsWith("https://");
+  }
+  if (
+    normalized.startsWith("#") ||
+    normalized.startsWith("https://") ||
+    normalized.startsWith("http://") ||
+    normalized.startsWith("mailto:")
+  ) {
+    return true;
+  }
+  const beforeDelim = normalized.split(/[/?#]/)[0] ?? "";
+  return !beforeDelim.includes(":");
+}
+
+function sanitizePreviewChapterHtml(rawHtml: string): string {
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(rawHtml, "text/html");
+  const outDoc = document.implementation.createHTMLDocument("");
+
+  const cleanNode = (node: Node): Node | null => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return outDoc.createTextNode(node.textContent ?? "");
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return null;
+    }
+
+    const srcEl = node as Element;
+    const tag = srcEl.tagName.toLowerCase();
+    if (PREVIEW_DROPPED_TAGS.has(tag)) {
+      return null;
+    }
+
+    const cleanEl = outDoc.createElement(tag);
+    for (const attr of Array.from(srcEl.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith("on") || name === "style" || !PREVIEW_ALLOWED_ATTRS.has(name)) {
+        continue;
+      }
+      if ((name === "href" || name === "src") && !isSafePreviewUrl(name, attr.value)) {
+        continue;
+      }
+      cleanEl.setAttribute(name, attr.value);
+    }
+
+    srcEl.childNodes.forEach((child) => {
+      const cleanedChild = cleanNode(child);
+      if (cleanedChild) cleanEl.appendChild(cleanedChild);
+    });
+    return cleanEl;
+  };
+
+  const container = outDoc.createElement("div");
+  parsed.body.childNodes.forEach((child) => {
+    const cleanedChild = cleanNode(child);
+    if (cleanedChild) container.appendChild(cleanedChild);
+  });
+  return container.innerHTML;
+}
+
+function sanitizePreviewWorkSkinCss(
+  rawCss: string,
+  allowExternalUrls: boolean,
+): { css: string; externalCount: number } {
+  let externalCount = 0;
+
+  let next = rawCss.replace(/@import\s+[^;]+;/gi, () => {
+    externalCount += 1;
+    return allowExternalUrls ? "" : "/* @import blocked in preview */";
+  });
+
+  if (allowExternalUrls) {
+    next = rawCss.replace(/url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi, (full, _q, target: string) => {
+      const norm = target.trim().toLowerCase();
+      if (
+        norm.startsWith("https://") ||
+        norm.startsWith("http://") ||
+        norm.startsWith("//") ||
+        norm.startsWith("data:")
+      ) {
+        externalCount += 1;
+      }
+      return full;
+    });
+    return { css: rawCss, externalCount };
+  }
+
+  next = next.replace(/url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi, (full, _q, target: string) => {
+    const norm = target.trim().toLowerCase();
+    if (
+      norm.startsWith("https://") ||
+      norm.startsWith("http://") ||
+      norm.startsWith("//") ||
+      norm.startsWith("data:")
+    ) {
+      externalCount += 1;
+      return "none";
+    }
+    return full;
+  });
+
+  return { css: next, externalCount };
+}
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "blockquote",
+  "div",
+  "hr",
+  "ul",
+  "ol",
+  "pre",
+  "figure",
+  "table",
+]);
 
 const SYNC_TAGS = new Set([
   "p",
@@ -316,6 +481,12 @@ export const Ao3LivePreview = forwardRef<Ao3LivePreviewHandle, Ao3LivePreviewPro
     const [previewTheme, setPreviewTheme] =
       useState<Ao3PreviewTheme>(initialPreviewTheme);
     const [iframeReady, setIframeReady] = useState(false);
+    const [allowExternalCssUrls, setAllowExternalCssUrls] = useState(false);
+
+    const filteredWorkSkin = useMemo(
+      () => sanitizePreviewWorkSkinCss(workSkinCss, allowExternalCssUrls),
+      [workSkinCss, allowExternalCssUrls],
+    );
 
     // Preview Find state
     const [findOpen, setFindOpen] = useState(false);
@@ -533,9 +704,9 @@ export const Ao3LivePreview = forwardRef<Ao3LivePreviewHandle, Ao3LivePreviewPro
       const doc = iframeRef.current?.contentDocument;
       const styleEl = doc?.getElementById("workskin-live");
       if (styleEl) {
-        styleEl.textContent = workSkinCss;
+        styleEl.textContent = filteredWorkSkin.css;
       }
-    }, [iframeReady, workSkinCss]);
+    }, [iframeReady, filteredWorkSkin.css]);
 
     // Update chapter title + body HTML in-place, re-run Find + anchor alignment
     useEffect(() => {
@@ -550,9 +721,7 @@ export const Ao3LivePreview = forwardRef<Ao3LivePreviewHandle, Ao3LivePreviewPro
 
       const contentEl = doc.getElementById("chapter-content");
       if (contentEl) {
-        const safeChapterHtml = chapterHtml
-          .replace(/<script[\s\S]*?<\/script>/gi, "")
-          .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+        const safeChapterHtml = sanitizePreviewChapterHtml(chapterHtml);
         const hasVisibleBody =
           safeChapterHtml.replace(/<[^>]*>/g, "").trim().length > 0;
 
@@ -749,6 +918,26 @@ export const Ao3LivePreview = forwardRef<Ao3LivePreviewHandle, Ao3LivePreviewPro
             </div>
           </div>
         </div>
+
+        {filteredWorkSkin.externalCount > 0 && (
+          <div className="ao3-preview-asset-banner" role="status">
+            <span className="material-symbols-rounded" aria-hidden="true">
+              shield
+            </span>
+            <span className="ao3-preview-asset-banner__text">
+              {allowExternalCssUrls
+                ? `Loaded ${filteredWorkSkin.externalCount} external Work Skin asset ${filteredWorkSkin.externalCount === 1 ? "reference" : "references"} for this session.`
+                : `Blocked ${filteredWorkSkin.externalCount} external Work Skin URL ${filteredWorkSkin.externalCount === 1 ? "rule" : "rules"} in preview to prevent outbound network fetches.`}
+            </span>
+            <button
+              type="button"
+              className="ao3-preview-asset-banner__btn"
+              onClick={() => setAllowExternalCssUrls((prev) => !prev)}
+            >
+              {allowExternalCssUrls ? "Block external CSS assets" : "Allow for session"}
+            </button>
+          </div>
+        )}
 
         {findOpen && (
           <div

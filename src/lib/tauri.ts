@@ -1,6 +1,5 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   readText as readClipboardText,
   writeText as writeClipboardText,
@@ -449,47 +448,30 @@ function syncBrowserActiveChapterCache(): void {
 
 export async function openProjectDialog(): Promise<string | null> {
   if (isTauriRuntime()) {
-    const selected = await openDialog({
-      multiple: false,
-      filters: [
-        { name: "Ensemble Projects", extensions: ["ao3proj", "json"] },
-        { name: "All Files", extensions: ["*"] },
-      ],
-    });
-    return typeof selected === "string" ? selected : null;
+    return invoke<string | null>("pick_open_project_file");
   }
   return "/home/miku/Documents/Harbor Rain.ao3proj";
 }
 
 export async function saveProjectDialog(defaultName?: string): Promise<string | null> {
   if (isTauriRuntime()) {
-    const selected = await saveDialog({
-      defaultPath: defaultName ? `${defaultName}.ao3proj` : "Untitled Work.ao3proj",
-      filters: [{ name: "Ensemble Project", extensions: ["ao3proj"] }],
+    return invoke<string | null>("pick_save_project_file", {
+      defaultName: defaultName ?? null,
     });
-    return selected;
   }
   return `/home/miku/Documents/${defaultName || "Untitled Work"}.ao3proj`;
 }
 
 export async function openPluginFileDialog(): Promise<string | null> {
   if (isTauriRuntime()) {
-    const selected = await openDialog({
-      multiple: false,
-      filters: [{ name: "Ensemble Plugin (.er)", extensions: ["er"] }],
-    });
-    return typeof selected === "string" ? selected : null;
+    return invoke<string | null>("pick_plugin_file");
   }
   return "/local/community_quote_fetcher.er";
 }
 
 export async function openSkillMarkdownDialog(): Promise<string | null> {
   if (isTauriRuntime()) {
-    const selected = await openDialog({
-      multiple: false,
-      filters: [{ name: "Agent Skill Markdown (.md)", extensions: ["md"] }],
-    });
-    return typeof selected === "string" ? selected : null;
+    return invoke<string | null>("pick_skill_file");
   }
   return "/local/custom-skill/SKILL.md";
 }
@@ -1579,6 +1561,13 @@ export const api = {
   async revokeMcpGrants(grantId?: string): Promise<McpStatusDto> {
     if (isTauriRuntime()) {
       return invoke("revoke_mcp_grants", { grantId: grantId ?? null });
+    }
+    return api.getMcpStatus();
+  },
+
+  async rotateMcpToken(): Promise<McpStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke("rotate_mcp_token");
     }
     return api.getMcpStatus();
   },

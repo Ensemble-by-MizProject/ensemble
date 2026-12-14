@@ -15,8 +15,97 @@ export interface HelpAboutModalProps {
   onModeChange?: (mode: "help" | "about") => void;
 }
 
+const ALLOWED_HELP_TAGS = new Set([
+  "h2",
+  "h3",
+  "h4",
+  "p",
+  "ul",
+  "ol",
+  "li",
+  "strong",
+  "em",
+  "b",
+  "i",
+  "code",
+  "pre",
+  "kbd",
+  "br",
+  "span",
+  "a",
+]);
+
+const DROPPED_HELP_CONTAINERS = new Set([
+  "script",
+  "style",
+  "iframe",
+  "object",
+  "embed",
+  "svg",
+  "math",
+  "form",
+  "input",
+  "textarea",
+  "select",
+  "button",
+]);
+
 function sanitizeHelpArticleHtml(html: string): string {
-  return html.replace(/<script[\s\S]*?<\/script>/gi, "");
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(html, "text/html");
+  const outDoc = document.implementation.createHTMLDocument("");
+
+  const cleanNode = (node: Node): Node | null => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return outDoc.createTextNode(node.textContent ?? "");
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return null;
+    }
+
+    const srcEl = node as Element;
+    const tag = srcEl.tagName.toLowerCase();
+    if (DROPPED_HELP_CONTAINERS.has(tag)) {
+      return null;
+    }
+
+    if (!ALLOWED_HELP_TAGS.has(tag)) {
+      const frag = outDoc.createDocumentFragment();
+      srcEl.childNodes.forEach((child) => {
+        const cleanedChild = cleanNode(child);
+        if (cleanedChild) frag.appendChild(cleanedChild);
+      });
+      return frag;
+    }
+
+    const cleanEl = outDoc.createElement(tag);
+    if (tag === "a") {
+      const rawHref = (srcEl.getAttribute("href") ?? "").trim();
+      try {
+        const parsedUrl = new URL(rawHref);
+        if (parsedUrl.protocol === "https:") {
+          cleanEl.setAttribute("href", parsedUrl.toString());
+          cleanEl.setAttribute("target", "_blank");
+          cleanEl.setAttribute("rel", "noopener noreferrer");
+        }
+      } catch {
+        // Omit non-https or malformed URLs
+      }
+    }
+
+    srcEl.childNodes.forEach((child) => {
+      const cleanedChild = cleanNode(child);
+      if (cleanedChild) cleanEl.appendChild(cleanedChild);
+    });
+    return cleanEl;
+  };
+
+  const container = outDoc.createElement("div");
+  parsed.body.childNodes.forEach((child) => {
+    const cleanedChild = cleanNode(child);
+    if (cleanedChild) container.appendChild(cleanedChild);
+  });
+  return container.innerHTML;
 }
 
 export function HelpAboutModal({

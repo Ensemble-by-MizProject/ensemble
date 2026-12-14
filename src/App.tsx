@@ -1059,6 +1059,16 @@ export function App() {
     [showToast],
   );
 
+  const handleRotateMcpToken = useCallback(async () => {
+    try {
+      const next = await api.rotateMcpToken();
+      setMcpStatus(next);
+      showToast("Rotated HTTP Bearer token and revoked active MCP grants", "info");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "danger");
+    }
+  }, [showToast]);
+
   const handleTestMcpConnection = useCallback(async (): Promise<McpTestResultDto> => {
     return api.testMcpConnection();
   }, []);
@@ -1643,6 +1653,7 @@ export function App() {
             onToggleMcp={(enabled) => void handleToggleMcp(enabled)}
             onTestMcpConnection={handleTestMcpConnection}
             onRevokeAllMcpGrants={() => void handleRevokeMcpGrant()}
+            onRotateMcpToken={() => void handleRotateMcpToken()}
             onInstallMcpConfigs={() => void handleInstallMcpConfigs()}
             onCopyMcpEndpoint={() => void handleCopyMcpEndpoint()}
             onOpenPlugins={() => {

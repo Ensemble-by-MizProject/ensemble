@@ -2,7 +2,6 @@ use crate::paths::AppPaths;
 use chrono::Local;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
-use std::fs::OpenOptions;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};

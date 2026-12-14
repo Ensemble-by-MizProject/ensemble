@@ -33,9 +33,7 @@ on:
         default: true
 
 permissions:
-  contents: write
-  packages: write
-  actions: write
+  contents: read
 
 jobs:
   meta:
@@ -227,6 +225,8 @@ jobs:
   deploy:
     name: "Deploy GitHub Release"
     needs: [meta, build]
+    permissions:
+      contents: write
     if: always() && !cancelled() && needs.meta.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.deploy_release != false)
     runs-on: ubuntu-24.04
     steps:
@@ -234,7 +234,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          token: ${{ secrets.KEYS || secrets.RELEASE_TOKEN || secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Fetch Git tags and notes
         run: |
@@ -414,4 +414,4 @@ jobs:
           overwrite: true
           make_latest: true
         env:
-          GITHUB_TOKEN: ${{ secrets.KEYS || secrets.RELEASE_TOKEN || secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

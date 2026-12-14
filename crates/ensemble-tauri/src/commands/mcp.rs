@@ -232,7 +232,7 @@ pub fn rotate_mcp_token(
 ) -> AppResult<McpStatusDto> {
     state.handler.revoke_all_grants();
     if state.mcp_server.is_http_enabled() && !state.mcp_server.rotate_http_token(state.mcp_port) {
-        return Err(AppError::Mcp(
+        return Err(AppError::Network(
             "Failed to rotate Streamable HTTP Bearer token".to_string(),
         ));
     }

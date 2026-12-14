@@ -26,6 +26,7 @@ export interface SettingsScreenProps {
   onToggleMcp: (enabled: boolean) => void;
   onTestMcpConnection: () => Promise<McpTestResultDto>;
   onRevokeAllMcpGrants: () => void;
+  onRotateMcpToken?: () => void;
   onInstallMcpConfigs: () => void;
   onCopyMcpEndpoint: () => void;
   onOpenPlugins?: () => void;
@@ -217,6 +218,7 @@ export function SettingsScreen({
   onToggleMcp,
   onTestMcpConnection,
   onRevokeAllMcpGrants,
+  onRotateMcpToken,
   onInstallMcpConfigs,
   onCopyMcpEndpoint,
   onOpenPlugins,
@@ -941,6 +943,11 @@ export function SettingsScreen({
                   {mcpStatus.activeGrants.length > 0 && (
                     <Button variant="outlined" icon="block" onClick={onRevokeAllMcpGrants}>
                       Revoke grants ({mcpStatus.activeGrants.length})
+                    </Button>
+                  )}
+                  {mcpStatus.httpEnabled && onRotateMcpToken && (
+                    <Button variant="outlined" icon="key" onClick={onRotateMcpToken}>
+                      Rotate Token &amp; Revoke Grants
                     </Button>
                   )}
                   <Button variant="outlined" icon="restart_alt" onClick={handleResetMcpDefaults}>
