@@ -81,6 +81,30 @@ If your skill needs to cite external primary works (e.g. for fandom research), r
 3. Switch to **Custom / Community** in Skills, inspect the card preview, test toggling the **Enabled / Disabled** switch, and test `Copy URI`.
 4. With MCP enabled, confirm external clients see it via `list_skills`, fetch it via `fetch_skill` (`uri: "ensemble://skills/community/<author>/<skill-name>"` or `author` + `skillName`) and `resources/read`, and receive an error refusal when you toggle the skill OFF.
 
+### 6. Hosting a Community Skill Repository (GitHub Policy)
+
+To distribute custom skills through a public GitHub repository so Ensemble can fetch and index them cleanly, your repository must follow this exact URL format, folder layout, and branch policy:
+
+- **Repository URL Format:** Host a public HTTPS GitHub repository under your account, for example:
+  `https://github.com/user/amazing-skills-for-ensemble`
+  When mapped into Ensemble, the repository owner (`<user>`) corresponds to the `<author>` namespace and each skill folder name becomes `<skill-name>` in `ensemble://skills/community/<author>/<skill-name>`.
+- **Required Root Directory Layout:** Place each skill in its own top-level folder directly under the repository `ROOT`, containing a single `SKILL.md` file:
+
+```text
+ROOT/
+- amazing-skill-1/
+  - SKILL.md
+- wowskill-1/
+  - SKILL.md
+```
+
+  Every top-level skill folder name must pass `validate_skill_slug` (`[a-z0-9][a-z0-9_-]*`, 2 to 64 characters), and every `SKILL.md` must pass all Track 1 static security checks (strictly `.md`, zero emoji/Unicode smuggling, zero external links, zero CLI or script instructions, zero prompt-override directives). Symlinks and non-Markdown scripts are ignored or blocked.
+
+- **Strict Branch Policy (`main` OR `origin` Only, Mutually Exclusive):**
+  - Ensemble fetches exclusively from the `main` branch or the `origin` branch.
+  - Any other branch name (`master`, `dev`, `beta`, feature branches, etc.) is ignored.
+  - **Never keep both `main` and `origin`:** If a repository contains both a `main` branch and an `origin` branch at the same time, Ensemble ignores the entire repository unconditionally regardless of which branch is more recent. Choose one branch (recommended: `main`) and delete the other from the remote.
+
 ---
 
 ## Track 2: Integrating a Built-In (Baked-In) Core Skill
