@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::PathBuf;
 
 /// Cross-platform application directory and file path resolution.
@@ -68,7 +67,7 @@ impl AppPaths {
             Self::plugins_dir(),
             Self::plugin_store_dir(),
         ] {
-            let _ = fs::create_dir_all(dir);
+            let _ = crate::fs_secure::ensure_private_dir(&dir);
         }
     }
 }

@@ -255,11 +255,11 @@ impl PluginManager {
             perms.allow_editor_write = p_obj
                 .get("allow_editor_write")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(true);
+                .unwrap_or(false);
             perms.allow_storage = p_obj
                 .get("allow_storage")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(true);
+                .unwrap_or(false);
             perms.allow_ui = p_obj
                 .get("allow_ui")
                 .and_then(|v| v.as_bool())

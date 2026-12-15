@@ -15,20 +15,28 @@ type HmacSha256 = Hmac<Sha256>;
 struct EncryptedEnvelope {
     cipher: String,
     version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    iterations: Option<u32>,
     salt: String,
     iv: String,
     ciphertext: String,
     hmac: String,
 }
 
-/// Authenticated AES-256-CBC + HMAC-SHA256 + PBKDF2-SHA256 (1024 iterations) cipher.
-/// Maintains 100% format compatibility with Ensemble v1.1/v1.2 `agentifiers.json` envelopes.
+/// Authenticated AES-256-CBC + HMAC-SHA256 + PBKDF2-SHA256 cipher.
+/// Emits v2 envelopes (600,000 PBKDF2 iterations) while maintaining read compatibility
+/// with v1 envelopes (1024 iterations) from Ensemble v1.1/v1.2.
 pub struct AesCipher;
 
 impl AesCipher {
     pub const BLOCK_SIZE: usize = 16;
     pub const KEY_SIZE: usize = 32;
     pub const IV_SIZE: usize = 16;
+    pub const LEGACY_PBKDF2_ITERATIONS: u32 = 1024;
+    pub const DEFAULT_SECRET_PBKDF2_ITERATIONS: u32 = 10_000;
+    pub const CURRENT_PBKDF2_ITERATIONS: u32 = 600_000;
+    pub const MIN_PBKDF2_ITERATIONS: u32 = 1024;
+    pub const MAX_PBKDF2_ITERATIONS: u32 = 2_000_000;
 
     pub fn default_project_secret() -> &'static [u8] {
         b"Ensemble::Agentic::IdentityMasterSecret::v1"
@@ -55,6 +63,30 @@ impl AesCipher {
     }
 
     pub fn encrypt_envelope(plaintext: &[u8], passphrase_or_secret: &[u8]) -> Result<Vec<u8>, String> {
+        // The empty-passphrase secret is a hardcoded public constant; using 600k iterations on it
+        // adds zero brute-force resistance while delaying regular saves, so keep 600k for real passphrases.
+        let iterations = if passphrase_or_secret.is_empty() {
+            Self::DEFAULT_SECRET_PBKDF2_ITERATIONS
+        } else {
+            Self::CURRENT_PBKDF2_ITERATIONS
+        };
+        Self::encrypt_envelope_with_iterations(plaintext, passphrase_or_secret, iterations)
+    }
+
+    pub fn encrypt_envelope_with_iterations(
+        plaintext: &[u8],
+        passphrase_or_secret: &[u8],
+        iterations: u32,
+    ) -> Result<Vec<u8>, String> {
+        if !(Self::MIN_PBKDF2_ITERATIONS..=Self::MAX_PBKDF2_ITERATIONS).contains(&iterations) {
+            return Err(format!(
+                "PBKDF2 iteration count {} outside permitted range {}..={}",
+                iterations,
+                Self::MIN_PBKDF2_ITERATIONS,
+                Self::MAX_PBKDF2_ITERATIONS
+            ));
+        }
+
         let secret = if passphrase_or_secret.is_empty() {
             Self::default_project_secret()
         } else {
@@ -68,7 +100,7 @@ impl AesCipher {
         rng.fill_bytes(&mut iv);
 
         let mut derived = [0u8; 64];
-        pbkdf2_hmac::<Sha256>(secret, &salt, 1024, &mut derived);
+        pbkdf2_hmac::<Sha256>(secret, &salt, iterations, &mut derived);
 
         let enc_key = &derived[0..32];
         let mac_key = &derived[32..64];
@@ -86,7 +118,8 @@ impl AesCipher {
 
         let envelope = EncryptedEnvelope {
             cipher: "aes-256-cbc-hmac-sha256".to_string(),
-            version: 1,
+            version: 2,
+            iterations: Some(iterations),
             salt: BASE64.encode(salt),
             iv: BASE64.encode(iv),
             ciphertext: BASE64.encode(&ciphertext),
@@ -107,6 +140,27 @@ impl AesCipher {
         if envelope.cipher != "aes-256-cbc-hmac-sha256" {
             return Err(format!("Unsupported cipher format: {}", envelope.cipher));
         }
+
+        let iterations = match envelope.version {
+            1 => Self::LEGACY_PBKDF2_ITERATIONS,
+            2 => {
+                let iters = envelope.iterations.ok_or_else(|| {
+                    "Envelope v2 missing required PBKDF2 iteration count".to_string()
+                })?;
+                if !(Self::MIN_PBKDF2_ITERATIONS..=Self::MAX_PBKDF2_ITERATIONS).contains(&iters) {
+                    return Err(format!(
+                        "Envelope v2 iteration count {} outside permitted range {}..={}",
+                        iters,
+                        Self::MIN_PBKDF2_ITERATIONS,
+                        Self::MAX_PBKDF2_ITERATIONS
+                    ));
+                }
+                iters
+            }
+            other => {
+                return Err(format!("Unsupported envelope version: {}", other));
+            }
+        };
 
         let salt = BASE64
             .decode(envelope.salt.as_bytes())
@@ -132,7 +186,7 @@ impl AesCipher {
         };
 
         let mut derived = [0u8; 64];
-        pbkdf2_hmac::<Sha256>(secret, &salt, 1024, &mut derived);
+        pbkdf2_hmac::<Sha256>(secret, &salt, iterations, &mut derived);
 
         let enc_key = &derived[0..32];
         let mac_key = &derived[32..64];

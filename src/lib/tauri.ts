@@ -1,6 +1,5 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   readText as readClipboardText,
   writeText as writeClipboardText,
@@ -449,47 +448,30 @@ function syncBrowserActiveChapterCache(): void {
 
 export async function openProjectDialog(): Promise<string | null> {
   if (isTauriRuntime()) {
-    const selected = await openDialog({
-      multiple: false,
-      filters: [
-        { name: "Ensemble Projects", extensions: ["ao3proj", "json"] },
-        { name: "All Files", extensions: ["*"] },
-      ],
-    });
-    return typeof selected === "string" ? selected : null;
+    return invoke<string | null>("pick_open_project_file");
   }
   return "/home/miku/Documents/Harbor Rain.ao3proj";
 }
 
 export async function saveProjectDialog(defaultName?: string): Promise<string | null> {
   if (isTauriRuntime()) {
-    const selected = await saveDialog({
-      defaultPath: defaultName ? `${defaultName}.ao3proj` : "Untitled Work.ao3proj",
-      filters: [{ name: "Ensemble Project", extensions: ["ao3proj"] }],
+    return invoke<string | null>("pick_save_project_file", {
+      defaultName: defaultName ?? null,
     });
-    return selected;
   }
   return `/home/miku/Documents/${defaultName || "Untitled Work"}.ao3proj`;
 }
 
 export async function openPluginFileDialog(): Promise<string | null> {
   if (isTauriRuntime()) {
-    const selected = await openDialog({
-      multiple: false,
-      filters: [{ name: "Ensemble Plugin (.er)", extensions: ["er"] }],
-    });
-    return typeof selected === "string" ? selected : null;
+    return invoke<string | null>("pick_plugin_file");
   }
   return "/local/community_quote_fetcher.er";
 }
 
 export async function openSkillMarkdownDialog(): Promise<string | null> {
   if (isTauriRuntime()) {
-    const selected = await openDialog({
-      multiple: false,
-      filters: [{ name: "Agent Skill Markdown (.md)", extensions: ["md"] }],
-    });
-    return typeof selected === "string" ? selected : null;
+    return invoke<string | null>("pick_skill_file");
   }
   return "/local/custom-skill/SKILL.md";
 }
@@ -958,6 +940,12 @@ export const api = {
     return structuredClone(browserFallbackState.plugins);
   },
 
+  async trustPluginHash(sha256Hex: string, label: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("trust_plugin_hash", { sha256Hex, label });
+    }
+  },
+
   async inspectLocalPlugin(path: string): Promise<PluginSecurityReviewDto> {
     if (isTauriRuntime()) return invoke("inspect_local_plugin", { path });
     const filename = path.split("/").pop() || "community_quote_fetcher.er";
@@ -990,6 +978,8 @@ export const api = {
       alreadyInstalled: Boolean(existing),
       existingVersion: existing?.version ?? null,
       sha256Hex: "8f3c2d91a4e07b15620c9a3d55f8e12b90c4e1a6738f1d440a21c7b9e6a3d104",
+      trustStatus: "unverified",
+      trustSourceLabel: "Unverified Script (No Signature or Local Trust Entry)",
       byteSize: sourcePreview.length,
       lineCount: sourcePreview.split("\n").length,
       syntaxValid: true,
@@ -1088,6 +1078,8 @@ export const api = {
       alreadyInstalled: Boolean(existing),
       existingVersion: existing?.version ?? null,
       sha256Hex: "2b4d90c3e7f12844b89d01a5c4e2f80912d3c4b5a6e7f8091a2b3c4d5e6f7081",
+      trustStatus: "bundled_verified",
+      trustSourceLabel: `Ensemble Bundled Sample (${item.name})`,
       byteSize: sourcePreview.length,
       lineCount: sourcePreview.split("\n").length,
       syntaxValid: true,
@@ -1208,6 +1200,8 @@ export const api = {
       alreadyInstalled: true,
       existingVersion: plugin.version,
       sha256Hex: "4c1e8b30a9f275c1d6e092a384f5b71029c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4",
+      trustStatus: "unverified",
+      trustSourceLabel: "Unverified Script (No Signature or Local Trust Entry)",
       byteSize: sourcePreview.length,
       lineCount: sourcePreview.split("\n").length,
       syntaxValid: true,
@@ -1583,6 +1577,13 @@ export const api = {
     return api.getMcpStatus();
   },
 
+  async rotateMcpToken(): Promise<McpStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke("rotate_mcp_token");
+    }
+    return api.getMcpStatus();
+  },
+
   async installMcpAgentConfigs(): Promise<{
     updatedConfigs: string[];
     installedManuals: string[];
@@ -1931,6 +1932,7 @@ export const api = {
       workSkinCss: resolvedCss,
       sourceKind: html.includes('id="preface"') ? "download-html" : "live-page",
       warnings: plainWords === 0 ? ["No chapter prose detected."] : [],
+      suspiciousDirectiveWarnings: [],
     };
   },
 
@@ -2097,6 +2099,11 @@ export const api = {
 
   async onWorkspaceUpdated(cb: () => void): Promise<UnlistenFn> {
     if (isTauriRuntime()) return listen("workspace-updated", () => cb());
+    return () => {};
+  },
+
+  async onProjectImported(cb: () => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) return listen("project-imported", () => cb());
     return () => {};
   },
 

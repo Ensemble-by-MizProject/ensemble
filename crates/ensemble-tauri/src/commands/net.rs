@@ -1,6 +1,7 @@
 use crate::error::{AppError, AppResult};
 use crate::state::{Ao3WebviewState, AppState, RecentProjectEntry};
 use ensemble_core::{Ao3Project, Chapter};
+use ensemble_html::HtmlFormatter;
 use ensemble_net::{Ao3Client, Ao3FullWork, Ao3Parser};
 use serde::{Deserialize, Serialize};
 use std::process::Command;
@@ -148,7 +149,7 @@ fn convert_full_work_to_project(
                 let body = if ch.body_html.trim().is_empty() {
                     "<p></p>".to_string()
                 } else {
-                    ch.body_html
+                    HtmlFormatter::format_html_source(&ch.body_html)
                 };
                 let mut chapter = Chapter::with_id(Uuid::new_v4(), title, idx as i32, body);
                 chapter.dirty_chapter = true;
@@ -183,6 +184,7 @@ pub struct Ao3HtmlPreviewDto {
     pub work_skin_css: String,
     pub source_kind: String,
     pub warnings: Vec<String>,
+    pub suspicious_directive_warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -205,12 +207,19 @@ const AO3_CHROME_LABEL: &str = "ao3-chrome";
 const AO3_WEBVIEW_LABEL: &str = "ao3-browser";
 const AO3_CHROME_HEIGHT: f64 = 40.0;
 
-fn is_ao3_host(url: &Url) -> bool {
+pub fn is_ao3_host(url: &Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
     let lower = host.to_ascii_lowercase();
     lower == "archiveofourown.org" || lower.ends_with(".archiveofourown.org")
+}
+
+pub fn is_allowed_ao3_navigation(url: &Url) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    url.scheme() == "https" && is_ao3_host(url)
 }
 
 fn validate_ao3_https_url(raw: &str) -> AppResult<Url> {
@@ -319,6 +328,20 @@ fn build_html_preview(html: &str, custom_css: Option<&str>) -> Ao3HtmlPreviewDto
         parsed.summary.fandoms.clone()
     };
 
+    let mut suspicious_directive_warnings = Vec::new();
+    for ch in &parsed.chapters {
+        for w in ensemble_core::prompt_guard::detect_suspicious_directives(&ch.body_html) {
+            if !suspicious_directive_warnings.contains(&w) {
+                suspicious_directive_warnings.push(w);
+            }
+        }
+    }
+    for w in ensemble_core::prompt_guard::detect_suspicious_directives(&parsed.work_skin_css) {
+        if !suspicious_directive_warnings.contains(&w) {
+            suspicious_directive_warnings.push(w);
+        }
+    }
+
     Ao3HtmlPreviewDto {
         title: if parsed.summary.title.trim().is_empty() {
             "Untitled AO3 HTML Import".to_string()
@@ -339,10 +362,11 @@ fn build_html_preview(html: &str, custom_css: Option<&str>) -> Ao3HtmlPreviewDto
         work_skin_css: parsed.work_skin_css.clone(),
         source_kind,
         warnings,
+        suspicious_directive_warnings,
     }
 }
 
-fn import_parsed_html_to_project(
+pub fn import_parsed_html_to_project(
     html: &str,
     custom_css: Option<&str>,
     work_id_hint: i32,
@@ -538,6 +562,34 @@ fn build_workspace_state(state: &AppState) -> WorkspaceStateDto {
     }
 }
 
+pub fn has_unsaved_project(state: &AppState) -> bool {
+    let ws_arc = state.handler.workspace();
+    let ws = ws_arc.lock();
+    let Some(proj) = ws.project.as_ref() else {
+        return false;
+    };
+    if proj.dirty {
+        return true;
+    }
+    if proj.file_path.trim().is_empty() {
+        let total_words: usize = proj.chapters.iter().map(|ch| ch.word_count()).sum();
+        let title = proj.title.trim();
+        return total_words > 0
+            || proj.chapters.len() > 1
+            || (!title.is_empty() && title != "Untitled Work");
+    }
+    false
+}
+
+pub fn ensure_no_unsaved_project_before_import(state: &AppState) -> AppResult<()> {
+    if has_unsaved_project(state) {
+        return Err(AppError::Validation(
+            "Current project has unsaved changes. Save or discard your current work in Ensemble before importing another project.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn ao3_get_auth_status(state: State<'_, AppState>) -> AppResult<Ao3AuthStatusDto> {
     let session = state.ao3_session.lock().clone();
@@ -704,6 +756,7 @@ pub async fn ao3_import_work(
             "Work ID must be a positive number".to_string(),
         ));
     }
+    ensure_no_unsaved_project_before_import(&state)?;
 
     let mut session = state.ao3_session.lock().clone();
     if !session.is_authenticated() {
@@ -730,6 +783,7 @@ pub async fn ao3_import_work(
     let proj = convert_full_work_to_project(work_id, full_work, None);
     state.handler.set_project(Some(proj));
     let _ = app.emit("workspace-updated", ());
+    let _ = app.emit_to("main", "project-imported", ());
 
     Ok(build_workspace_state(&state))
 }
@@ -754,6 +808,7 @@ pub async fn ao3_import_from_html(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<WorkspaceStateDto> {
+    ensure_no_unsaved_project_before_import(&state)?;
     let proj = import_parsed_html_to_project(
         &html,
         custom_css.as_deref(),
@@ -762,6 +817,7 @@ pub async fn ao3_import_from_html(
     )?;
     state.handler.set_project(Some(proj));
     let _ = app.emit("workspace-updated", ());
+    let _ = app.emit_to("main", "project-imported", ());
     Ok(build_workspace_state(&state))
 }
 
@@ -868,6 +924,7 @@ pub async fn ao3_webview_open(
         .map_err(|e| AppError::Network(format!("Could not attach AO3 browser titlebar: {}", e)))?;
 
     let content_builder = WebviewBuilder::new(AO3_WEBVIEW_LABEL, WebviewUrl::External(target_url))
+        .on_navigation(is_allowed_ao3_navigation)
         .on_page_load(move |_wv, payload| {
             let url_str = payload.url().to_string();
             let st = app_for_load.state::<AppState>();
@@ -1061,6 +1118,7 @@ pub async fn ao3_webview_capture_work(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<WorkspaceStateDto> {
+    ensure_no_unsaved_project_before_import(&state)?;
     let Some(wv) = app.get_webview(AO3_WEBVIEW_LABEL) else {
         return Err(AppError::Validation(
             "Open the AO3 browser window and navigate to a story first.".to_string(),
@@ -1100,6 +1158,7 @@ pub async fn ao3_webview_capture_work(
 
     state.handler.set_project(Some(proj));
     let _ = app.emit("workspace-updated", ());
+    let _ = app.emit_to("main", "project-imported", ());
     Ok(build_workspace_state(&state))
 }
 
@@ -1151,6 +1210,7 @@ pub async fn ao3_webview_import_captured_download(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<WorkspaceStateDto> {
+    ensure_no_unsaved_project_before_import(&state)?;
     let html = {
         let guard = state.ao3_webview.lock();
         guard.last_downloaded_html.clone()
@@ -1176,5 +1236,6 @@ pub async fn ao3_webview_import_captured_download(
 
     state.handler.set_project(Some(proj));
     let _ = app.emit("workspace-updated", ());
+    let _ = app.emit_to("main", "project-imported", ());
     Ok(build_workspace_state(&state))
 }

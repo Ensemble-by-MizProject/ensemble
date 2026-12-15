@@ -107,6 +107,34 @@ pub async fn connect_ipc(
 }
 
 #[cfg(unix)]
+pub(crate) fn verify_peer_same_uid(fd: std::os::unix::io::RawFd) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let rc = unsafe {
+            libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut cred as *mut libc::ucred).cast(),
+                &mut len,
+            )
+        };
+        rc == 0
+            && len as usize == std::mem::size_of::<libc::ucred>()
+            && cred.uid == unsafe { libc::geteuid() }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut euid: libc::uid_t = 0;
+        let mut egid: libc::gid_t = 0;
+        let rc = unsafe { libc::getpeereid(fd, &mut euid, &mut egid) };
+        rc == 0 && euid == unsafe { libc::geteuid() }
+    }
+}
+
+#[cfg(unix)]
 pub async fn serve_ipc(
     handler: Arc<McpHandler>,
     ipc_path: String,
@@ -160,6 +188,14 @@ pub async fn serve_ipc(
                         continue;
                     }
                 };
+                {
+                    use std::os::unix::io::AsRawFd;
+                    if !verify_peer_same_uid(stream.as_raw_fd()) {
+                        log::warn!("Rejected MCP IPC connection from mismatched peer UID");
+                        drop(stream);
+                        continue;
+                    }
+                }
                 let conn_handler = Arc::clone(&handler);
                 let conn_ct = shutdown.child_token();
                 tokio::spawn(async move {
@@ -188,13 +224,26 @@ pub async fn serve_ipc(
     shutdown: CancellationToken,
     ready_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
 ) -> Result<(), String> {
+    use ensemble_core::fs_secure::win_acl::OwnerOnlySecurityDescriptor;
     use tokio::net::windows::named_pipe::ServerOptions;
 
-    let mut server = match ServerOptions::new()
-        .first_pipe_instance(true)
-        .reject_remote_clients(true)
-        .create(&ipc_path)
-    {
+    let create_pipe = |first: bool| -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+        let sd = OwnerOnlySecurityDescriptor::new()?;
+        let mut sa = sd.security_attributes();
+        let mut opts = ServerOptions::new();
+        opts.reject_remote_clients(true);
+        if first {
+            opts.first_pipe_instance(true);
+        }
+        unsafe {
+            opts.create_with_security_attributes_raw(
+                &ipc_path,
+                std::ptr::addr_of_mut!(sa).cast::<std::ffi::c_void>(),
+            )
+        }
+    };
+
+    let mut server = match create_pipe(true) {
         Ok(server) => server,
         Err(e) => {
             let msg = format!("Failed to create named pipe '{}': {}", ipc_path, e);
@@ -220,10 +269,7 @@ pub async fn serve_ipc(
                     continue;
                 }
                 let connected = server;
-                server = match ServerOptions::new()
-                    .reject_remote_clients(true)
-                    .create(&ipc_path)
-                {
+                server = match create_pipe(false) {
                     Ok(next) => next,
                     Err(e) => {
                         log::error!("Failed to recreate named pipe '{}': {}", ipc_path, e);

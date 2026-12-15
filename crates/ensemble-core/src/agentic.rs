@@ -541,9 +541,10 @@ impl AgenticData {
         }
     }
 
-    pub fn export_encrypted_agentifiers(&self, passphrase: &[u8]) -> Vec<u8> {
-        let clear = serde_json::to_vec(&self.agentifiers).unwrap_or_default();
-        AesCipher::encrypt_envelope(&clear, passphrase).unwrap_or_default()
+    pub fn export_encrypted_agentifiers(&self, passphrase: &[u8]) -> Result<Vec<u8>, String> {
+        let clear = serde_json::to_vec(&self.agentifiers)
+            .map_err(|e| format!("Failed to serialize agentifiers JSON: {}", e))?;
+        AesCipher::encrypt_envelope(&clear, passphrase)
     }
 
     pub fn import_encrypted_agentifiers(
@@ -604,9 +605,12 @@ impl AgenticData {
         })
     }
 
-    pub fn serialize_to_archive(&self, archive_entries: &mut BTreeMap<String, Vec<u8>>) {
-        let index_bytes =
-            serde_json::to_vec_pretty(&self.generate_index_json()).unwrap_or_default();
+    pub fn serialize_to_archive(
+        &self,
+        archive_entries: &mut BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), String> {
+        let index_bytes = serde_json::to_vec_pretty(&self.generate_index_json())
+            .map_err(|e| format!("Failed to serialize agentic index JSON: {}", e))?;
         archive_entries.insert("agentic-datas/index.json".to_string(), index_bytes);
         archive_entries.insert(
             "agentic-datas/agent_model_history.xml".to_string(),
@@ -614,7 +618,7 @@ impl AgenticData {
         );
         archive_entries.insert(
             "agentic-datas/agentifiers.json".to_string(),
-            self.export_encrypted_agentifiers(&[]),
+            self.export_encrypted_agentifiers(&[])?,
         );
 
         for (k, v) in &self.shared_files {
@@ -625,6 +629,7 @@ impl AgenticData {
                 archive_entries.insert(format!("agentic-datas/{}/{}", agent, k), v.clone());
             }
         }
+        Ok(())
     }
 
     pub fn deserialize_from_archive(

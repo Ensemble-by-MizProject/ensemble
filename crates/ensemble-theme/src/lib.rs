@@ -102,11 +102,8 @@ impl AppSettings {
 
     pub fn save(&self) {
         let path = Self::settings_file_path();
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
         if let Ok(json) = serde_json::to_vec_pretty(self) {
-            let _ = fs::write(path, json);
+            let _ = ensemble_core::fs_secure::write_private_file(&path, &json);
         }
     }
 }

@@ -124,13 +124,30 @@ pub fn get_task_manager_telemetry(
     })
 }
 
+pub fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 #[tauri::command]
 pub fn get_help_topics() -> AppResult<Vec<HelpTopicDto>> {
-    let discovery_path = McpServer::discovery_file_path();
-    let app_exe = std::env::current_exe()
-        .ok()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| "ensemble".to_string());
+    let discovery_path = escape_html(&McpServer::discovery_file_path());
+    let app_exe = escape_html(
+        &std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "ensemble".to_string()),
+    );
 
     Ok(vec![
         HelpTopicDto {
@@ -140,7 +157,7 @@ pub fn get_help_topics() -> AppResult<Vec<HelpTopicDto>> {
             summary: "Single-file .ao3proj containers, memory offloading, and AO3 HTML clipboard export.".to_string(),
             content_html: r#"
 <h2>Getting Started &amp; Project Archives (.ao3proj)</h2>
-<p>Ensemble stores your story, chapters, Work Skin CSS, snapshots, and Lore Graph inside a portable <code>.ao3proj</code> archive compressed with Zstandard (zstd).</p>
+<p>Ensemble stores your story, chapters, Work Skin CSS, snapshots, and Lore Graph inside a portable <code>.ao3proj</code> archive compressed with Zstandard (zstd). Note that <code>.ao3proj</code> archives are compressed rather than encrypted at rest.</p>
 <ul>
   <li><strong>New or Open Project:</strong> Use <kbd>Ctrl+N</kbd> to start a new story or <kbd>Ctrl+O</kbd> to open an existing <code>.ao3proj</code> file.</li>
   <li><strong>Chapter Memory Offloading:</strong> Inactive chapters are unloaded to disk cache and autosave so large multi-chapter works stay responsive.</li>

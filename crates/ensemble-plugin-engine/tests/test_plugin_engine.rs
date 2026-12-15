@@ -28,13 +28,22 @@ fn test_plugin_engine_full_suite() {
             "    editor.replace_selection(sel.upper() + \" [\" + saved + \"]\")\n",
         );
 
+        let full_test_perms = PluginPermissions {
+            allow_editor_read: true,
+            allow_editor_write: true,
+            allow_storage: true,
+            allow_ui: true,
+            allow_network: false,
+            allowed_domains: Default::default(),
+        };
         assert!(
-            pm.load_plugin_from_source(
+            pm.load_plugin_from_source_with_permissions(
                 "test_plugin_a",
                 "Test Plugin A",
                 script1,
                 "",
-                "uidp_test_alpha_secret_111"
+                "uidp_test_alpha_secret_111",
+                Some(full_test_perms)
             )
             .is_ok()
         );
@@ -77,13 +86,18 @@ fn test_plugin_engine_full_suite() {
             "    status.set_badge(val)\n",
         );
 
+        let storage_perms = PluginPermissions {
+            allow_storage: true,
+            ..Default::default()
+        };
         assert!(
-            pm.load_plugin_from_source(
+            pm.load_plugin_from_source_with_permissions(
                 "test_plugin_b",
                 "Test Plugin B",
                 script2,
                 "",
-                "uidp_test_beta_secret_222"
+                "uidp_test_beta_secret_222",
+                Some(storage_perms)
             )
             .is_ok()
         );
@@ -103,13 +117,18 @@ fn test_plugin_engine_full_suite() {
             "    storage.get(\"../uidp_test_alpha_secret_111/saved_title\")\n",
         );
 
+        let storage_perms = PluginPermissions {
+            allow_storage: true,
+            ..Default::default()
+        };
         assert!(
-            pm.load_plugin_from_source(
+            pm.load_plugin_from_source_with_permissions(
                 "test_traversal",
                 "Traversal",
                 script_traversal,
                 "",
-                "uidp_test_trav_333"
+                "uidp_test_trav_333",
+                Some(storage_perms)
             )
             .is_ok()
         );
@@ -470,13 +489,22 @@ fn test_plugin_engine_full_suite() {
             "ui.register_context_menu(\"Count Selection\", \"count_selection\")\n",
         );
 
+        let ctx_perms = PluginPermissions {
+            allow_editor_read: true,
+            allow_editor_write: true,
+            allow_storage: false,
+            allow_ui: true,
+            allow_network: false,
+            allowed_domains: Default::default(),
+        };
         assert!(
-            pm.load_plugin_from_source(
+            pm.load_plugin_from_source_with_permissions(
                 "plugin_ctx_menu",
                 "Context Menu Helper",
                 ctx_script,
                 "",
-                "uidp_ctx_menu"
+                "uidp_ctx_menu",
+                Some(ctx_perms)
             )
             .is_ok()
         );
@@ -605,4 +633,87 @@ fn test_static_security_audit_and_permission_override() {
     );
     assert!(load_res.is_err());
     assert!(pm.take_emitted_actions().is_empty());
+}
+
+#[test]
+fn test_default_permissions_deny_editor_write_and_storage() {
+    let defaults = PluginPermissions::default();
+    assert!(!defaults.allow_editor_write);
+    assert!(!defaults.allow_storage);
+    assert!(!defaults.allow_network);
+
+    let mut pm = PluginManager::new();
+    let writer_script = concat!(
+        "# @name: Default Denied Test\n",
+        "@on_toolbar_click(\"Try Write\")\n",
+        "def try_write():\n",
+        "    editor.set_html(\"<p>should fail</p>\")\n",
+        "@on_toolbar_click(\"Try Store\")\n",
+        "def try_store():\n",
+        "    storage.set(\"k\", \"v\")\n",
+    );
+    pm.load_plugin_from_source(
+        "default_denied",
+        "DefaultDenied",
+        writer_script,
+        "",
+        "uidp_default_denied",
+    )
+    .expect("load with default least privilege");
+
+    let ctx = PluginHostContext::default();
+    let _ = pm.take_emitted_errors();
+    pm.trigger_toolbar_action("default_denied", "try_write", &ctx);
+    let errs1 = pm.take_emitted_errors();
+    assert!(!errs1.is_empty());
+    assert!(errs1[0].1.contains("PermissionError"));
+
+    pm.trigger_toolbar_action("default_denied", "try_store", &ctx);
+    let errs2 = pm.take_emitted_errors();
+    assert!(!errs2.is_empty());
+    assert!(errs2[0].1.contains("PermissionError"));
+    assert!(pm.take_emitted_actions().is_empty());
+}
+
+#[test]
+fn test_http_post_rejects_oversized_request_body() {
+    let mut pm = PluginManager::new();
+    let post_script = concat!(
+        "# @name: Oversized Post Test\n",
+        "@on_toolbar_click(\"Big Post\")\n",
+        "def big_post():\n",
+        "    chunk = \"A\" * 1024\n",
+        "    big = chunk * 600\n",
+        "    http.post(\"https://notes.example.org/upload\", big)\n",
+    );
+    let perms = PluginPermissions {
+        allow_editor_read: false,
+        allow_editor_write: false,
+        allow_storage: false,
+        allow_ui: true,
+        allow_network: true,
+        allowed_domains: std::collections::BTreeMap::from([(
+            "notes.example.org".to_string(),
+            true,
+        )]),
+    };
+    pm.load_plugin_from_source_with_permissions(
+        "oversized_post",
+        "OversizedPost",
+        post_script,
+        "",
+        "uidp_oversized_post",
+        Some(perms),
+    )
+    .expect("load post plugin");
+
+    let _ = pm.take_emitted_errors();
+    pm.trigger_toolbar_action("oversized_post", "big_post", &PluginHostContext::default());
+    let errs = pm.take_emitted_errors();
+    assert!(!errs.is_empty(), "expected error on oversized POST body");
+    assert!(
+        errs[0].1.contains("512 KiB limit"),
+        "unexpected error: {}",
+        errs[0].1
+    );
 }

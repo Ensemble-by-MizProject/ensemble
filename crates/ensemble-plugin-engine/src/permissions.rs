@@ -21,8 +21,8 @@ impl Default for PluginPermissions {
     fn default() -> Self {
         Self {
             allow_editor_read: true,
-            allow_editor_write: true,
-            allow_storage: true,
+            allow_editor_write: false,
+            allow_storage: false,
             allow_ui: true,
             allow_network: false,
             allowed_domains: BTreeMap::new(),

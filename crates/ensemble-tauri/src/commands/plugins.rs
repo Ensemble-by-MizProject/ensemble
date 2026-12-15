@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult};
+use crate::path_guard::validate_plugin_file_path;
 use crate::state::{AppState, PluginWidgetDescriptor, PluginWindowDescriptor};
 use ensemble_core::AppPaths;
 use ensemble_plugin_engine::{
@@ -11,6 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
 const DEFAULT_MARKETPLACE_REPO_URL: &str = "https://plugins.ensemble-ao3.org";
 
@@ -111,6 +113,8 @@ pub struct PluginSecurityReviewDto {
     pub already_installed: bool,
     pub existing_version: Option<String>,
     pub sha256_hex: String,
+    pub trust_status: String,
+    pub trust_source_label: String,
     pub byte_size: usize,
     pub line_count: usize,
     pub syntax_valid: bool,
@@ -914,6 +918,8 @@ fn build_security_review_dto(
     }
 
     let audit = PluginScanner::audit_script(source_code);
+    let (trust_status, trust_source_label) =
+        resolve_plugin_provenance(&audit.sha256_hex, input.source_kind);
     let installed_list = pm.plugins();
     let existing = installed_list.iter().find(|p| p.id == plugin_id);
     let already_installed = existing.is_some();
@@ -1132,6 +1138,8 @@ fn build_security_review_dto(
         already_installed,
         existing_version,
         sha256_hex: audit.sha256_hex,
+        trust_status,
+        trust_source_label,
         byte_size: audit.byte_size,
         line_count: audit.line_count,
         syntax_valid: audit.syntax_valid,
@@ -1161,22 +1169,43 @@ pub fn list_installed_plugins(state: State<'_, AppState>) -> AppResult<Vec<Plugi
 }
 
 #[tauri::command]
+pub async fn pick_plugin_file(
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<FilePath>>();
+    app_handle
+        .dialog()
+        .file()
+        .add_filter("Ensemble Plugin (.er)", &["er"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+
+    let selected = rx.await.unwrap_or(None);
+    let path_buf = match selected {
+        Some(FilePath::Path(p)) => p,
+        Some(FilePath::Url(u)) => match u.to_file_path() {
+            Ok(p) => p,
+            Err(_) => return Ok(None),
+        },
+        None => return Ok(None),
+    };
+    state.approved_paths.lock().approve_plugin_file(&path_buf);
+    Ok(Some(path_buf.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
 pub fn inspect_local_plugin(
     path: String,
     state: State<'_, AppState>,
 ) -> AppResult<PluginSecurityReviewDto> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::Validation("Plugin path cannot be empty".to_string()));
-    }
-    let file_path = Path::new(trimmed);
-    if !file_path.is_file() {
-        return Err(AppError::Validation(format!(
-            "Plugin file not found: {}",
-            trimmed
-        )));
-    }
-    let source = fs::read_to_string(file_path)?;
+    let file_path = {
+        let approved = state.approved_paths.lock();
+        validate_plugin_file_path(&path, &approved)?
+    };
+    let source = fs::read_to_string(&file_path)?;
+    let canonical_str = file_path.to_string_lossy().to_string();
     let plugin_id = file_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -1193,7 +1222,7 @@ pub fn inspect_local_plugin(
             source_code: &source,
             source_kind: "local",
             source_label,
-            source_path: trimmed,
+            source_path: &canonical_str,
             name_override: None,
             version_override: None,
             author_override: None,
@@ -1400,26 +1429,19 @@ pub fn install_local_plugin(
     permissions: Option<PluginPermissionsDto>,
     state: State<'_, AppState>,
 ) -> AppResult<Vec<PluginInfoDto>> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::Validation("Plugin path cannot be empty".to_string()));
-    }
-    let file_path = Path::new(trimmed);
-    if !file_path.is_file() {
-        return Err(AppError::Validation(format!(
-            "Plugin file not found: {}",
-            trimmed
-        )));
-    }
+    let file_path = {
+        let approved = state.approved_paths.lock();
+        validate_plugin_file_path(&path, &approved)?
+    };
 
-    let source = fs::read_to_string(file_path)?;
+    let source = fs::read_to_string(&file_path)?;
     let perms_override = permissions.map(|p| {
         let audit = PluginScanner::audit_script(&source);
         sanitize_permissions_against_audit(&audit, p)
     });
 
     let mut pm = state.plugin_manager.lock();
-    pm.load_plugin_from_file_with_permissions(file_path, perms_override)
+    pm.load_plugin_from_file_with_permissions(&file_path, perms_override)
         .map_err(AppError::Plugin)?;
     Ok(collect_installed_plugins(&pm))
 }
@@ -1559,6 +1581,75 @@ pub fn get_plugin_window(
     Ok(wins.get(&plugin_id).cloned())
 }
 
+fn trusted_plugin_hashes_path() -> PathBuf {
+    AppPaths::app_config_dir().join("trusted_plugin_hashes.json")
+}
+
+fn load_trusted_plugin_hashes() -> BTreeMap<String, String> {
+    let path = trusted_plugin_hashes_path();
+    let Ok(bytes) = fs::read(path) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_slice::<BTreeMap<String, String>>(&bytes).unwrap_or_default()
+}
+
+fn resolve_plugin_provenance(sha256_hex: &str, source_kind: &str) -> (String, String) {
+    let norm = sha256_hex.trim().to_ascii_lowercase();
+    for sample in BUILTIN_SAMPLE_PLUGINS {
+        let sample_audit = PluginScanner::audit_script(sample.source);
+        if sample_audit.sha256_hex.eq_ignore_ascii_case(&norm) {
+            return (
+                "bundled_verified".to_string(),
+                format!("Ensemble Bundled Sample ({})", sample.name),
+            );
+        }
+    }
+    if source_kind == "sample" {
+        return (
+            "bundled_verified".to_string(),
+            "Ensemble Bundled Sample".to_string(),
+        );
+    }
+    if let Some(label) = load_trusted_plugin_hashes().get(&norm) {
+        return (
+            "user_trusted".to_string(),
+            format!("Local Trusted Hash ({})", label),
+        );
+    }
+    (
+        "unverified".to_string(),
+        "Unverified Script (No Signature or Local Trust Entry)".to_string(),
+    )
+}
+
+#[tauri::command]
+pub fn trust_plugin_hash(sha256_hex: String, label: String) -> AppResult<()> {
+    let clean = sha256_hex.trim().to_ascii_lowercase();
+    if clean.len() != 64 || !clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(AppError::Validation(
+            "Expected a 64-character hexadecimal SHA-256 hash.".to_string(),
+        ));
+    }
+    let clean_label: String = label
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(80)
+        .collect();
+    let display_label = if clean_label.is_empty() {
+        "Verified Publisher Hash".to_string()
+    } else {
+        clean_label
+    };
+    let mut map = load_trusted_plugin_hashes();
+    map.insert(clean, display_label);
+    let json = serde_json::to_vec_pretty(&map)?;
+    ensemble_core::fs_secure::write_private_file(&trusted_plugin_hashes_path(), &json)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_marketplace_repo_url() -> AppResult<String> {
     if let Ok(text) = fs::read_to_string(marketplace_repo_config_path()) {
@@ -1586,8 +1677,6 @@ pub fn set_marketplace_repo_url(url: String) -> AppResult<String> {
         ));
     }
 
-    let dir = AppPaths::app_config_dir();
-    fs::create_dir_all(&dir)?;
-    fs::write(marketplace_repo_config_path(), trimmed.as_bytes())?;
+    ensemble_core::fs_secure::write_private_file(&marketplace_repo_config_path(), trimmed.as_bytes())?;
     Ok(trimmed.to_string())
 }

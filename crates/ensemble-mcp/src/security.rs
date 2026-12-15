@@ -5,7 +5,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -543,7 +543,7 @@ impl McpAuditLog {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let clean_detail = detail.replace(['\r', '\n'], " ");
+        let clean_detail = sanitize_audit_detail(detail);
         let line = format!(
             "{} | {} | actor={} | tool={} | {}\n",
             Utc::now().to_rfc3339(),
@@ -555,6 +555,26 @@ impl McpAuditLog {
         if let Ok(mut file) = open_append_secure(&path) {
             let _ = file.write_all(line.as_bytes());
         }
+    }
+}
+
+pub fn sanitize_audit_detail(detail: &str) -> String {
+    let mut sanitized = detail.replace(['\r', '\n'], " ");
+    for var in ["HOME", "USERPROFILE"] {
+        if let Ok(home) = std::env::var(var) {
+            let trimmed = home.trim();
+            if trimmed.len() >= 2 && sanitized.contains(trimmed) {
+                sanitized = sanitized.replace(trimmed, "~");
+            }
+        }
+    }
+    const MAX_AUDIT_DETAIL_CHARS: usize = 256;
+    if sanitized.chars().count() > MAX_AUDIT_DETAIL_CHARS {
+        let mut out: String = sanitized.chars().take(MAX_AUDIT_DETAIL_CHARS).collect();
+        out.push_str("...");
+        out
+    } else {
+        sanitized
     }
 }
 
@@ -761,44 +781,13 @@ pub fn verify_bearer_token(expected: &str, provided: &str) -> bool {
 }
 
 pub fn ensure_secure_dir(dir: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
-    }
-    Ok(())
+    ensemble_core::fs_secure::ensure_private_dir(dir)
 }
 
 pub fn write_secure_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        ensure_secure_dir(parent)?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut opts = OpenOptions::new();
-        opts.create(true).write(true).truncate(true).mode(0o600);
-        let mut file = opts.open(path)?;
-        file.write_all(contents)?;
-        file.flush()?;
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(path, contents)
-    }
+    ensemble_core::fs_secure::write_private_file(path, contents)
 }
 
 fn open_append_secure(path: &Path) -> std::io::Result<fs::File> {
-    let mut opts = OpenOptions::new();
-    opts.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    opts.open(path)
+    ensemble_core::fs_secure::open_private_append(path)
 }

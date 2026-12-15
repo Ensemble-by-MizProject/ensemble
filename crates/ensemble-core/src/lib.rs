@@ -4,10 +4,12 @@ pub mod chapter;
 pub mod crypto;
 pub mod debug;
 pub mod diff;
+pub mod fs_secure;
 pub mod lore;
 pub mod lore_graph;
 pub mod paths;
 pub mod project;
+pub mod prompt_guard;
 pub mod serializer;
 
 pub use agentic::{AgentModelHistoryEntry, AgenticData};

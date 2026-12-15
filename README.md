@@ -21,14 +21,22 @@
 
 - **Editorial Material 3 Desktop Shell:** Custom 40px frameless Tauri titlebar with edge resize handles, `AO3 Reversi` dark mode, `Paper Light`, `OLED Darker`, `Follow System`, and optional `Material You` wallpaper accent extraction, paired with bundled offline fonts (`Plus Jakarta Sans`, `Literata`, `IBM Plex Mono`, and `Material Symbols Rounded`).
 - **Three-Mode Synchronized Editor (Zero State Loss):** Switch freely between **Rich Text** (TipTap/ProseMirror configured with an AO3-safe HTML schema and `span`/`div` Work Skin class support), **Raw HTML** (CodeMirror 6), and **Work Skin CSS** (CodeMirror 6) while preserving scroll position, cursor selection, and undo history.
-- **Live AO3 `#workskin` Preview & Diagnostics:** Side-by-side resizable preview with `Default` and `Reversi` toggles, real-time `ensemble-html` AO3 tag/attribute linting, inline squiggles, a collapsible diagnostics banner with `Jump to line`, and one-click sanitized `Copy AO3 HTML`.
-- **Material 3 Context Menu (No Native `Inspect Element`):** Custom right-click menu across Rich Text, Raw HTML, Work Skin CSS, and text inputs with a quick formatting strip, `Work Skin Style` apply/remove submenu, clipboard actions, and three switchable menu styles (`Material 3 Expressive`, `Material 3 Compact`, and `Material 3 Tonal`) persisted in Settings.
+- **Material 3 Context Menu (No Native `Inspect Element`):** Custom right-click menu across Rich Text, Raw HTML, Work Skin CSS, and text inputs with a quick formatting strip, `Work Skin Style` apply/remove submenu, `Plugins` submenu for launching or managing `.er` scripts, clipboard actions, and three switchable menu styles (`Material 3 Expressive`, `Material 3 Compact`, and `Material 3 Tonal`) persisted in Settings.
 - **Chapter Management & Undo Recovery:** Collapsible sidebar rail and accordion chapter list with zero-dead-space rows, hover/focus fade-overlay actions (`Rename`, `Move Up`, `Move Down`, `Duplicate`, `Delete`), `Alt+Up`/`Alt+Down` keyboard reordering, memory offloading for large multi-chapter works, and non-blocking Undo toasts on chapter deletion.
-- **Direct AO3 Import:** Authenticate with your AO3 session cookie to browse works, drafts, and Work Skins and import multi-chapter works directly into Ensemble.
+- **Live AO3 `#workskin` Preview & Diagnostics:** Side-by-side resizable preview with `Default` and `Reversi` toggles, synchronized editor/preview scroll alignment toggle, `Ctrl+F` search in Live Preview, real-time `ensemble-html` AO3 HTML/CSS linting, inline squiggles, a popup Diagnostics viewer with `Jump to line`, compact window-aware format hover tooltips, and one-click sanitized `Copy AO3 HTML`. Remote images and external Work Skin `url(...)` references are blocked by default in Live Preview to prevent outbound requests, with an explicit per-session opt-in toggle.
+- **Three-Mode AO3 Import & Auto-Formatting:** Import works, drafts, and Work Skins using three modes:
+  - **File & Browser:** Load downloaded AO3 `.html` exports and optional `.css` or Work Skin HTML offline with zero network requests.
+  - **Isolated In-App AO3 Browser:** Restricted to `https://*.archiveofourown.org`, auto-captures `Download -> HTML` exports, and extracts Work Skin CSS.
+  - **Legacy Cookie (Deprecating soon in Q1 2027):** Marked for removal in Q1 2027 due to AO3's post-incident traffic restrictions and throttling.
+  All imported chapters are automatically multi-line formatted (while retaining the manual **Format HTML** button for older saves), with unsaved-work overwrite protection before replacing an open project.
 - **Visual Lore & Narrative Studio (`.grph`):** Manage story entities, chronological timeline events, canon conflicts, and an interactive SVG Lore Graph backed by Ensemble's `.grph` DSL (`\x89GRPH\x01\r\n`).
 - **Built-in Revision Snapshots (`history.cmt`):** Record named checkpoints and inspect line-by-line unified diffs directly inside your `.ao3proj` archive without needing Git installed.
-- **Sandboxed Scripting Plugins (`.er`):** Extend Ensemble with a pure-Rust (`#![forbid(unsafe_code)]`) AST interpreter enforcing resource limits, declarative UI windows, HTTPS-only mediated networking, and anti-redirect/homograph quarantine.
-- **Embedded MCP Server (`ws://127.0.0.1:26303`):** Local WebSocket MCP server and stdio bridge exposing 36 tools and 8 resources for local AI writing and editing assistants (Claude Desktop, Claude Code, Cursor, Antigravity, and local LLMs).
+- **Embedded MCP Server & Offline Writing Skills:**
+  - **Local OS IPC by default:** Zero open TCP ports; uses a `0600` Unix domain socket (verified via `SO_PEERCRED` / `getpeereid` same-UID checks) or a Windows named pipe with an owner-only DACL, accessed through the auto-reconnecting `ensemble --mcp-bridge` stdio bridge.
+  - **Opt-in Streamable HTTP:** Disabled by default; enables `http://127.0.0.1:26303/mcp` with a rotatable 256-bit Bearer token and strict `Origin` header validation to block cross-site/DNS-rebinding requests.
+  - **Granular security modes:** `Read-only`, `Ask before write` (default, with a live approval bar and `Review` modal offering Deny, Allow once, Allow for 10 min, or Always allow this session), and `Always allow`.
+  - **36 MCP tools & 12 bundled offline writing skills:** Exposes project and guide resources alongside 12 bundled offline Markdown writing skills (`resources/agent-kit/skills/`) and security-validated community `SKILL.md` imports (`ensemble://skills/community/<author>/<skill-name>`).
+- **Sandboxed Scripting Plugins (`.er`):** Pure-Rust (`#![forbid(unsafe_code)]`) AST interpreter enforcing resource limits, declarative UI windows, HTTPS-only mediated networking, and anti-redirect/homograph quarantine. Supports multi-window floating plugin sessions (custom frameless chrome, titlebar-only compact minimize, close-protection pin, sidebar `Active Plugins` sessions, toolbar pinning, and right-click `Plugins` submenu), a pre-install static security review modal with SHA-256 provenance badges (`Bundled & Verified`, `Trusted Local Hash`, `Unverified Script`) and publisher hash verification, bundled **Samples**, and online **Marketplace (Coming soon)**.
 - **Cross-Platform Task Manager & Single Instance:** Inspect live OS/RAM/chapter memory telemetry via `sysinfo` and open `.ao3proj` files cleanly from your file manager without spawning duplicate instances.
 
 ---
@@ -39,14 +47,25 @@ Ensemble separates domain logic into six pure Rust crates, linked into a dedicat
 
 | Component | Responsibility |
 |---|---|
-| [`crates/ensemble-core`](crates/ensemble-core) | `.ao3proj` Zstandard container, `ProjectSerializer`, chapter offloading, Lore Graph (`.grph`), diff engine, and app paths |
+| [`crates/ensemble-core`](crates/ensemble-core) | `.ao3proj` Zstandard/ZIP archive container, bounded archive validation, PBKDF2-HMAC-SHA256 v2 encryption, `fs_secure` private permissions, prompt-injection guard, `ProjectSerializer`, chapter offloading, Lore Graph (`.grph`), and diff engine |
 | [`crates/ensemble-html`](crates/ensemble-html) | AO3 tag whitelist, `Ao3HtmlSanitizer`, `HtmlLinter`, `CssLinter`, `HtmlFormatter`, and `SpellChecker` |
 | [`crates/ensemble-theme`](crates/ensemble-theme) | `ThemeManager`, `AppTheme` (`Light`, `Dark`, `Darker`, `Ao3Reversi`), `SkinFlavor`, and Material You wallpaper color extraction |
-| [`crates/ensemble-plugin-engine`](crates/ensemble-plugin-engine) | `#![forbid(unsafe_code)]` `.er` lexer, parser, AST evaluator, `ResourceGuard`, and HTTPS domain quarantine |
-| [`crates/ensemble-net`](crates/ensemble-net) | Authenticated AO3 client, HTML work/skin parser, session management, and update checker |
-| [`crates/ensemble-mcp`](crates/ensemble-mcp) | Embedded WebSocket MCP server (`ws://127.0.0.1:26303`), 36 tools, 8 resources, stdio bridge, and client config installer |
-| [`crates/ensemble-tauri`](crates/ensemble-tauri) | Tauri v2 desktop entrypoint, IPC commands, scoped ACL capabilities, CLI flags, single-instance lock, and `sysinfo` telemetry |
-| [`src/`](src) | React 19 + TypeScript + Vite Editorial Material 3 UI, TipTap rich text editor, CodeMirror 6 code editors, and bundled fonts/icons |
+| [`crates/ensemble-plugin-engine`](crates/ensemble-plugin-engine) | `#![forbid(unsafe_code)]` `.er` lexer, parser, AST evaluator, `ResourceGuard`, static security review, and HTTPS domain quarantine |
+| [`crates/ensemble-net`](crates/ensemble-net) | AO3 HTML/Work Skin parser, offline download import helpers, legacy cookie client, and update checker |
+| [`crates/ensemble-mcp`](crates/ensemble-mcp) | Local OS IPC and opt-in Streamable HTTP (`127.0.0.1:26303`) MCP server, 36 tools, project/guide resources, 12 bundled offline skills, `skill-scanner` static validator, auto-reconnecting stdio bridge, and client config installer |
+| [`crates/ensemble-tauri`](crates/ensemble-tauri) | Tauri v2 desktop entrypoint, IPC commands, server-side `path_guard` path authorization, scoped ACL capabilities, CLI flags, single-instance lock, and `sysinfo` telemetry |
+| [`src/`](src) | React 19 + TypeScript + Vite Editorial Material 3 UI, TipTap rich text editor, CodeMirror 6 code editors, Live `#workskin` preview, and bundled offline fonts/icons |
+
+---
+
+## Security & CI Automation
+
+- **Hardened `.ao3proj` Archive Limits:** Archive loading enforces bounded Zstandard/ZIP stream reading (`128 MB` compressed, `256 MB` decompressed, `64 MB` per entry, `4,096` max entries, `100x` max decompression ratio) and rejects absolute paths, drive prefixes, control characters, and `..` traversal segments.
+- **Private File Permissions:** Sensitive config, MCP discovery (`mcp.json`), and IPC socket/pipe paths are written with `0600` permissions on Unix and owner-only DACLs on Windows.
+- **PBKDF2-HMAC-SHA256 v2 Encryption:** Encrypted project/agentic envelopes use authenticated AES-256-CBC + HMAC-SHA256 with `600,000` PBKDF2-HMAC-SHA256 iterations for user passphrases (retaining v1 read compatibility).
+- **Server-Side Path Guards:** Tauri IPC commands verify approved read/write/plugin/skill paths on the backend (`crates/ensemble-tauri/src/path_guard.rs`) and block access to sensitive system directories.
+- **Prompt-Injection & Skill Validation:** Untrusted imported chapters and Work Skins are scanned for instruction-override directives and hidden Unicode bidirectional-override controls (`crates/ensemble-core/src/prompt_guard.rs`). Bundled and user-imported `.md` skills are statically validated (`crates/ensemble-mcp/src/skill_security.rs`) to block external URLs, shell/interpreter code blocks, hidden Unicode tags, and Trojan Source characters.
+- **CI Hardening & Skills Security Scan:** Release workflows in [`.github/workflows/build.yaml`](.github/workflows/build.yaml) use SHA-pinned GitHub Actions, paired with weekly Cargo, npm, and GitHub Actions updates in [`.github/dependabot.yml`](.github/dependabot.yml). The automated **Skills Security Scan** workflow ([`.github/workflows/skills-security-scan.yaml`](.github/workflows/skills-security-scan.yaml)) scans modified entries under `resources/agent-kit/` for malicious instructions, hidden Unicode, external URLs, or CLI execution commands.
 
 ---
 
@@ -56,23 +75,24 @@ Ensemble runs third-party `.er` scripts inside a pure-Rust sandbox (`#![forbid(u
 
 - **No Native Shared Libraries:** Pure Rust lexer, parser, and tree-walking AST interpreter with zero native `.dll`/`.so` loading.
 - **Resource Quotas (`ResourceGuard`):** Enforces memory caps, AST step/execution watchdogs, and call-stack depth limits so scripts cannot freeze the editor.
-- **Declarative Plugin UI:** Plugins define dialog windows (`ui.create_window`, labels, inputs, textareas, and buttons) rendered natively inside Ensemble's Material 3 modal host.
+- **Multi-Window Floating Sessions:** Plugins define declarative UI windows rendered in custom frameless floating windows supporting titlebar-only compact minimize, close-protection pins, sidebar `Active Plugins` session management, toolbar pinning, and the editor right-click `Plugins` submenu.
+- **Static Security Review & Provenance:** Installing or inspecting `.er` scripts opens a pre-install security review showing declared capability scopes, publisher SHA-256 verification, and provenance badges (`Bundled & Verified`, `Trusted Local Hash`, or `Unverified Script`).
 - **Strict HTTPS & Quarantine:** Network requests require `https://` on explicitly allowed domains. Insecure `http://`, redirects, or Unicode homograph spoofing attempts immediately quarantine and disable the plugin.
 
 ---
 
 ## Model Context Protocol (MCP) Integration
 
-Ensemble runs an embedded localhost MCP WebSocket server at `ws://127.0.0.1:26303` with a stdio bridge for desktop AI tools. See [ENSEMBLE_MCP_MANUAL.md](ENSEMBLE_MCP_MANUAL.md) for the full tool reference.
+Ensemble embeds an `rmcp` MCP server over Local OS IPC by default (zero open TCP ports), with an auto-reconnecting stdio bridge (`ensemble --mcp-bridge`) and optional loopback Streamable HTTP (`http://127.0.0.1:26303/mcp`, Bearer-authenticated with `Origin` validation) configurable in Settings. See [ENSEMBLE_MCP_MANUAL.md](ENSEMBLE_MCP_MANUAL.md) for the full transport, security policy, and tool reference.
 
 ```bash
 # Export MCP server configuration and manual into supported local agent directories
 ensemble --send-mcp-manual-to-agents
 
-# Check embedded MCP server reachability
+# Check embedded MCP server IPC / HTTP reachability
 ensemble --mcp-status
 
-# Run as a stdio JSON-RPC bridge connected to the active Ensemble window
+# Run as an auto-reconnecting stdio JSON-RPC bridge connected to the active Ensemble window
 ensemble --mcp-bridge
 ```
 
@@ -89,6 +109,7 @@ ensemble --mcp-bridge
 | `Ctrl+P` | Toggle Side-by-Side AO3 Live Preview | Editor |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Switch to Rich Text / Raw HTML / Work Skin CSS | Editor |
 | `Ctrl+F` | Find in Chapter | Editor |
+| `Ctrl+F` | Find in Live Preview | Live Preview |
 | `Ctrl+R` | Find and Replace | Editor |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | Bold / Italic / Underline | Rich Text |
 | `Alt+Up` / `Alt+Down` | Move Focused Chapter Up / Down | Chapter Sidebar |
@@ -153,9 +174,10 @@ pnpm install
 # 6. Build and package a standalone Linux AppImage (builds dist/ + embeds assets via custom-protocol)
 ./build.sh appimage release --cli
 
-# 7. Run typechecks, Rust Clippy, and all workspace tests
+# 7. Run typechecks, Rust Clippy, skill security scan, and all workspace tests
 pnpm typecheck && pnpm build
 cargo clippy --workspace --all-targets -- -D warnings
+cargo run -p ensemble-mcp --bin skill-scanner -- resources/agent-kit/skills resources/agent-kit/agy-plugin/rules
 cargo test --workspace
 ```
 

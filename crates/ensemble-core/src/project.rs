@@ -297,6 +297,13 @@ impl Ao3Project {
         }
     }
 
+    /// Removes chapter clean/autosave cache files when closing a project.
+    pub fn cleanup_chapter_caches(&self) {
+        for ch in &self.chapters {
+            ch.remove_cache_files();
+        }
+    }
+
     pub fn memory_stats(&self) -> ProjectMemoryStats {
         let mut loaded_chapters = 0usize;
         let mut offloaded_chapters = 0usize;

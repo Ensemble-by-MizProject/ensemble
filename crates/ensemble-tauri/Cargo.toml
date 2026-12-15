@@ -42,3 +42,7 @@ sysinfo.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 url.workspace = true
+rand.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

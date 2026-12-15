@@ -1,3 +1,4 @@
+use crate::path_guard::ApprovedPathStore;
 use chrono::Utc;
 use ensemble_core::{AppPaths, Chapter};
 use ensemble_mcp::{McpHandler, McpServer};
@@ -64,6 +65,7 @@ pub struct AppState {
     pub ao3_session: Arc<Mutex<Ao3Session>>,
     pub ao3_webview: Arc<Mutex<Ao3WebviewState>>,
     pub deleted_chapters_undo: Arc<Mutex<Vec<DeletedChapterEntry>>>,
+    pub approved_paths: Arc<Mutex<ApprovedPathStore>>,
 }
 
 impl AppState {
@@ -80,6 +82,7 @@ impl AppState {
             ao3_session: Arc::new(Mutex::new(Ao3Session::new())),
             ao3_webview: Arc::new(Mutex::new(Ao3WebviewState::default())),
             deleted_chapters_undo: Arc::new(Mutex::new(Vec::new())),
+            approved_paths: Arc::new(Mutex::new(ApprovedPathStore::default())),
         }
     }
 
@@ -116,11 +119,8 @@ impl AppState {
         entries.truncate(10);
 
         let cfg_path = Self::recent_projects_path();
-        if let Some(parent) = cfg_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
         if let Ok(json) = serde_json::to_vec_pretty(&entries) {
-            let _ = fs::write(cfg_path, json);
+            let _ = ensemble_core::fs_secure::write_private_file(&cfg_path, &json);
         }
     }
 }

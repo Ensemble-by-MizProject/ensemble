@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -40,6 +41,173 @@ export interface Ao3LivePreviewProps {
   syncEnabled?: boolean;
   onToggleSync?: () => void;
   onPreviewScrollSync?: (payload: PreviewScrollPayload) => void;
+}
+
+const PREVIEW_DROPPED_TAGS = new Set([
+  "script",
+  "style",
+  "iframe",
+  "object",
+  "embed",
+  "svg",
+  "math",
+  "form",
+  "input",
+  "textarea",
+  "select",
+  "button",
+]);
+
+const PREVIEW_ALLOWED_ATTRS = new Set([
+  "class",
+  "id",
+  "title",
+  "alt",
+  "href",
+  "src",
+  "width",
+  "height",
+  "colspan",
+  "rowspan",
+  "align",
+  "name",
+  "rel",
+  "target",
+  "cite",
+  "start",
+  "reversed",
+]);
+
+function isSafePreviewUrl(attr: "href" | "src", rawVal: string): boolean {
+  const normalized = rawVal
+    .replace(/[\u0000-\u0020]+/g, "")
+    .trim()
+    .toLowerCase();
+  if (!normalized) {
+    return attr === "href";
+  }
+  if (attr === "src") {
+    return normalized.startsWith("https://");
+  }
+  // href: reject protocol-relative URLs (`//example.org`, `\\example.org`, `/\...`, `\/...`)
+  if (
+    normalized.startsWith("//") ||
+    normalized.startsWith("\\\\") ||
+    normalized.startsWith("/\\") ||
+    normalized.startsWith("\\/")
+  ) {
+    return false;
+  }
+  if (
+    normalized.startsWith("#") ||
+    normalized.startsWith("https://") ||
+    normalized.startsWith("http://") ||
+    normalized.startsWith("mailto:")
+  ) {
+    return true;
+  }
+  const beforeDelim = normalized.split(/[/?#]/)[0] ?? "";
+  return !beforeDelim.includes(":");
+}
+
+function sanitizePreviewChapterHtml(
+  rawHtml: string,
+  allowRemoteMedia: boolean,
+): { html: string; blockedImageCount: number } {
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(rawHtml, "text/html");
+  const outDoc = document.implementation.createHTMLDocument("");
+  let blockedImageCount = 0;
+
+  const cleanNode = (node: Node): Node | null => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return outDoc.createTextNode(node.textContent ?? "");
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return null;
+    }
+
+    const srcEl = node as Element;
+    const tag = srcEl.tagName.toLowerCase();
+    if (PREVIEW_DROPPED_TAGS.has(tag)) {
+      return null;
+    }
+
+    const cleanEl = outDoc.createElement(tag);
+    for (const attr of Array.from(srcEl.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith("on") || name === "style" || !PREVIEW_ALLOWED_ATTRS.has(name)) {
+        continue;
+      }
+      if ((name === "href" || name === "src") && !isSafePreviewUrl(name, attr.value)) {
+        continue;
+      }
+      if (tag === "img" && name === "src" && !allowRemoteMedia) {
+        blockedImageCount += 1;
+        cleanEl.setAttribute("data-remote-blocked", "true");
+        cleanEl.setAttribute("data-blocked-src", attr.value);
+        continue;
+      }
+      cleanEl.setAttribute(name, attr.value);
+    }
+
+    srcEl.childNodes.forEach((child) => {
+      const cleanedChild = cleanNode(child);
+      if (cleanedChild) cleanEl.appendChild(cleanedChild);
+    });
+    return cleanEl;
+  };
+
+  const container = outDoc.createElement("div");
+  parsed.body.childNodes.forEach((child) => {
+    const cleanedChild = cleanNode(child);
+    if (cleanedChild) container.appendChild(cleanedChild);
+  });
+  return { html: container.innerHTML, blockedImageCount };
+}
+
+function decodeCssEscapesForInspection(rawCss: string): string {
+  // Strip CSS comments first (`/* ... */`), then decode CSS hex (`\XX `) and backslash escapes
+  // so obfuscated directives like `\75\72\6c(...)` or `url(\68 ttps://...)` are normalized cleanly.
+  const withoutComments = rawCss.replace(/\/\*[\s\S]*?\*\//g, "");
+  return withoutComments
+    .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_m, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      if (code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+        return "";
+      }
+      const ch = String.fromCodePoint(code);
+      return ch === "\n" || ch === "\r" || ch === "\f" ? " " : ch;
+    })
+    .replace(/\\([^\r\n\f0-9a-fA-F])/g, "$1");
+}
+
+function sanitizePreviewWorkSkinCss(
+  rawCss: string,
+  allowRemoteMedia: boolean,
+): { css: string; externalCount: number } {
+  let externalCount = 0;
+  const decoded = decodeCssEscapesForInspection(rawCss);
+  const blockedDirectiveRe =
+    /@import\s+[^;]+;|(?:url|image-set|-webkit-image-set|src)\s*\([^)]*\)/gi;
+
+  if (allowRemoteMedia) {
+    decoded.replace(blockedDirectiveRe, (match) => {
+      externalCount += 1;
+      return match;
+    });
+    return { css: rawCss, externalCount };
+  }
+
+  // Deny-by-default on decoded tokens so CSS escapes cannot smuggle url()/import fetches.
+  const next = decoded.replace(blockedDirectiveRe, (match) => {
+    externalCount += 1;
+    return match.toLowerCase().startsWith("@import")
+      ? "/* @import blocked in preview */"
+      : "none";
+  });
+
+  return { css: next, externalCount };
 }
 
 const SYNC_TAGS = new Set([
@@ -316,6 +484,20 @@ export const Ao3LivePreview = forwardRef<Ao3LivePreviewHandle, Ao3LivePreviewPro
     const [previewTheme, setPreviewTheme] =
       useState<Ao3PreviewTheme>(initialPreviewTheme);
     const [iframeReady, setIframeReady] = useState(false);
+    const [allowRemoteMedia, setAllowRemoteMedia] = useState(false);
+
+    const filteredWorkSkin = useMemo(
+      () => sanitizePreviewWorkSkinCss(workSkinCss, allowRemoteMedia),
+      [workSkinCss, allowRemoteMedia],
+    );
+
+    const filteredChapter = useMemo(
+      () => sanitizePreviewChapterHtml(chapterHtml, allowRemoteMedia),
+      [chapterHtml, allowRemoteMedia],
+    );
+
+    const totalRemoteMediaCount =
+      filteredWorkSkin.externalCount + filteredChapter.blockedImageCount;
 
     // Preview Find state
     const [findOpen, setFindOpen] = useState(false);
@@ -533,9 +715,9 @@ export const Ao3LivePreview = forwardRef<Ao3LivePreviewHandle, Ao3LivePreviewPro
       const doc = iframeRef.current?.contentDocument;
       const styleEl = doc?.getElementById("workskin-live");
       if (styleEl) {
-        styleEl.textContent = workSkinCss;
+        styleEl.textContent = filteredWorkSkin.css;
       }
-    }, [iframeReady, workSkinCss]);
+    }, [iframeReady, filteredWorkSkin.css]);
 
     // Update chapter title + body HTML in-place, re-run Find + anchor alignment
     useEffect(() => {
@@ -550,11 +732,10 @@ export const Ao3LivePreview = forwardRef<Ao3LivePreviewHandle, Ao3LivePreviewPro
 
       const contentEl = doc.getElementById("chapter-content");
       if (contentEl) {
-        const safeChapterHtml = chapterHtml
-          .replace(/<script[\s\S]*?<\/script>/gi, "")
-          .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+        const safeChapterHtml = filteredChapter.html;
         const hasVisibleBody =
-          safeChapterHtml.replace(/<[^>]*>/g, "").trim().length > 0;
+          safeChapterHtml.replace(/<[^>]*>/g, "").trim().length > 0 ||
+          safeChapterHtml.includes("<img");
 
         if (hasVisibleBody) {
           contentEl.innerHTML = annotateHtmlWithSourceLines(safeChapterHtml);
@@ -577,7 +758,7 @@ export const Ao3LivePreview = forwardRef<Ao3LivePreviewHandle, Ao3LivePreviewPro
     }, [
       iframeReady,
       chapterTitle,
-      chapterHtml,
+      filteredChapter.html,
       findOpen,
       findQuery,
       matchCase,
@@ -749,6 +930,26 @@ export const Ao3LivePreview = forwardRef<Ao3LivePreviewHandle, Ao3LivePreviewPro
             </div>
           </div>
         </div>
+
+        {(totalRemoteMediaCount > 0 || allowRemoteMedia) && (
+          <div className="ao3-preview-asset-banner" role="status">
+            <span className="material-symbols-rounded" aria-hidden="true">
+              shield
+            </span>
+            <span className="ao3-preview-asset-banner__text">
+              {allowRemoteMedia
+                ? "Remote chapter images and Work Skin asset URLs are enabled for this preview session."
+                : `Blocked ${totalRemoteMediaCount} remote image or Work Skin URL ${totalRemoteMediaCount === 1 ? "reference" : "references"} in preview to prevent outbound requests.`}
+            </span>
+            <button
+              type="button"
+              className="ao3-preview-asset-banner__btn"
+              onClick={() => setAllowRemoteMedia((prev) => !prev)}
+            >
+              {allowRemoteMedia ? "Block remote media" : "Allow remote media for session"}
+            </button>
+          </div>
+        )}
 
         {findOpen && (
           <div

@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod error;
+pub mod path_guard;
 pub mod single_instance;
 pub mod state;
 
@@ -148,6 +149,12 @@ pub fn run() {
     }
 
     let app_state = AppState::new(Arc::clone(&handler), Arc::clone(&mcp_server), args.mcp_port);
+    if let Some(ref path_str) = args.project_file {
+        let p = PathBuf::from(path_str);
+        if p.exists() {
+            app_state.approved_paths.lock().approve_project_open(&p);
+        }
+    }
     let mut single_instance = SingleInstanceManager::new();
     let allow_multiple = args.allow_multiple_instances;
     let mcp_server_for_exit = Arc::clone(&mcp_server);
@@ -219,6 +226,10 @@ pub fn run() {
                     if let Some(file_path) = msg.strip_prefix("OPEN:") {
                         let trimmed = file_path.trim();
                         if !trimmed.is_empty() {
+                            let st = si_handle.state::<AppState>();
+                            st.approved_paths
+                                .lock()
+                                .approve_project_open(std::path::Path::new(trimmed));
                             let _ = si_handle.emit("single-instance-open-file", trimmed.to_string());
                         }
                     }
@@ -233,6 +244,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::project::get_workspace_state,
             commands::project::create_new_project,
+            commands::project::pick_open_project_file,
+            commands::project::pick_save_project_file,
             commands::project::open_project_file,
             commands::project::save_project,
             commands::project::close_project_to_welcome,
@@ -262,6 +275,7 @@ pub fn run() {
             commands::theme::reset_app_settings,
             commands::theme::rescan_wallpaper_color,
             commands::plugins::list_installed_plugins,
+            commands::plugins::pick_plugin_file,
             commands::plugins::inspect_local_plugin,
             commands::plugins::inspect_sample_plugin,
             commands::plugins::inspect_installed_plugin,
@@ -276,13 +290,16 @@ pub fn run() {
             commands::plugins::get_plugin_window,
             commands::plugins::get_marketplace_repo_url,
             commands::plugins::set_marketplace_repo_url,
+            commands::plugins::trust_plugin_hash,
             commands::mcp::get_mcp_status,
             commands::mcp::set_mcp_enabled,
             commands::mcp::acknowledge_mcp_warning,
             commands::mcp::test_mcp_connection,
             commands::mcp::resolve_mcp_approval,
             commands::mcp::revoke_mcp_grants,
+            commands::mcp::rotate_mcp_token,
             commands::mcp::install_mcp_agent_configs,
+            commands::mcp::pick_skill_file,
             commands::mcp::inspect_skill_import,
             commands::mcp::import_local_skill,
             commands::mcp::list_installed_skills,

@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult};
+use crate::path_guard::validate_skill_file_path;
 use crate::state::AppState;
 use ensemble_mcp::{
     import_validated_community_skill, inspect_skill_file, list_available_skills, set_skill_enabled,
@@ -8,8 +9,8 @@ use ensemble_mcp::{
 };
 use ensemble_theme::{AppSettings, McpAccessMode as ThemeMcpAccessMode, ThemeManager};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,7 +122,12 @@ pub(crate) fn sync_mcp_runtime_from_settings(
     app_handle: &AppHandle,
     s: &AppSettings,
 ) {
+    let prev_cfg = state.handler.security().config();
     let cfg = security_config_from_settings(s);
+    let security_policy_changed = prev_cfg.access_mode != cfg.access_mode
+        || prev_cfg.allow_disk_reload != cfg.allow_disk_reload
+        || prev_cfg.require_chapter_revision != cfg.require_chapter_revision;
+
     state.handler.update_security_config(cfg.clone());
     if cfg.allow_mcp_access {
         if !state.mcp_server.is_running() {
@@ -129,9 +135,13 @@ pub(crate) fn sync_mcp_runtime_from_settings(
                 .mcp_server
                 .start_with_options(state.mcp_port, cfg.http_enabled);
         } else {
+            let was_http = state.mcp_server.is_http_enabled();
             let _ = state
                 .mcp_server
                 .set_http_enabled(cfg.http_enabled, state.mcp_port);
+            if was_http && cfg.http_enabled && security_policy_changed {
+                let _ = state.mcp_server.rotate_http_token(state.mcp_port);
+            }
         }
     } else if state.mcp_server.is_running() {
         state.mcp_server.stop();
@@ -216,6 +226,21 @@ pub fn revoke_mcp_grants(
 }
 
 #[tauri::command]
+pub fn rotate_mcp_token(
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> AppResult<McpStatusDto> {
+    state.handler.revoke_all_grants();
+    if state.mcp_server.is_http_enabled() && !state.mcp_server.rotate_http_token(state.mcp_port) {
+        return Err(AppError::Network(
+            "Failed to rotate Streamable HTTP Bearer token".to_string(),
+        ));
+    }
+    emit_mcp_status_changed(&state, &app_handle);
+    Ok(build_mcp_status(&state))
+}
+
+#[tauri::command]
 pub fn install_mcp_agent_configs(state: State<'_, AppState>) -> AppResult<AgentInstallResult> {
     let exe = std::env::current_exe()
         .ok()
@@ -226,8 +251,42 @@ pub fn install_mcp_agent_configs(state: State<'_, AppState>) -> AppResult<AgentI
 }
 
 #[tauri::command]
-pub fn inspect_skill_import(path: String) -> AppResult<SkillSecurityReport> {
-    inspect_skill_file(Path::new(&path)).map_err(AppError::Validation)
+pub async fn pick_skill_file(
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<FilePath>>();
+    app_handle
+        .dialog()
+        .file()
+        .add_filter("Agent Skill Markdown (.md)", &["md"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+
+    let selected = rx.await.unwrap_or(None);
+    let path_buf = match selected {
+        Some(FilePath::Path(p)) => p,
+        Some(FilePath::Url(u)) => match u.to_file_path() {
+            Ok(p) => p,
+            Err(_) => return Ok(None),
+        },
+        None => return Ok(None),
+    };
+    state.approved_paths.lock().approve_skill_file(&path_buf);
+    Ok(Some(path_buf.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+pub fn inspect_skill_import(
+    path: String,
+    state: State<'_, AppState>,
+) -> AppResult<SkillSecurityReport> {
+    let validated = {
+        let approved = state.approved_paths.lock();
+        validate_skill_file_path(&path, &approved)?
+    };
+    inspect_skill_file(&validated).map_err(AppError::Validation)
 }
 
 #[tauri::command]
@@ -235,9 +294,14 @@ pub fn import_local_skill(
     path: String,
     author: Option<String>,
     slug: Option<String>,
+    state: State<'_, AppState>,
 ) -> AppResult<SkillImportResult> {
+    let validated = {
+        let approved = state.approved_paths.lock();
+        validate_skill_file_path(&path, &approved)?
+    };
     import_validated_community_skill(
-        Path::new(&path),
+        &validated,
         &McpAgentInstaller::local_skills_root(),
         author.as_deref(),
         slug.as_deref(),

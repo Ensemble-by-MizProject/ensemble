@@ -862,7 +862,7 @@ impl ProjectSerializer {
         );
 
         // 4. agentic-datas/*
-        project.agentic_data.serialize_to_archive(&mut file_entries);
+        project.agentic_data.serialize_to_archive(&mut file_entries)?;
 
         // 5. lore/*
         project.lore.serialize_to_archive(&mut file_entries);

@@ -89,6 +89,11 @@ pub fn read_project_resource(
         "ensemble://project/summary" => {
             let text = handler
                 .with_project(|proj| {
+                    let file_name = std::path::Path::new(&proj.file_path)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_string();
                     serde_json::to_string_pretty(&json!({
                         "title": proj.title,
                         "author": proj.author,
@@ -97,7 +102,8 @@ pub fn read_project_resource(
                         "totalWordCount": total_word_count(proj),
                         "activeChapterIndex": proj.active_chapter_index,
                         "isDirty": proj.dirty,
-                        "filePath": proj.file_path,
+                        "fileName": file_name,
+                        "hasSavedFile": !proj.file_path.trim().is_empty(),
                         "hasWorkSkin": !proj.work_skin_css.trim().is_empty(),
                         "workSkinLength": proj.work_skin_css.len(),
                         "historyCommitCount": proj.snapshot_diffs.len()

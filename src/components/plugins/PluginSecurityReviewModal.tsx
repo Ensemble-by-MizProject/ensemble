@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { copyToClipboard } from "../../lib/tauri";
+import { api, copyToClipboard } from "../../lib/tauri";
 import type {
   PluginPermissionsDto,
   PluginSecurityReviewDto,
@@ -83,6 +83,7 @@ export function PluginSecurityReviewModal({
   onConfirm,
 }: PluginSecurityReviewModalProps) {
   const trustCheckId = useId();
+  const verifyHashInputId = useId();
   const [draftPermissions, setDraftPermissions] = useState<PluginPermissionsDto>({
     allowEditorRead: false,
     allowEditorWrite: false,
@@ -94,6 +95,10 @@ export function PluginSecurityReviewModal({
   const [trustConfirmed, setTrustConfirmed] = useState(false);
   const [showSource, setShowSource] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
+  const [expectedHashInput, setExpectedHashInput] = useState("");
+  const [trustingHash, setTrustingHash] = useState(false);
+  const [trustedLocally, setTrustedLocally] = useState(false);
+  const [trustHashError, setTrustHashError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open || !review) return;
@@ -101,6 +106,10 @@ export function PluginSecurityReviewModal({
     setTrustConfirmed(false);
     setShowSource(false);
     setCopiedHash(false);
+    setExpectedHashInput("");
+    setTrustingHash(false);
+    setTrustedLocally(review.trustStatus === "user_trusted");
+    setTrustHashError(null);
   }, [open, mode, review]);
 
   const requiresTrustAck =
@@ -158,6 +167,37 @@ export function PluginSecurityReviewModal({
     setCopiedHash(true);
     window.setTimeout(() => setCopiedHash(false), 1800);
   };
+
+  const handleTrustPluginHash = async () => {
+    if (!review) return;
+    setTrustingHash(true);
+    setTrustHashError(null);
+    try {
+      await api.trustPluginHash(review.sha256Hex, review.name);
+      setTrustedLocally(true);
+    } catch (err) {
+      setTrustHashError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTrustingHash(false);
+    }
+  };
+
+  const normalizedExpectedHash = expectedHashInput.trim().toLowerCase();
+  const hashComparisonState =
+    normalizedExpectedHash.length === 0 || !review
+      ? "empty"
+      : normalizedExpectedHash === review.sha256Hex.toLowerCase()
+        ? "match"
+        : normalizedExpectedHash.length === 64
+          ? "mismatch"
+          : "incomplete";
+
+  const effectiveTrustStatus =
+    review?.trustStatus === "bundled_verified"
+      ? "bundled_verified"
+      : trustedLocally || review?.trustStatus === "user_trusted"
+        ? "user_trusted"
+        : "unverified";
 
   const riskMeta = review ? getRiskMeta(review.riskLevel) : null;
   const dialogTitle =
@@ -293,6 +333,30 @@ export function PluginSecurityReviewModal({
                 {review.lineCount} lines · {formatByteSize(review.byteSize)} · SHA-256{" "}
                 <code>{review.sha256Hex.slice(0, 12)}</code>
               </span>
+              <span
+                className={`security-review-trust-pill ${
+                  effectiveTrustStatus === "bundled_verified" || effectiveTrustStatus === "user_trusted"
+                    ? "is-verified"
+                    : "is-unverified"
+                }`}
+                title={review.trustSourceLabel}
+              >
+                <Icon
+                  name={
+                    effectiveTrustStatus === "bundled_verified" || effectiveTrustStatus === "user_trusted"
+                      ? "verified_user"
+                      : "help"
+                  }
+                  size={13}
+                />
+                <span>
+                  {effectiveTrustStatus === "bundled_verified"
+                    ? "Bundled & Verified"
+                    : effectiveTrustStatus === "user_trusted"
+                      ? "Trusted Local Hash"
+                      : "Unverified Script"}
+                </span>
+              </span>
               <Button
                 type="button"
                 variant="text"
@@ -303,6 +367,50 @@ export function PluginSecurityReviewModal({
                 {copiedHash ? "Copied SHA-256" : "Copy SHA-256"}
               </Button>
             </div>
+
+            {effectiveTrustStatus !== "bundled_verified" && (
+              <div className="security-review-verify-row">
+                <label htmlFor={verifyHashInputId} className="sr-only">
+                  Verify publisher SHA-256
+                </label>
+                <input
+                  id={verifyHashInputId}
+                  type="text"
+                  className="security-review-verify-row__input"
+                  value={expectedHashInput}
+                  onChange={(e) => setExpectedHashInput(e.target.value)}
+                  placeholder="Paste developer 64-char SHA-256 to verify integrity"
+                  spellCheck={false}
+                />
+                {hashComparisonState === "match" && (
+                  <span className="security-review-verify-status is-match" role="status">
+                    SHA-256 matches
+                  </span>
+                )}
+                {hashComparisonState === "mismatch" && (
+                  <span className="security-review-verify-status is-mismatch" role="alert">
+                    Hash mismatch
+                  </span>
+                )}
+                {!trustedLocally && (
+                  <Button
+                    type="button"
+                    variant="outlined"
+                    size="sm"
+                    icon="verified_user"
+                    disabled={trustingHash}
+                    onClick={() => void handleTrustPluginHash()}
+                  >
+                    {trustingHash ? "Saving..." : "Trust this hash"}
+                  </Button>
+                )}
+              </div>
+            )}
+            {trustHashError && (
+              <p className="security-review-verify-status is-mismatch" role="alert">
+                {trustHashError}
+              </p>
+            )}
           </section>
 
           {mode === "install" && review.alreadyInstalled && (
