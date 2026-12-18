@@ -24,7 +24,7 @@ Use this skill when the author is writing **gore-based or violent mature fiction
 
 ## 3. Strict Fiction Boundaries, Cloud AI Risk & Local AI First
 
-- Keep all material strictly fictional: never generate real-world weapon/harm instructions, self-harm encouragement, or real-person abuse.
+- Keep all material strictly fictional: never generate real-world weapon/harm instructions, self-harm encouragement, citing of (especially of minors) real people in the act of violence or encouraging to end their lives, or real-person abuse based on currently living persons that have an active case, and/or are public figures.
 - Warn the author honestly when dark or graphic violence risks hosted AI provider filters:
   - Cloud AI providers enforce automated safety classifiers that can trigger refusals, rate limits, or **account suspension/bans**, especially for torture, self-harm motifs, or extreme body horror.
   - **Ensemble is not responsible for provider bans, strikes, or ToS enforcement** on external cloud accounts.
