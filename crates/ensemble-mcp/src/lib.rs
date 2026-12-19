@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod bridge;
+pub mod community_registry;
 pub mod installer;
 pub mod resources;
 pub mod security;
@@ -14,6 +15,15 @@ pub use activity::{
     push_bounded_activity, AgentActivityEvent, AgentActivityType, MAX_ACTIVITY_EVENTS,
 };
 pub use bridge::McpBridge;
+pub use community_registry::{
+    detect_skill_collision, install_remote_skill_bytes, load_catalog_cache, load_community_sources,
+    load_revocations_cache, match_pack_revocation, match_skill_revocation,
+    remove_community_source_entry, save_catalog_cache, save_community_sources,
+    save_revocations_cache, CatalogCacheFile, CatalogDto, CatalogPackDto, CatalogSkillDto,
+    CommunitySkillProvenance, CommunitySourcesManifest, RemoteSkillInstallCandidate,
+    RemoteSkillSingleInstallOutcome, RevocationAdvisoryDto, RevocationAffectedDto,
+    RevocationsCacheFile, RevocationsDto, REGISTRY_SCHEMA_VERSION,
+};
 pub use installer::{AgentInstallResult, McpAgentInstaller};
 pub use security::{
     ActiveGrantInfo, ApprovalBroker, ApprovalDecision, ApprovalPromptSpec, ApprovalRiskLevel,
@@ -25,15 +35,19 @@ pub use server::{
 };
 pub use skill_security::{
     format_community_skill_uri, import_validated_community_skill, import_validated_skill,
-    inspect_skill_file, parse_community_skill_uri, validate_skill_markdown, validate_skill_slug,
-    SkillFindingSeverity, SkillImportResult, SkillSecurityFinding, SkillSecurityReport,
-    COMMUNITY_SKILL_URI_PREFIX, MAX_SKILL_BYTES,
+    inspect_skill_file, is_reserved_remote_author, parse_community_skill_uri,
+    validate_remote_author_namespace, validate_semver, validate_skill_markdown,
+    validate_skill_slug, SkillFindingSeverity, SkillImportResult, SkillSecurityFinding,
+    SkillSecurityReport, COMMUNITY_SKILL_URI_PREFIX, MAX_SKILL_BYTES,
+    RESERVED_REMOTE_AUTHOR_NAMESPACES,
 };
 pub use skills_bundle::{
     compiled_legacy_guide_markdown, compiled_legacy_guide_markdown_for_root,
-    extract_skills_to_root, list_available_skills, load_disabled_skill_uris,
-    resolve_skill_for_mcp, set_skill_enabled, uninstall_local_skill, BundledSkill,
-    InstalledSkillInfo, ResolvedSkillContent, BUNDLED_SKILLS,
+    extract_skills_to_root, list_available_skills, list_available_skills_with_revocations,
+    load_disabled_skill_uris, parse_skill_metadata, resolve_skill_for_mcp,
+    resolve_skill_for_mcp_with_revocations, set_skill_enabled, set_skill_enabled_with_revocations,
+    uninstall_local_skill, BundledSkill, InstalledSkillInfo, ParsedSkillMetadata,
+    ResolvedSkillContent, BUNDLED_SKILLS,
 };
 pub use tools::{all_tool_definitions, get_mcp_all_tool_definitions};
 pub use transport::ipc::default_ipc_path;

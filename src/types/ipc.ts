@@ -135,6 +135,11 @@ export interface AppSettingsDto {
   mcpAllowDiskReload: boolean;
   mcpRequireChapterRevision: boolean;
   mcpHttpEnabled: boolean;
+  experimentalFlagsAcknowledged: boolean;
+  flagSkillsMarketplaceLive: boolean;
+  flagCommunityGithubSkills: boolean;
+  flagMarketplacePortalHandshake: boolean;
+  flagDeepLinkSkillInstall: boolean;
   proseFont: string;
   codeFont: string;
   proseFontSize: number;
@@ -434,6 +439,175 @@ export interface InstalledSkillInfoDto {
   securityPassed: boolean;
   securityFindingsCount: number;
   markdownPreview: string;
+  version?: string | null;
+  tags?: string[];
+  fandom?: string | null;
+  repo?: string | null;
+  commitSha?: string | null;
+  sha256Hex?: string;
+  revoked?: boolean;
+  revocationAdvisoryId?: string | null;
+  revocationReason?: string | null;
+}
+
+export interface MarketplaceRuntimeInfoDto {
+  catalogPrimaryUrl: string;
+  revocationsPrimaryUrl: string;
+  webPortalUrl: string;
+  devOverrideActive: boolean;
+  skipRemoteScouring: boolean;
+  catalogOverridden: boolean;
+  revocationsOverridden: boolean;
+  webOverridden: boolean;
+}
+
+export interface PortalHealthDto {
+  reachable: boolean;
+  status: string;
+  timestamp: string | null;
+  url: string;
+  error: string | null;
+}
+
+export interface RevocationAffectedDto {
+  sha256?: string;
+  repo?: string;
+  ownerId?: number;
+  commitSha?: string;
+  slug?: string;
+}
+
+export interface RevocationAdvisoryDto {
+  advisoryId: string;
+  severity: "critical" | "high" | "medium" | "low" | string;
+  scope: "sha256" | "commit" | "repo" | "owner_id" | string;
+  reason: string;
+  reportedAt: string;
+  affected: RevocationAffectedDto;
+}
+
+export interface EnrichedCatalogPackDto {
+  repo: string;
+  owner: string;
+  ownerId: number;
+  branch: string;
+  commitSha: string;
+  skillCount: number;
+  skillIds: string[];
+  fetchedAt: string;
+  revoked: boolean;
+  revocationAdvisoryId: string | null;
+  revocationReason: string | null;
+  blockedSkillCount: number;
+}
+
+export interface EnrichedCatalogSkillDto {
+  id: string;
+  slug: string;
+  author: string;
+  ownerId: number;
+  repo: string;
+  branch: string;
+  commitSha: string;
+  title: string;
+  description: string;
+  version: string;
+  tags: string[];
+  fandom: string | null;
+  byteSize: number;
+  sha256: string;
+  rawUrl: string;
+  installSpec: string;
+  deepLink: string;
+  revoked: boolean;
+  revocationAdvisoryId: string | null;
+  revocationReason: string | null;
+  revocationSeverity: string | null;
+  installed: boolean;
+  installedVersion: string | null;
+}
+
+export interface SkillsMarketplaceCatalogDto {
+  generatedAt: string;
+  packs: EnrichedCatalogPackDto[];
+  skills: EnrichedCatalogSkillDto[];
+  advisories: RevocationAdvisoryDto[];
+  catalogSource: string;
+  revocationsSource: string;
+  catalogError: string | null;
+  revocationsError: string | null;
+  devOverrideActive: boolean;
+  skipRemoteScouring: boolean;
+  webPortalUrl: string;
+  portalHealth: PortalHealthDto | null;
+}
+
+export interface RevocationsSyncDto {
+  source: string;
+  advisoryCount: number;
+  updatedAt: string;
+  error: string | null;
+  devOverrideActive: boolean;
+}
+
+export interface RemoteSkillCandidateDto {
+  slug: string;
+  author: string;
+  title: string;
+  description: string;
+  version: string | null;
+  tags: string[];
+  fandom: string | null;
+  byteSize: number;
+  sha256Hex: string;
+  selectable: boolean;
+  passedSecurity: boolean;
+  revoked: boolean;
+  revocationAdvisoryId: string | null;
+  revocationReason: string | null;
+  versionError: string | null;
+  shaMismatch: boolean;
+  collisionMessage: string | null;
+  extraNonMdFiles: string[];
+  contentChangedWithoutVersionBump: boolean;
+  previousVersion: string | null;
+  report: SkillSecurityReportDto;
+}
+
+export interface RemoteSkillInspectionDto {
+  inspectionId: string;
+  repo: string;
+  owner: string;
+  branch: string;
+  commitSha: string;
+  installMode: string;
+  skills: RemoteSkillCandidateDto[];
+}
+
+export interface RemoteSkillInstallResultDto {
+  installedSlugs: string[];
+  skippedMessages: string[];
+  skills: InstalledSkillInfoDto[];
+}
+
+export interface CommunitySkillUpdateItemDto {
+  key: string;
+  repo: string;
+  slug: string;
+  installedVersion: string;
+  latestVersion: string | null;
+  installedCommitSha: string;
+  latestCommitSha: string;
+  updateAvailable: boolean;
+  contentChangedWithoutVersionBump: boolean;
+  status: string;
+}
+
+export interface CommunitySkillUpdateCheckDto {
+  items: CommunitySkillUpdateItemDto[];
+  stagedInspection: RemoteSkillInspectionDto | null;
+  revocationsSource: string;
+  errors: string[];
 }
 
 export interface LoreEntityDto {

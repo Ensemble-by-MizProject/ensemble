@@ -1,0 +1,949 @@
+use crate::error::{AppError, AppResult};
+use crate::state::{AppState, StagedRemoteSkillInspection};
+use chrono::Utc;
+use ensemble_mcp::{
+    detect_skill_collision, install_remote_skill_bytes, list_available_skills_with_revocations,
+    load_catalog_cache, load_community_sources, load_revocations_cache, match_pack_revocation,
+    match_skill_revocation, parse_skill_metadata, save_catalog_cache, save_revocations_cache,
+    validate_semver, validate_skill_markdown, CatalogCacheFile, CatalogDto, InstalledSkillInfo,
+    McpAgentInstaller, RemoteSkillInstallCandidate, RevocationAdvisoryDto, RevocationsCacheFile,
+    RevocationsDto, SkillSecurityReport,
+};
+use ensemble_net::{
+    check_portal_health, fetch_feed_json, fetch_repo_skills_zip_in_memory,
+    fetch_single_skill_markdown, parse_skill_source_input, probe_github_branch, FeedFetchResult,
+    MarketplaceEndpointsConfig, PortalHealthDto, SkillSourceTarget,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::Command;
+use tauri::State;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceRuntimeInfoDto {
+    pub catalog_primary_url: String,
+    pub revocations_primary_url: String,
+    pub web_portal_url: String,
+    pub dev_override_active: bool,
+    pub skip_remote_scouring: bool,
+    pub catalog_overridden: bool,
+    pub revocations_overridden: bool,
+    pub web_overridden: bool,
+}
+
+impl From<&MarketplaceEndpointsConfig> for MarketplaceRuntimeInfoDto {
+    fn from(cfg: &MarketplaceEndpointsConfig) -> Self {
+        Self {
+            catalog_primary_url: cfg.catalog_primary_url.clone(),
+            revocations_primary_url: cfg.revocations_primary_url.clone(),
+            web_portal_url: cfg.web_portal_url.clone(),
+            dev_override_active: cfg.dev_override_active,
+            skip_remote_scouring: cfg.skip_remote_scouring,
+            catalog_overridden: cfg.catalog_overridden,
+            revocations_overridden: cfg.revocations_overridden,
+            web_overridden: cfg.web_overridden,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnrichedCatalogPackDto {
+    pub repo: String,
+    pub owner: String,
+    pub owner_id: u64,
+    pub branch: String,
+    pub commit_sha: String,
+    pub skill_count: usize,
+    pub skill_ids: Vec<String>,
+    pub fetched_at: String,
+    pub revoked: bool,
+    pub revocation_advisory_id: Option<String>,
+    pub revocation_reason: Option<String>,
+    pub blocked_skill_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnrichedCatalogSkillDto {
+    pub id: String,
+    pub slug: String,
+    pub author: String,
+    pub owner_id: u64,
+    pub repo: String,
+    pub branch: String,
+    pub commit_sha: String,
+    pub title: String,
+    pub description: String,
+    pub version: String,
+    pub tags: Vec<String>,
+    pub fandom: Option<String>,
+    pub byte_size: usize,
+    pub sha256: String,
+    pub raw_url: String,
+    pub install_spec: String,
+    pub deep_link: String,
+    pub revoked: bool,
+    pub revocation_advisory_id: Option<String>,
+    pub revocation_reason: Option<String>,
+    pub revocation_severity: Option<String>,
+    pub installed: bool,
+    pub installed_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillsMarketplaceCatalogDto {
+    pub generated_at: String,
+    pub packs: Vec<EnrichedCatalogPackDto>,
+    pub skills: Vec<EnrichedCatalogSkillDto>,
+    pub advisories: Vec<RevocationAdvisoryDto>,
+    pub catalog_source: String,
+    pub revocations_source: String,
+    pub catalog_error: Option<String>,
+    pub revocations_error: Option<String>,
+    pub dev_override_active: bool,
+    pub skip_remote_scouring: bool,
+    pub web_portal_url: String,
+    pub portal_health: Option<PortalHealthDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RevocationsSyncDto {
+    pub source: String,
+    pub advisory_count: usize,
+    pub updated_at: String,
+    pub error: Option<String>,
+    pub dev_override_active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSkillCandidateDto {
+    pub slug: String,
+    pub author: String,
+    pub title: String,
+    pub description: String,
+    pub version: Option<String>,
+    pub tags: Vec<String>,
+    pub fandom: Option<String>,
+    pub byte_size: usize,
+    pub sha256_hex: String,
+    pub selectable: bool,
+    pub passed_security: bool,
+    pub revoked: bool,
+    pub revocation_advisory_id: Option<String>,
+    pub revocation_reason: Option<String>,
+    pub version_error: Option<String>,
+    pub sha_mismatch: bool,
+    pub collision_message: Option<String>,
+    pub extra_non_md_files: Vec<String>,
+    pub content_changed_without_version_bump: bool,
+    pub previous_version: Option<String>,
+    pub report: SkillSecurityReport,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSkillInspectionDto {
+    pub inspection_id: String,
+    pub repo: String,
+    pub owner: String,
+    pub branch: String,
+    pub commit_sha: String,
+    pub install_mode: String,
+    pub skills: Vec<RemoteSkillCandidateDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSkillInstallResultDto {
+    pub installed_slugs: Vec<String>,
+    pub skipped_messages: Vec<String>,
+    pub skills: Vec<InstalledSkillInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunitySkillUpdateItemDto {
+    pub key: String,
+    pub repo: String,
+    pub slug: String,
+    pub installed_version: String,
+    pub latest_version: Option<String>,
+    pub installed_commit_sha: String,
+    pub latest_commit_sha: String,
+    pub update_available: bool,
+    pub content_changed_without_version_bump: bool,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunitySkillUpdateCheckDto {
+    pub items: Vec<CommunitySkillUpdateItemDto>,
+    pub staged_inspection: Option<RemoteSkillInspectionDto>,
+    pub revocations_source: String,
+    pub errors: Vec<String>,
+}
+
+fn utc_now_rfc3339() -> String {
+    Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+async fn sync_revocations_internal(
+    skills_root: &Path,
+    cfg: &MarketplaceEndpointsConfig,
+) -> (RevocationsDto, String, Option<String>) {
+    let cached = load_revocations_cache(skills_root, cfg.dev_override_active);
+    let cached_etag = cached.as_ref().and_then(|c| c.etag.as_deref());
+
+    match fetch_feed_json(
+        &cfg.revocations_primary_url,
+        &cfg.revocations_fallback_url,
+        cached_etag,
+        cfg.dev_override_active,
+    )
+    .await
+    {
+        FeedFetchResult::Updated {
+            body,
+            etag,
+            source,
+            ..
+        } => match serde_json::from_slice::<RevocationsDto>(&body) {
+            Ok(dto) if dto.validate_schema().is_ok() => {
+                let cache = RevocationsCacheFile {
+                    schema_version: 1,
+                    etag,
+                    fetched_at: utc_now_rfc3339(),
+                    revocations: dto.clone(),
+                };
+                let _ = save_revocations_cache(skills_root, cfg.dev_override_active, &cache);
+                (dto, source, None)
+            }
+            Ok(_) | Err(_) => {
+                let err = "Revocations feed did not match schemaVersion: 1.".to_string();
+                if let Some(prev) = cached {
+                    (prev.revocations, "cache".to_string(), Some(err))
+                } else {
+                    (RevocationsDto::empty(), "none".to_string(), Some(err))
+                }
+            }
+        },
+        FeedFetchResult::NotModified { source, .. } => {
+            if let Some(prev) = cached {
+                (prev.revocations, source, None)
+            } else {
+                (
+                    RevocationsDto::empty(),
+                    "none".to_string(),
+                    Some("Received 304 without a local revocations cache.".to_string()),
+                )
+            }
+        }
+        FeedFetchResult::Failed { error, .. } => {
+            if let Some(prev) = cached {
+                (prev.revocations, "cache".to_string(), Some(error))
+            } else {
+                (RevocationsDto::empty(), "none".to_string(), Some(error))
+            }
+        }
+    }
+}
+
+async fn sync_catalog_internal(
+    skills_root: &Path,
+    cfg: &MarketplaceEndpointsConfig,
+) -> (Option<CatalogDto>, String, Option<String>) {
+    let cached = load_catalog_cache(skills_root, cfg.dev_override_active);
+    let cached_etag = cached.as_ref().and_then(|c| c.etag.as_deref());
+
+    match fetch_feed_json(
+        &cfg.catalog_primary_url,
+        &cfg.catalog_fallback_url,
+        cached_etag,
+        cfg.dev_override_active,
+    )
+    .await
+    {
+        FeedFetchResult::Updated {
+            body,
+            etag,
+            source,
+            ..
+        } => match serde_json::from_slice::<CatalogDto>(&body) {
+            Ok(dto) if dto.validate_schema().is_ok() => {
+                let cache = CatalogCacheFile {
+                    schema_version: 1,
+                    etag,
+                    fetched_at: utc_now_rfc3339(),
+                    catalog: dto.clone(),
+                };
+                let _ = save_catalog_cache(skills_root, cfg.dev_override_active, &cache);
+                (Some(dto), source, None)
+            }
+            Ok(_) | Err(_) => {
+                let err = "Catalog feed did not match schemaVersion: 1.".to_string();
+                if let Some(prev) = cached {
+                    (Some(prev.catalog), "cache".to_string(), Some(err))
+                } else {
+                    (None, "none".to_string(), Some(err))
+                }
+            }
+        },
+        FeedFetchResult::NotModified { source, .. } => {
+            if let Some(prev) = cached {
+                (Some(prev.catalog), source, None)
+            } else {
+                (
+                    None,
+                    "none".to_string(),
+                    Some("Received 304 without a local catalog cache.".to_string()),
+                )
+            }
+        }
+        FeedFetchResult::Failed { error, .. } => {
+            if let Some(prev) = cached {
+                (Some(prev.catalog), "cache".to_string(), Some(error))
+            } else {
+                (None, "none".to_string(), Some(error))
+            }
+        }
+    }
+}
+
+fn ensure_remote_scouring_allowed(cfg: &MarketplaceEndpointsConfig) -> AppResult<()> {
+    if cfg.skip_remote_scouring {
+        return Err(AppError::Validation(
+            "Remote GitHub skill scouring is paused while local fixture environment overrides (ENSEMBLE_MARKETPLACE_*_URL) are active. Unset those environment variables to inspect or install real GitHub repositories."
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_candidate(
+    skills_root: &Path,
+    advisories: &[RevocationAdvisoryDto],
+    owner: &str,
+    owner_id: Option<u64>,
+    full_repo: &str,
+    branch: &str,
+    commit_sha: &str,
+    install_mode: &str,
+    slug: &str,
+    markdown: &str,
+    byte_size: usize,
+    sha256_hex: &str,
+    extra_non_md_files: Vec<String>,
+    expected_sha256: Option<&str>,
+    version_hint: Option<&str>,
+    previous_version: Option<&str>,
+    previous_sha256: Option<&str>,
+) -> (RemoteSkillCandidateDto, Option<RemoteSkillInstallCandidate>) {
+    let report = validate_skill_markdown("SKILL.md", markdown);
+    let parsed = parse_skill_metadata(markdown, slug);
+    let raw_version = parsed
+        .version
+        .or_else(|| version_hint.map(str::to_string))
+        .unwrap_or_default();
+    let (validated_version, version_error) = match validate_semver(&raw_version) {
+        Ok(v) => (Some(v), None),
+        Err(e) => (None, Some(e)),
+    };
+
+    let sha_mismatch = expected_sha256
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some_and(|exp| !exp.eq_ignore_ascii_case(sha256_hex));
+
+    let revocation = match_skill_revocation(
+        sha256_hex,
+        Some(commit_sha),
+        Some(full_repo),
+        owner_id,
+        advisories,
+    );
+
+    let collision_message = detect_skill_collision(skills_root, owner, slug, full_repo);
+    let content_changed_without_version_bump = match (
+        previous_version,
+        validated_version.as_deref(),
+        previous_sha256,
+    ) {
+        (Some(prev_v), Some(new_v), Some(prev_sha)) => {
+            prev_v == new_v && !prev_sha.eq_ignore_ascii_case(sha256_hex)
+        }
+        _ => false,
+    };
+
+    let selectable = report.allowed
+        && revocation.is_none()
+        && version_error.is_none()
+        && !sha_mismatch;
+
+    let staged = if selectable {
+        validated_version.clone().map(|version| RemoteSkillInstallCandidate {
+            author: owner.to_string(),
+            slug: slug.to_string(),
+            repo: full_repo.to_string(),
+            owner_id,
+            branch: branch.to_string(),
+            commit_sha: commit_sha.to_string(),
+            version,
+            install_mode: install_mode.to_string(),
+            markdown: markdown.to_string(),
+        })
+    } else {
+        None
+    };
+
+    let dto = RemoteSkillCandidateDto {
+        slug: slug.to_string(),
+        author: owner.to_string(),
+        title: parsed.title,
+        description: parsed.description,
+        version: validated_version.or(if raw_version.is_empty() {
+            None
+        } else {
+            Some(raw_version)
+        }),
+        tags: parsed.tags,
+        fandom: parsed.fandom,
+        byte_size,
+        sha256_hex: sha256_hex.to_string(),
+        selectable,
+        passed_security: report.allowed,
+        revoked: revocation.is_some(),
+        revocation_advisory_id: revocation.map(|a| a.advisory_id.clone()),
+        revocation_reason: revocation.map(|a| a.reason.clone()),
+        version_error,
+        sha_mismatch,
+        collision_message,
+        extra_non_md_files,
+        content_changed_without_version_bump,
+        previous_version: previous_version.map(str::to_string),
+        report,
+    };
+
+    (dto, staged)
+}
+
+#[tauri::command]
+pub fn get_marketplace_runtime_info() -> AppResult<MarketplaceRuntimeInfoDto> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    Ok(MarketplaceRuntimeInfoDto::from(&cfg))
+}
+
+#[tauri::command]
+pub async fn sync_skill_revocations() -> AppResult<RevocationsSyncDto> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let skills_root = McpAgentInstaller::local_skills_root();
+    let (dto, source, error) = sync_revocations_internal(&skills_root, &cfg).await;
+    Ok(RevocationsSyncDto {
+        source,
+        advisory_count: dto.advisories.len(),
+        updated_at: dto.updated_at,
+        error,
+        dev_override_active: cfg.dev_override_active,
+    })
+}
+
+#[tauri::command]
+pub async fn fetch_skills_marketplace_catalog(
+    include_portal_health: Option<bool>,
+) -> AppResult<SkillsMarketplaceCatalogDto> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let skills_root = McpAgentInstaller::local_skills_root();
+
+    let (revocations, revocations_source, revocations_error) =
+        sync_revocations_internal(&skills_root, &cfg).await;
+    let (catalog_opt, catalog_source, catalog_error) =
+        sync_catalog_internal(&skills_root, &cfg).await;
+
+    let portal_health = if include_portal_health.unwrap_or(false) {
+        Some(check_portal_health(&cfg.web_portal_url, cfg.dev_override_active || cfg.web_overridden).await)
+    } else {
+        None
+    };
+
+    let installed_sources = load_community_sources(&skills_root);
+    let advisories = revocations.advisories;
+
+    let (generated_at, enriched_skills, enriched_packs) = match catalog_opt {
+        Some(cat) => {
+            let mut revoked_skill_ids = BTreeSet::new();
+            let mut skills_out = Vec::with_capacity(cat.skills.len());
+            for s in cat.skills {
+                let adv = match_skill_revocation(
+                    &s.sha256,
+                    Some(&s.commit_sha),
+                    Some(&s.repo),
+                    Some(s.owner_id),
+                    &advisories,
+                );
+                if adv.is_some() {
+                    revoked_skill_ids.insert(s.id.clone());
+                }
+                let prov_key = format!(
+                    "{}/{}",
+                    s.author.to_ascii_lowercase(),
+                    s.slug.to_ascii_lowercase()
+                );
+                let installed_prov = installed_sources.skills.get(&prov_key);
+                skills_out.push(EnrichedCatalogSkillDto {
+                    id: s.id,
+                    slug: s.slug,
+                    author: s.author,
+                    owner_id: s.owner_id,
+                    repo: s.repo,
+                    branch: s.branch,
+                    commit_sha: s.commit_sha,
+                    title: s.title,
+                    description: s.description,
+                    version: s.version,
+                    tags: s.tags,
+                    fandom: s.fandom,
+                    byte_size: s.byte_size,
+                    sha256: s.sha256,
+                    raw_url: s.raw_url,
+                    install_spec: s.install_spec,
+                    deep_link: s.deep_link,
+                    revoked: adv.is_some(),
+                    revocation_advisory_id: adv.map(|a| a.advisory_id.clone()),
+                    revocation_reason: adv.map(|a| a.reason.clone()),
+                    revocation_severity: adv.map(|a| a.severity.clone()),
+                    installed: installed_prov.is_some(),
+                    installed_version: installed_prov.map(|p| p.version.clone()),
+                });
+            }
+
+            let mut packs_out = Vec::with_capacity(cat.packs.len());
+            for p in cat.packs {
+                let adv = match_pack_revocation(&p.commit_sha, &p.repo, p.owner_id, &advisories);
+                let blocked_skill_count = p
+                    .skill_ids
+                    .iter()
+                    .filter(|id| revoked_skill_ids.contains(*id))
+                    .count();
+                packs_out.push(EnrichedCatalogPackDto {
+                    repo: p.repo,
+                    owner: p.owner,
+                    owner_id: p.owner_id,
+                    branch: p.branch,
+                    commit_sha: p.commit_sha,
+                    skill_count: p.skill_count,
+                    skill_ids: p.skill_ids,
+                    fetched_at: p.fetched_at,
+                    revoked: adv.is_some(),
+                    revocation_advisory_id: adv.map(|a| a.advisory_id.clone()),
+                    revocation_reason: adv.map(|a| a.reason.clone()),
+                    blocked_skill_count,
+                });
+            }
+
+            (cat.generated_at, skills_out, packs_out)
+        }
+        None => (String::new(), Vec::new(), Vec::new()),
+    };
+
+    Ok(SkillsMarketplaceCatalogDto {
+        generated_at,
+        packs: enriched_packs,
+        skills: enriched_skills,
+        advisories,
+        catalog_source,
+        revocations_source,
+        catalog_error,
+        revocations_error,
+        dev_override_active: cfg.dev_override_active,
+        skip_remote_scouring: cfg.skip_remote_scouring,
+        web_portal_url: cfg.web_portal_url,
+        portal_health,
+    })
+}
+
+#[tauri::command]
+pub async fn inspect_community_skill_source(
+    input: String,
+    expected_sha256: Option<String>,
+    owner_id: Option<u64>,
+    state: State<'_, AppState>,
+) -> AppResult<RemoteSkillInspectionDto> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    ensure_remote_scouring_allowed(&cfg)?;
+
+    let target = parse_skill_source_input(&input).map_err(AppError::Validation)?;
+    let skills_root = McpAgentInstaller::local_skills_root();
+    let (revocations, _, _) = sync_revocations_internal(&skills_root, &cfg).await;
+    let advisories = revocations.advisories;
+
+    let inspection_id = Uuid::new_v4().to_string();
+    let mut staged_candidates = BTreeMap::new();
+    let mut skill_dtos = Vec::new();
+
+    let (repo_target, branch_name, commit_sha, install_mode) = match target {
+        SkillSourceTarget::SingleSkill {
+            repo,
+            slug,
+            commit_sha,
+            version_hint,
+        } => {
+            let (branch, resolved_sha) = match commit_sha {
+                Some(sha) => ("pinned".to_string(), sha),
+                None => {
+                    let b = probe_github_branch(&repo.owner, &repo.repo)
+                        .await
+                        .map_err(AppError::Network)?;
+                    (b.branch, b.commit_sha)
+                }
+            };
+            let fetched =
+                fetch_single_skill_markdown(&repo.owner, &repo.repo, &resolved_sha, &slug)
+                    .await
+                    .map_err(AppError::Network)?;
+
+            let (dto, staged) = evaluate_candidate(
+                &skills_root,
+                &advisories,
+                &repo.owner,
+                owner_id,
+                &repo.full_repo,
+                &branch,
+                &resolved_sha,
+                "single",
+                &fetched.slug,
+                &fetched.markdown,
+                fetched.byte_size,
+                &fetched.sha256,
+                fetched.extra_non_md_files,
+                expected_sha256.as_deref(),
+                version_hint.as_deref(),
+                None,
+                None,
+            );
+            if let Some(c) = staged {
+                staged_candidates.insert(fetched.slug.clone(), c);
+            }
+            skill_dtos.push(dto);
+            (repo, branch, resolved_sha, "single".to_string())
+        }
+        SkillSourceTarget::Repo(repo) => {
+            let resolved = probe_github_branch(&repo.owner, &repo.repo)
+                .await
+                .map_err(AppError::Network)?;
+            let extracted =
+                fetch_repo_skills_zip_in_memory(&repo.owner, &repo.repo, &resolved.commit_sha)
+                    .await
+                    .map_err(AppError::Network)?;
+            if extracted.skills.is_empty() {
+                return Err(AppError::Validation(format!(
+                    "No root '<slug>/SKILL.md' entries were found in {}.",
+                    repo.full_repo
+                )));
+            }
+            for fetched in extracted.skills {
+                let (dto, staged) = evaluate_candidate(
+                    &skills_root,
+                    &advisories,
+                    &repo.owner,
+                    owner_id,
+                    &repo.full_repo,
+                    &resolved.branch,
+                    &resolved.commit_sha,
+                    "pack-selected",
+                    &fetched.slug,
+                    &fetched.markdown,
+                    fetched.byte_size,
+                    &fetched.sha256,
+                    fetched.extra_non_md_files,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+                if let Some(c) = staged {
+                    staged_candidates.insert(fetched.slug.clone(), c);
+                }
+                skill_dtos.push(dto);
+            }
+            (
+                repo,
+                resolved.branch,
+                resolved.commit_sha,
+                "pack-selected".to_string(),
+            )
+        }
+    };
+
+    *state.staged_remote_skills.lock() = Some(StagedRemoteSkillInspection {
+        inspection_id: inspection_id.clone(),
+        local_dev: cfg.dev_override_active,
+        candidates: staged_candidates,
+    });
+
+    Ok(RemoteSkillInspectionDto {
+        inspection_id,
+        repo: repo_target.full_repo,
+        owner: repo_target.owner,
+        branch: branch_name,
+        commit_sha,
+        install_mode,
+        skills: skill_dtos,
+    })
+}
+
+#[tauri::command]
+pub fn install_staged_community_skills(
+    inspection_id: String,
+    selected_slugs: Vec<String>,
+    allow_overwrite: bool,
+    state: State<'_, AppState>,
+) -> AppResult<RemoteSkillInstallResultDto> {
+    let skills_root = McpAgentInstaller::local_skills_root();
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let staged = {
+        let guard = state.staged_remote_skills.lock();
+        match guard.as_ref() {
+            Some(s) if s.inspection_id == inspection_id => s.clone(),
+            _ => {
+                return Err(AppError::Validation(
+                    "Staged skill inspection expired or does not match. Run inspection again."
+                        .to_string(),
+                ));
+            }
+        }
+    };
+
+    let mut installed_slugs = Vec::new();
+    let mut skipped_messages = Vec::new();
+
+    for raw_slug in selected_slugs {
+        let key = raw_slug.trim().to_ascii_lowercase();
+        let Some(candidate) = staged.candidates.get(&key) else {
+            skipped_messages.push(format!("Skipped '{}': not present in staged passing set.", raw_slug));
+            continue;
+        };
+        match install_remote_skill_bytes(&skills_root, staged.local_dev, candidate, allow_overwrite)
+        {
+            Ok(outcome) if outcome.installed => {
+                installed_slugs.push(outcome.slug);
+            }
+            Ok(outcome) => {
+                if let Some(msg) = outcome.collision_message {
+                    skipped_messages.push(msg);
+                } else if let Some(adv) = outcome.revoked_advisory_id {
+                    skipped_messages.push(format!(
+                        "Blocked '{}': revoked by advisory {}.",
+                        outcome.slug, adv
+                    ));
+                } else {
+                    skipped_messages.push(format!(
+                        "Blocked '{}': {}",
+                        outcome.slug, outcome.report.summary
+                    ));
+                }
+            }
+            Err(err) => skipped_messages.push(format!("Failed '{}': {}", key, err)),
+        }
+    }
+
+    if !installed_slugs.is_empty() {
+        *state.staged_remote_skills.lock() = None;
+    }
+
+    let skills = list_available_skills_with_revocations(&skills_root, cfg.dev_override_active);
+    Ok(RemoteSkillInstallResultDto {
+        installed_slugs,
+        skipped_messages,
+        skills,
+    })
+}
+
+#[tauri::command]
+pub async fn check_community_skill_updates(
+    state: State<'_, AppState>,
+) -> AppResult<CommunitySkillUpdateCheckDto> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    ensure_remote_scouring_allowed(&cfg)?;
+
+    let skills_root = McpAgentInstaller::local_skills_root();
+    let (revocations, revocations_source, _) =
+        sync_revocations_internal(&skills_root, &cfg).await;
+    let advisories = revocations.advisories;
+    let manifest = load_community_sources(&skills_root);
+
+    let mut by_repo: BTreeMap<String, Vec<(String, ensemble_mcp::CommunitySkillProvenance)>> =
+        BTreeMap::new();
+    for (key, prov) in manifest.skills {
+        by_repo
+            .entry(prov.repo.clone())
+            .or_default()
+            .push((key, prov));
+    }
+
+    let mut items = Vec::new();
+    let mut errors = Vec::new();
+    let mut staged_candidates = BTreeMap::new();
+    let mut staged_dtos = Vec::new();
+    let mut staged_header: Option<(String, String, String, String)> = None;
+
+    for (repo, entries) in by_repo {
+        let Some((owner, repo_name)) = repo.split_once('/') else {
+            continue;
+        };
+        let resolved = match probe_github_branch(owner, repo_name).await {
+            Ok(b) => b,
+            Err(err) => {
+                errors.push(format!("{}: {}", repo, err));
+                continue;
+            }
+        };
+
+        for (key, prov) in entries {
+            let slug = key.split('/').nth(1).unwrap_or(&key).to_string();
+            if resolved.commit_sha.eq_ignore_ascii_case(&prov.commit_sha) {
+                items.push(CommunitySkillUpdateItemDto {
+                    key,
+                    repo: repo.clone(),
+                    slug,
+                    installed_version: prov.version.clone(),
+                    latest_version: Some(prov.version),
+                    installed_commit_sha: prov.commit_sha,
+                    latest_commit_sha: resolved.commit_sha.clone(),
+                    update_available: false,
+                    content_changed_without_version_bump: false,
+                    status: "up-to-date".to_string(),
+                });
+                continue;
+            }
+
+            let fetched =
+                match fetch_single_skill_markdown(owner, repo_name, &resolved.commit_sha, &slug)
+                    .await
+                {
+                    Ok(f) => f,
+                    Err(err) => {
+                        errors.push(format!("{}/{}: {}", repo, slug, err));
+                        continue;
+                    }
+                };
+
+            let (dto, staged) = evaluate_candidate(
+                &skills_root,
+                &advisories,
+                owner,
+                prov.owner_id,
+                &repo,
+                &resolved.branch,
+                &resolved.commit_sha,
+                &prov.install_mode,
+                &slug,
+                &fetched.markdown,
+                fetched.byte_size,
+                &fetched.sha256,
+                fetched.extra_non_md_files,
+                None,
+                None,
+                Some(&prov.version),
+                Some(&prov.sha256),
+            );
+
+            let status = if dto.revoked {
+                "revoked"
+            } else if !dto.passed_security {
+                "blocked"
+            } else if dto.content_changed_without_version_bump {
+                "tamper-warning"
+            } else {
+                "update-available"
+            };
+
+            items.push(CommunitySkillUpdateItemDto {
+                key,
+                repo: repo.clone(),
+                slug: slug.clone(),
+                installed_version: prov.version.clone(),
+                latest_version: dto.version.clone(),
+                installed_commit_sha: prov.commit_sha,
+                latest_commit_sha: resolved.commit_sha.clone(),
+                update_available: true,
+                content_changed_without_version_bump: dto.content_changed_without_version_bump,
+                status: status.to_string(),
+            });
+
+            if let Some(c) = staged {
+                staged_candidates.insert(slug, c);
+            }
+            if staged_header.is_none() {
+                staged_header = Some((
+                    repo.clone(),
+                    owner.to_string(),
+                    resolved.branch.clone(),
+                    resolved.commit_sha.clone(),
+                ));
+            }
+            staged_dtos.push(dto);
+        }
+    }
+
+    let staged_inspection = staged_header.map(|(repo, owner, branch, commit_sha)| {
+        let inspection_id = Uuid::new_v4().to_string();
+        *state.staged_remote_skills.lock() = Some(StagedRemoteSkillInspection {
+            inspection_id: inspection_id.clone(),
+            local_dev: cfg.dev_override_active,
+            candidates: staged_candidates,
+        });
+        RemoteSkillInspectionDto {
+            inspection_id,
+            repo,
+            owner,
+            branch,
+            commit_sha,
+            install_mode: "single".to_string(),
+            skills: staged_dtos,
+        }
+    });
+
+    Ok(CommunitySkillUpdateCheckDto {
+        items,
+        staged_inspection,
+        revocations_source,
+        errors,
+    })
+}
+
+#[tauri::command]
+pub async fn open_marketplace_portal_url(path: String) -> AppResult<()> {
+    let trimmed = path.trim();
+    if !trimmed.starts_with('/')
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return Err(AppError::Validation(
+            "Portal path must start with '/' and must not contain traversal characters."
+                .to_string(),
+        ));
+    }
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let url_str = format!("{}{}", cfg.web_portal_url.trim_end_matches('/'), trimmed);
+
+    #[cfg(target_os = "linux")]
+    let spawn_res = Command::new("xdg-open").arg(&url_str).spawn();
+
+    #[cfg(target_os = "macos")]
+    let spawn_res = Command::new("open").arg(&url_str).spawn();
+
+    #[cfg(target_os = "windows")]
+    let spawn_res = Command::new("cmd").args(["/C", "start", "", &url_str]).spawn();
+
+    spawn_res.map_err(|e| AppError::Network(format!("Could not open external browser: {}", e)))?;
+    Ok(())
+}

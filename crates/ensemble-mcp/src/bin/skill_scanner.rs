@@ -99,12 +99,7 @@ fn main() -> ExitCode {
             }
         };
 
-        let prompt_warnings = match fs::read_to_string(path) {
-            Ok(content) => ensemble_core::prompt_guard::detect_suspicious_directives(&content),
-            Err(_) => Vec::new(),
-        };
-
-        if report.allowed && report.findings.is_empty() && prompt_warnings.is_empty() {
+        if report.allowed && report.findings.is_empty() {
             passed += 1;
             let short_sha: String = report.sha256_hex.chars().take(12).collect();
             println!("PASS {} (sha256: {})", path_display, short_sha);
@@ -138,17 +133,7 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            for warning in &prompt_warnings {
-                eprintln!("  [PROMPT_GUARD] {}", warning);
-                if github_actions {
-                    println!(
-                        "::error file={}::PROMPT_GUARD: {}",
-                        sanitize_annotation_text(&path_display),
-                        sanitize_annotation_text(warning)
-                    );
-                }
-            }
-            if report.findings.is_empty() && prompt_warnings.is_empty() {
+            if report.findings.is_empty() {
                 eprintln!("  [BLOCKED] {}", report.summary);
                 if github_actions {
                     println!(

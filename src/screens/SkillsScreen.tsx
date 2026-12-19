@@ -7,7 +7,14 @@ import {
   type KeyboardEvent,
 } from "react";
 import { api, copyToClipboard, openSkillMarkdownDialog } from "../lib/tauri";
-import type { InstalledSkillInfoDto, SkillSecurityReportDto } from "../types/ipc";
+import type {
+  AppSettingsDto,
+  InstalledSkillInfoDto,
+  MarketplaceRuntimeInfoDto,
+  RemoteSkillInspectionDto,
+  SkillSecurityReportDto,
+} from "../types/ipc";
+import { RemoteSkillReviewModal } from "../components/skills/RemoteSkillReviewModal";
 import { SkillSecurityReviewModal } from "../components/skills/SkillSecurityReviewModal";
 import { Button } from "../components/ui/Button";
 import { ContextualPillPopover } from "../components/ui/ContextualPillPopover";
@@ -25,6 +32,7 @@ export interface SkillsScreenProps {
   onBack?: () => void;
   showHeaderBack?: boolean;
   initialTab?: SkillsScreenTab;
+  settings: AppSettingsDto;
   onOpenMarketplace?: () => void;
   onNotify?: (message: string, tone?: "info" | "success" | "warning" | "danger") => void;
 }
@@ -38,10 +46,12 @@ export function SkillsScreen({
   onBack,
   showHeaderBack = true,
   initialTab = "bundled",
+  settings,
   onOpenMarketplace,
   onNotify,
 }: SkillsScreenProps) {
   const searchInputId = useId();
+  const remoteInputId = useId();
   const tablistId = useId();
 
   const [activeTab, setActiveTab] = useState<SkillsScreenTab>(initialTab);
@@ -64,9 +74,31 @@ export function SkillsScreen({
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
 
+  const [runtimeInfo, setRuntimeInfo] = useState<MarketplaceRuntimeInfoDto | null>(null);
+  const [remoteSourceInput, setRemoteSourceInput] = useState("");
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const [remoteInspection, setRemoteInspection] = useState<RemoteSkillInspectionDto | null>(null);
+  const [remoteInstalling, setRemoteInstalling] = useState(false);
+
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!settings.flagCommunityGithubSkills) return;
+    let cancelled = false;
+    void api
+      .getMarketplaceRuntimeInfo()
+      .then((info) => {
+        if (!cancelled) setRuntimeInfo(info);
+      })
+      .catch(() => {
+        if (!cancelled) setRuntimeInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.flagCommunityGithubSkills]);
 
   const notify = useCallback(
     (message: string, tone: "info" | "success" | "warning" | "danger" = "info") => {
@@ -244,6 +276,95 @@ export function SkillsScreen({
     }
   };
 
+  const handleInspectRemoteSource = async () => {
+    const trimmed = remoteSourceInput.trim();
+    if (!trimmed) {
+      notify("Enter a GitHub repository URL or single-skill install spec.", "warning");
+      return;
+    }
+    setRemoteBusy(true);
+    try {
+      const inspection = await api.inspectCommunitySkillSource(trimmed);
+      setRemoteInspection(inspection);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(message, "warning");
+    } finally {
+      setRemoteBusy(false);
+    }
+  };
+
+  const handleCheckRemoteUpdates = async () => {
+    setRemoteBusy(true);
+    try {
+      const res = await api.checkCommunitySkillUpdates();
+      if (res.stagedInspection) {
+        setRemoteInspection(res.stagedInspection);
+        notify("Found upstream skill updates ready for review.", "info");
+      } else if (res.errors.length > 0) {
+        notify(`Update check completed with errors: ${res.errors[0]}`, "warning");
+      } else {
+        notify("All installed GitHub skills are up to date.", "success");
+      }
+      await loadSkills();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(message, "warning");
+    } finally {
+      setRemoteBusy(false);
+    }
+  };
+
+  const handleSyncRevocations = async () => {
+    setRemoteBusy(true);
+    try {
+      const res = await api.syncSkillRevocations();
+      if (res.error) {
+        notify(`Advisories sync warning: ${res.error}`, "warning");
+      } else {
+        notify(
+          `Synced ${res.advisoryCount} revocation advisory item(s) (${res.source}).`,
+          "success",
+        );
+      }
+      await loadSkills();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(message, "danger");
+    } finally {
+      setRemoteBusy(false);
+    }
+  };
+
+  const handleConfirmRemoteInstall = async (
+    inspectionId: string,
+    selectedSlugs: string[],
+    allowOverwrite: boolean,
+  ) => {
+    setRemoteInstalling(true);
+    try {
+      const res = await api.installStagedCommunitySkills(
+        inspectionId,
+        selectedSlugs,
+        allowOverwrite,
+      );
+      setSkills(res.skills);
+      if (res.installedSlugs.length > 0) {
+        setRemoteInspection(null);
+        setRemoteSourceInput("");
+        setActiveTab("local");
+        notify(`Installed ${res.installedSlugs.join(", ")} into Community Skills.`, "success");
+      } else if (res.skippedMessages.length > 0) {
+        notify(res.skippedMessages[0], "warning");
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(message, "danger");
+    } finally {
+      setRemoteInstalling(false);
+    }
+  };
+
   const tabs: { id: SkillsScreenTab; label: string; icon: string }[] = [
     { id: "bundled", label: `Bundled (${bundledSkills.length})`, icon: "menu_book" },
     { id: "local", label: `Custom / Community (${localSkills.length})`, icon: "folder_special" },
@@ -277,6 +398,14 @@ export function SkillsScreen({
             <h2 className="plugin-card__name">{skill.title}</h2>
             <div className="plugin-card__meta">
               <code className="plugin-card__version">{skill.author}/{skill.slug}</code>
+              {skill.version && (
+                <>
+                  <span className="plugin-card__dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <code className="plugin-card__version">v{skill.version}</code>
+                </>
+              )}
               <span className="plugin-card__dot" aria-hidden="true">
                 ·
               </span>
@@ -284,23 +413,33 @@ export function SkillsScreen({
                 {formatByteSize(skill.byteSize)} · {skill.lineCount} lines
               </span>
               <span
-                className={`plugin-status-pill ${skill.enabled ? "is-success" : "is-muted"}`}
+                className={`plugin-status-pill ${skill.revoked ? "is-danger" : skill.enabled ? "is-success" : "is-muted"}`}
               >
                 <Icon
-                  name={skill.enabled ? "check_circle" : "pause_circle"}
+                  name={skill.revoked ? "gpp_bad" : skill.enabled ? "check_circle" : "pause_circle"}
                   size={12}
                 />
-                <span>{skill.enabled ? "Enabled" : "Disabled"}</span>
+                <span>{skill.revoked ? "Revoked" : skill.enabled ? "Enabled" : "Disabled"}</span>
               </span>
             </div>
           </div>
           <SwitchControl
-            label={skill.enabled ? "Enabled" : "Disabled"}
+            label={skill.revoked ? "Revoked" : skill.enabled ? "Enabled" : "Disabled"}
             checked={skill.enabled}
-            disabled={isBusy}
+            disabled={isBusy || Boolean(skill.revoked)}
             onChange={(checked) => void handleToggleSkillEnabled(skill, checked)}
           />
         </div>
+
+        {skill.revoked && (
+          <div className="plugins-inline-banner is-danger" role="alert">
+            <Icon name="gpp_bad" size={16} />
+            <span className="plugins-inline-banner__text">
+              Revoked by {skill.revocationAdvisoryId ?? "global security advisory"}:{" "}
+              {skill.revocationReason ?? "Disabled automatically. Remove this skill."}
+            </span>
+          </div>
+        )}
 
         <p className="plugin-card__description">{skill.description}</p>
 
@@ -623,6 +762,67 @@ export function SkillsScreen({
                   aria-labelledby="skills-tab-local"
                   className="plugins-panel"
                 >
+                  {settings.flagCommunityGithubSkills && (
+                    <section className="remote-import-bar" aria-label="Import community skill from GitHub">
+                      {runtimeInfo?.skipRemoteScouring && (
+                        <div className="plugins-inline-banner is-warning" role="status">
+                          <Icon name="developer_mode" size={16} />
+                          <span className="plugins-inline-banner__text">
+                            Remote GitHub skill scouring is paused while local fixture env overrides (
+                            <code>ENSEMBLE_MARKETPLACE_*_URL</code>) are active. Unset them to inspect
+                            real repositories.
+                          </span>
+                        </div>
+                      )}
+                      <div className="remote-import-bar__row">
+                        <label htmlFor={remoteInputId} className="sr-only">
+                          GitHub repository URL or single-skill install spec
+                        </label>
+                        <input
+                          id={remoteInputId}
+                          type="text"
+                          className="remote-import-bar__input"
+                          placeholder="https://github.com/owner/repo or owner/repo@sha#skill-slug"
+                          value={remoteSourceInput}
+                          disabled={remoteBusy || Boolean(runtimeInfo?.skipRemoteScouring)}
+                          onChange={(e) => setRemoteSourceInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              void handleInspectRemoteSource();
+                            }
+                          }}
+                        />
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          icon="verified_user"
+                          disabled={remoteBusy || Boolean(runtimeInfo?.skipRemoteScouring)}
+                          onClick={() => void handleInspectRemoteSource()}
+                        >
+                          {remoteBusy ? "Inspecting..." : "Inspect GitHub"}
+                        </Button>
+                        <Button
+                          variant="outlined"
+                          size="sm"
+                          icon="update"
+                          disabled={remoteBusy || Boolean(runtimeInfo?.skipRemoteScouring)}
+                          onClick={() => void handleCheckRemoteUpdates()}
+                        >
+                          Check Updates
+                        </Button>
+                        <Button
+                          variant="outlined"
+                          size="sm"
+                          icon="shield"
+                          disabled={remoteBusy}
+                          onClick={() => void handleSyncRevocations()}
+                        >
+                          Sync Advisories
+                        </Button>
+                      </div>
+                    </section>
+                  )}
+
                   {localSkills.length === 0 ? (
                     <EmptyStateCard
                       icon="folder_special"
@@ -770,6 +970,16 @@ export function SkillsScreen({
         onConfirm={(slugOverride, authorOverride) =>
           void handleConfirmSkillImport(slugOverride, authorOverride)
         }
+      />
+
+      <RemoteSkillReviewModal
+        open={remoteInspection !== null}
+        inspection={remoteInspection}
+        submitting={remoteInstalling}
+        onClose={() => {
+          if (!remoteInstalling) setRemoteInspection(null);
+        }}
+        onConfirm={(id, slugs, overwrite) => void handleConfirmRemoteInstall(id, slugs, overwrite)}
       />
 
       <ModalDialog

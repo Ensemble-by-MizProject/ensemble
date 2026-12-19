@@ -1,5 +1,6 @@
 ---
 name: ensemble-fandom-indexing
+version: 1.0.0
 description: Structured indexing of mainstream and niche fandoms inside Ensemble. Use when building a reusable canon dossier, separating canon from popular fanon in large franchises, running guided author intake for obscure or indie fandoms, persisting `fandom_index.md` and Lore Graph entries, and keeping provenance tags accurate across AI models.
 ---
 

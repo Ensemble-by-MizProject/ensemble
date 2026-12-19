@@ -62,6 +62,16 @@ pub struct AppSettingsDto {
     pub mcp_require_chapter_revision: bool,
     #[serde(default)]
     pub mcp_http_enabled: bool,
+    #[serde(default)]
+    pub experimental_flags_acknowledged: bool,
+    #[serde(default)]
+    pub flag_skills_marketplace_live: bool,
+    #[serde(default)]
+    pub flag_community_github_skills: bool,
+    #[serde(default)]
+    pub flag_marketplace_portal_handshake: bool,
+    #[serde(default)]
+    pub flag_deep_link_skill_install: bool,
     pub prose_font: String,
     pub code_font: String,
     pub prose_font_size: u32,
@@ -483,6 +493,11 @@ fn build_theme_state(tm: &ThemeManager) -> ThemeStateDto {
             mcp_allow_disk_reload: s.mcp_allow_disk_reload,
             mcp_require_chapter_revision: s.mcp_require_chapter_revision,
             mcp_http_enabled: s.mcp_http_enabled,
+            experimental_flags_acknowledged: s.experimental_flags_acknowledged,
+            flag_skills_marketplace_live: s.flag_skills_marketplace_live,
+            flag_community_github_skills: s.flag_community_github_skills,
+            flag_marketplace_portal_handshake: s.flag_marketplace_portal_handshake,
+            flag_deep_link_skill_install: s.flag_deep_link_skill_install,
             prose_font: prefs.prose_font,
             code_font: prefs.code_font,
             prose_font_size: prefs.prose_font_size,
@@ -567,6 +582,11 @@ pub fn update_app_settings(
             s.mcp_allow_disk_reload = settings.mcp_allow_disk_reload;
             s.mcp_require_chapter_revision = settings.mcp_require_chapter_revision;
             s.mcp_http_enabled = settings.mcp_http_enabled;
+            s.experimental_flags_acknowledged = settings.experimental_flags_acknowledged;
+            s.flag_skills_marketplace_live = settings.flag_skills_marketplace_live;
+            s.flag_community_github_skills = settings.flag_community_github_skills;
+            s.flag_marketplace_portal_handshake = settings.flag_marketplace_portal_handshake;
+            s.flag_deep_link_skill_install = settings.flag_deep_link_skill_install;
         });
 
         (build_theme_state(&tm), tm.settings().clone())
@@ -604,6 +624,11 @@ pub fn reset_app_settings(
             s.mcp_allow_disk_reload = defaults.mcp_allow_disk_reload;
             s.mcp_require_chapter_revision = defaults.mcp_require_chapter_revision;
             s.mcp_http_enabled = defaults.mcp_http_enabled;
+            s.experimental_flags_acknowledged = defaults.experimental_flags_acknowledged;
+            s.flag_skills_marketplace_live = defaults.flag_skills_marketplace_live;
+            s.flag_community_github_skills = defaults.flag_community_github_skills;
+            s.flag_marketplace_portal_handshake = defaults.flag_marketplace_portal_handshake;
+            s.flag_deep_link_skill_install = defaults.flag_deep_link_skill_install;
         });
 
         (build_theme_state(&tm), tm.settings().clone())

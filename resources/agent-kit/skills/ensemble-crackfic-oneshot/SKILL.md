@@ -1,5 +1,6 @@
 ---
 name: ensemble-crackfic-oneshot
+version: 1.0.0
 description: Unhinged comedy, crackfic, parody, and "oneshot stupidity" drafting in Ensemble. Use when the author explicitly asks for absurd, chaotic, over-the-top, or comedic fanfiction where tone and timing matter more than strict realism. Focuses on preserving the unhinged premise while polishing grammar, comedic rhythm, and AO3 HTML formatting.
 ---
 

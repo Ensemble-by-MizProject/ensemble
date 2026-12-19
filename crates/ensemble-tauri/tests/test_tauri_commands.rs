@@ -360,6 +360,14 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::mcp::toggle_skill_enabled",
         "commands::mcp::uninstall_local_skill",
         "commands::mcp::list_agent_activity",
+        // Skills Marketplace & revocations
+        "commands::marketplace::get_marketplace_runtime_info",
+        "commands::marketplace::sync_skill_revocations",
+        "commands::marketplace::fetch_skills_marketplace_catalog",
+        "commands::marketplace::inspect_community_skill_source",
+        "commands::marketplace::install_staged_community_skills",
+        "commands::marketplace::check_community_skill_updates",
+        "commands::marketplace::open_marketplace_portal_url",
         // Lore graph
         "commands::lore::get_lore_workspace",
         "commands::lore::add_lore_entity",
@@ -565,4 +573,28 @@ fn ao3_html_import_auto_formats_chapters_and_blocks_unsaved_overwrite() {
     handler.set_project(None);
     ensure_no_unsaved_project_before_import(&state)
         .expect("import should be allowed after discarding to welcome");
+}
+
+#[test]
+fn experimental_flags_default_to_false_for_legacy_settings_json() {
+    let legacy_json = r#"{
+        "theme": "dark",
+        "skin_flavor": "ensemble",
+        "gpu_acceleration": true,
+        "auto_format_html": true,
+        "hover_element_info": true,
+        "highlight_errors": true,
+        "hover_error_details": true,
+        "mimic_ao3_body": true,
+        "allow_mcp_access": false,
+        "allow_api_access": false,
+        "local_llms_mcp_enabled": false
+    }"#;
+    let parsed: ensemble_theme::AppSettings =
+        serde_json::from_str(legacy_json).expect("legacy settings.json must deserialize cleanly");
+    assert!(!parsed.experimental_flags_acknowledged);
+    assert!(!parsed.flag_skills_marketplace_live);
+    assert!(!parsed.flag_community_github_skills);
+    assert!(!parsed.flag_marketplace_portal_handshake);
+    assert!(!parsed.flag_deep_link_skill_install);
 }

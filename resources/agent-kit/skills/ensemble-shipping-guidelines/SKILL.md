@@ -1,5 +1,6 @@
 ---
 name: ensemble-shipping-guidelines
+version: 1.0.0
 description: Character interaction, relationship pacing, and AO3 shipping roadmap guidance in Ensemble. Use when planning or drafting romantic (`/`) or platonic (`&`) dynamics, interpreting project tags into a relationship arc roadmap, writing in-character chemistry, or clarifying ambiguous pairings without overriding the author's ship choices.
 ---
 

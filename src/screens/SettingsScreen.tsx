@@ -1,4 +1,5 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { api } from "../lib/tauri";
 import { Button } from "../components/ui/Button";
 import { Icon } from "../components/ui/Icon";
 import { SelectField, type SelectOption } from "../components/ui/SelectField";
@@ -7,6 +8,7 @@ import { SwitchControl } from "../components/ui/SwitchControl";
 import type {
   AppSettingsDto,
   ContextMenuStyle,
+  MarketplaceRuntimeInfoDto,
   McpAccessMode,
   McpStatusDto,
   McpTestResultDto,
@@ -17,6 +19,7 @@ export interface SettingsScreenProps {
   themeState: ThemeStateDto;
   mcpStatus: McpStatusDto;
   hasActiveProject: boolean;
+  initialCategory?: SettingsCategoryId;
   onBackToEditor: () => void;
   onSetTheme: (theme: string) => void;
   onSetSkinFlavor: (flavor: string) => void;
@@ -35,13 +38,14 @@ export interface SettingsScreenProps {
   showHeaderBack?: boolean;
 }
 
-type SettingsCategoryId =
+export type SettingsCategoryId =
   | "appearance"
   | "editor"
   | "preview"
   | "mcp"
   | "plugins"
-  | "shortcuts";
+  | "shortcuts"
+  | "flags";
 
 interface CategoryMeta {
   id: SettingsCategoryId;
@@ -86,6 +90,12 @@ const CATEGORIES: CategoryMeta[] = [
     label: "Keyboard Shortcuts",
     icon: "keyboard",
     keywords: "keyboard shortcuts hotkeys ctrl save open new find replace preview preferences help",
+  },
+  {
+    id: "flags",
+    label: "Flags",
+    icon: "science",
+    keywords: "flags experimental features labs unstable marketplace github skills portal handshake deep link localhost dev override",
   },
 ];
 
@@ -209,6 +219,7 @@ export function SettingsScreen({
   themeState,
   mcpStatus,
   hasActiveProject,
+  initialCategory = "appearance",
   onBackToEditor,
   onSetTheme,
   onSetSkinFlavor,
@@ -227,12 +238,35 @@ export function SettingsScreen({
   showHeaderBack = true,
 }: SettingsScreenProps) {
   const searchInputId = useId();
-  const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>("appearance");
+  const flagsAckCheckboxId = useId();
+  const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>(initialCategory);
   const [searchQuery, setSearchQuery] = useState("");
+  const [flagsAckChecked, setFlagsAckChecked] = useState(false);
+  const [runtimeInfo, setRuntimeInfo] = useState<MarketplaceRuntimeInfoDto | null>(null);
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
   const [testingMcp, setTestingMcp] = useState(false);
   const [mcpTestResult, setMcpTestResult] = useState<McpTestResultDto | null>(null);
   const [mcpTestError, setMcpTestError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveCategory(initialCategory);
+  }, [initialCategory]);
+
+  useEffect(() => {
+    if (activeCategory !== "flags" && !themeState.settings.experimentalFlagsAcknowledged) return;
+    let cancelled = false;
+    void api
+      .getMarketplaceRuntimeInfo()
+      .then((info) => {
+        if (!cancelled) setRuntimeInfo(info);
+      })
+      .catch(() => {
+        if (!cancelled) setRuntimeInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCategory, themeState.settings.experimentalFlagsAcknowledged]);
 
   const handleRunMcpTest = async () => {
     setTestingMcp(true);
@@ -355,6 +389,13 @@ export function SettingsScreen({
     ? filteredShortcuts.length > 0
     : activeCategory === "shortcuts";
 
+  const showFlags = isSearching
+    ? matchesFilter(
+        normalizedQuery,
+        "flags experimental unstable marketplace github skills portal handshake deep link localhost",
+      )
+    : activeCategory === "flags";
+
   const hasAnySearchMatch =
     showAppearanceTheme ||
     showMaterialYou ||
@@ -363,7 +404,8 @@ export function SettingsScreen({
     showPreviewSkins ||
     showMcpServer ||
     showPluginsSecurity ||
-    showShortcuts;
+    showShortcuts ||
+    showFlags;
 
   const proseFontValue = PROSE_FONT_OPTIONS.some((o) => o.value === themeState.settings.proseFont)
     ? themeState.settings.proseFont
@@ -1070,6 +1112,153 @@ export function SettingsScreen({
                     </tbody>
                   </table>
                 </div>
+              </section>
+            )}
+
+            {showFlags && (
+              <section className="settings-card" aria-labelledby="settings-heading-flags">
+                <div className="settings-card__header">
+                  <div>
+                    <h2 id="settings-heading-flags" className="settings-card__title">
+                      Experimental Flags
+                    </h2>
+                    <p className="settings-card__subtitle">
+                      Toggle in-development marketplace, GitHub skills, and portal integration features.
+                    </p>
+                  </div>
+                </div>
+
+                {!themeState.settings.experimentalFlagsAcknowledged ? (
+                  <div className="flags-warning-gate" role="alert">
+                    <div className="flags-warning-gate__header">
+                      <Icon name="warning" size={22} filled />
+                      <h3 className="flags-warning-gate__title">
+                        Proceed with caution: experimental features can break Ensemble
+                      </h3>
+                    </div>
+                    <p className="flags-warning-gate__desc">
+                      These flags turn on unfinished features that may cause crashes, failed
+                      network requests, broken layouts, or unexpected changes to local caches.
+                      Keep them off for regular drafting sessions, and back up your{" "}
+                      <code>.ao3proj</code> files before testing.
+                    </p>
+                    <label htmlFor={flagsAckCheckboxId} className="flags-ack-row">
+                      <input
+                        id={flagsAckCheckboxId}
+                        type="checkbox"
+                        checked={flagsAckChecked}
+                        onChange={(e) => setFlagsAckChecked(e.target.checked)}
+                      />
+                      <span>
+                        I understand that experimental flags can break Ensemble and want to unlock this tab.
+                      </span>
+                    </label>
+                    <div className="settings-actions-row">
+                      <Button
+                        variant="primary"
+                        icon="lock_open"
+                        disabled={!flagsAckChecked}
+                        onClick={() => updateSetting("experimentalFlagsAcknowledged", true)}
+                      >
+                        Unlock Experimental Flags
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flags-warning-banner" role="note">
+                      <Icon name="warning" size={18} />
+                      <span>
+                        Experimental features may break Ensemble. Disable any flag below if you encounter instability.
+                      </span>
+                    </div>
+
+                    {runtimeInfo?.devOverrideActive && (
+                      <div className="settings-security-well" role="status">
+                        <Icon name="developer_mode" size={18} className="settings-security-well__icon" />
+                        <div className="settings-security-well__body">
+                          <div className="settings-security-well__title">
+                            Localhost Dev Feed Override Active
+                          </div>
+                          <p className="settings-security-well__desc">
+                            Catalog: <code>{runtimeInfo.catalogPrimaryUrl}</code>
+                            <br />
+                            Revocations: <code>{runtimeInfo.revocationsPrimaryUrl}</code>
+                            <br />
+                            Portal: <code>{runtimeInfo.webPortalUrl}</code>
+                            {runtimeInfo.skipRemoteScouring
+                              ? " | Remote GitHub skill scouring is paused while local fixture env overrides are set."
+                              : ""}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="settings-switch-list">
+                      <SwitchControl
+                        label="Live Skills Marketplace Catalog"
+                        description="Fetch catalog.json and revocations.json using conditional 304 requests (or localhost fixture overrides in debug builds)."
+                        checked={themeState.settings.flagSkillsMarketplaceLive}
+                        onChange={(checked) => updateSetting("flagSkillsMarketplaceLive", checked)}
+                      />
+                      <SwitchControl
+                        label="Community GitHub Skills Import & Updates"
+                        description="Allow pasting GitHub repository URLs or install specs in Skills with in-memory security inspection and manual update checks."
+                        checked={themeState.settings.flagCommunityGithubSkills}
+                        onChange={(checked) => updateSetting("flagCommunityGithubSkills", checked)}
+                      />
+                      <SwitchControl
+                        label="Web Portal Health Handshake"
+                        description="Check mizproject-web /api/health when loading the Marketplace so web advisory and submit links display live reachability."
+                        checked={themeState.settings.flagMarketplacePortalHandshake}
+                        onChange={(checked) =>
+                          updateSetting("flagMarketplacePortalHandshake", checked)
+                        }
+                      />
+                      <SwitchControl
+                        label="Deep Link Skill Install Handler"
+                        description="Accept ensemble://install-skill links to open the in-memory security review modal (never auto-installs)."
+                        checked={themeState.settings.flagDeepLinkSkillInstall}
+                        onChange={(checked) => updateSetting("flagDeepLinkSkillInstall", checked)}
+                      />
+                    </div>
+
+                    <div className="settings-actions-row">
+                      <Button
+                        variant="outlined"
+                        icon="restart_alt"
+                        onClick={() =>
+                          onUpdateSettings({
+                            ...themeState.settings,
+                            flagSkillsMarketplaceLive: false,
+                            flagCommunityGithubSkills: false,
+                            flagMarketplacePortalHandshake: false,
+                            flagDeepLinkSkillInstall: false,
+                          })
+                        }
+                      >
+                        Reset All Flags
+                      </Button>
+                      <Button
+                        variant="text"
+                        icon="lock"
+                        onClick={() => {
+                          setFlagsAckChecked(false);
+                          onUpdateSettings({
+                            ...themeState.settings,
+                            experimentalFlagsAcknowledged: false,
+                            flagSkillsMarketplaceLive: false,
+                            flagCommunityGithubSkills: false,
+                            flagMarketplacePortalHandshake: false,
+                            flagDeepLinkSkillInstall: false,
+                          });
+                        }}
+                      >
+                        Re-lock Flags Warning
+                      </Button>
+                    </div>
+                  </>
+                )}
               </section>
             )}
           </div>

@@ -1,3 +1,7 @@
+use crate::community_registry::{
+    load_community_sources, load_revocations_cache, match_skill_revocation,
+    remove_community_source_entry, RevocationAdvisoryDto,
+};
 use crate::skill_security::{
     format_community_skill_uri, inspect_skill_file, parse_community_skill_uri,
     validate_skill_markdown, validate_skill_slug, MAX_SKILL_BYTES,
@@ -33,6 +37,24 @@ pub struct InstalledSkillInfo {
     pub security_passed: bool,
     pub security_findings_count: usize,
     pub markdown_preview: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub fandom: Option<String>,
+    #[serde(default)]
+    pub repo: Option<String>,
+    #[serde(default)]
+    pub commit_sha: Option<String>,
+    #[serde(default)]
+    pub sha256_hex: String,
+    #[serde(default)]
+    pub revoked: bool,
+    #[serde(default)]
+    pub revocation_advisory_id: Option<String>,
+    #[serde(default)]
+    pub revocation_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,6 +70,31 @@ pub struct ResolvedSkillContent {
     pub security_passed: bool,
     pub sha256_hex: String,
     pub markdown: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub fandom: Option<String>,
+    #[serde(default)]
+    pub repo: Option<String>,
+    #[serde(default)]
+    pub commit_sha: Option<String>,
+    #[serde(default)]
+    pub revoked: bool,
+    #[serde(default)]
+    pub revocation_advisory_id: Option<String>,
+    #[serde(default)]
+    pub revocation_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ParsedSkillMetadata {
+    pub title: String,
+    pub description: String,
+    pub version: Option<String>,
+    pub tags: Vec<String>,
+    pub fandom: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -289,9 +336,12 @@ fn strip_frontmatter(raw: &str) -> &str {
     raw
 }
 
-fn parse_skill_frontmatter_and_heading(raw: &str, fallback_slug: &str) -> (String, String) {
+pub fn parse_skill_metadata(raw: &str, fallback_slug: &str) -> ParsedSkillMetadata {
     let mut title = String::new();
     let mut description = String::new();
+    let mut version: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut fandom: Option<String> = None;
     let trimmed = raw.trim_start();
 
     let frontmatter_block = trimmed
@@ -304,8 +354,22 @@ fn parse_skill_frontmatter_and_heading(raw: &str, fallback_slug: &str) -> (Strin
         });
 
     if let Some(fm) = frontmatter_block {
+        let mut in_tags_list = false;
         for line in fm.lines() {
             let clean = line.trim();
+            if in_tags_list {
+                if let Some(item) = clean.strip_prefix("- ") {
+                    let val = item.trim().trim_matches('"').trim_matches('\'');
+                    if !val.is_empty() {
+                        tags.push(val.to_string());
+                    }
+                    continue;
+                }
+                if !clean.is_empty() {
+                    in_tags_list = false;
+                }
+            }
+
             if let Some(val) = clean.strip_prefix("title:") {
                 title = val.trim().trim_matches('"').trim_matches('\'').to_string();
             } else if let Some(val) = clean.strip_prefix("name:") {
@@ -314,6 +378,38 @@ fn parse_skill_frontmatter_and_heading(raw: &str, fallback_slug: &str) -> (Strin
                 }
             } else if let Some(val) = clean.strip_prefix("description:") {
                 description = val.trim().trim_matches('"').trim_matches('\'').to_string();
+            } else if let Some(val) = clean.strip_prefix("version:") {
+                let v = val.trim().trim_matches('"').trim_matches('\'');
+                if !v.is_empty() {
+                    version = Some(v.to_string());
+                }
+            } else if let Some(val) = clean.strip_prefix("fandom:") {
+                let f = val.trim().trim_matches('"').trim_matches('\'');
+                if !f.is_empty() {
+                    fandom = Some(f.to_string());
+                }
+            } else if let Some(val) = clean.strip_prefix("tags:") {
+                let raw_tags = val.trim();
+                if raw_tags.is_empty() {
+                    in_tags_list = true;
+                } else if let Some(inner) = raw_tags
+                    .strip_prefix('[')
+                    .and_then(|r| r.strip_suffix(']'))
+                {
+                    for part in inner.split(',') {
+                        let t = part.trim().trim_matches('"').trim_matches('\'');
+                        if !t.is_empty() {
+                            tags.push(t.to_string());
+                        }
+                    }
+                } else {
+                    for part in raw_tags.split(',') {
+                        let t = part.trim().trim_matches('"').trim_matches('\'');
+                        if !t.is_empty() {
+                            tags.push(t.to_string());
+                        }
+                    }
+                }
             }
         }
     }
@@ -352,7 +448,13 @@ fn parse_skill_frontmatter_and_heading(raw: &str, fallback_slug: &str) -> (Strin
         description = "Local Markdown skill guidance.".to_string();
     }
 
-    (title, description)
+    ParsedSkillMetadata {
+        title,
+        description,
+        version,
+        tags,
+        fandom,
+    }
 }
 
 fn bounded_preview(raw: &str) -> String {
@@ -404,14 +506,23 @@ fn save_disabled_skill_uris(
         .map_err(|e| format!("Failed writing {}: {}", state_path.display(), e))
 }
 
+struct SkillScanContext<'a> {
+    disabled_uris: &'a BTreeSet<String>,
+    sources_manifest: &'a crate::community_registry::CommunitySourcesManifest,
+    advisories: &'a [RevocationAdvisoryDto],
+}
+
 fn inspect_disk_skill_entry(
     skill_file: &Path,
     slug: String,
     author: String,
     uri: String,
     source: &str,
-    disabled_uris: &BTreeSet<String>,
+    ctx: &SkillScanContext<'_>,
 ) -> Option<InstalledSkillInfo> {
+    let disabled_uris = ctx.disabled_uris;
+    let sources_manifest = ctx.sources_manifest;
+    let advisories = ctx.advisories;
     let file_meta = fs::symlink_metadata(skill_file).ok()?;
     if file_meta.file_type().is_symlink() || !file_meta.is_file() {
         return None;
@@ -423,49 +534,103 @@ fn inspect_disk_skill_entry(
     } else {
         String::new()
     };
-    let (title, description) = if report.allowed && !raw_text.is_empty() {
-        parse_skill_frontmatter_and_heading(&raw_text, &slug)
+    let meta = if report.allowed && !raw_text.is_empty() {
+        parse_skill_metadata(&raw_text, &slug)
     } else if !report.allowed {
-        (
-            slug.clone(),
-            "Blocked by Ensemble static security check. Review or remove this file.".to_string(),
-        )
+        ParsedSkillMetadata {
+            title: slug.clone(),
+            description: "Blocked by Ensemble static security check. Review or remove this file."
+                .to_string(),
+            ..ParsedSkillMetadata::default()
+        }
     } else {
-        (slug.clone(), "Custom Markdown skill file.".to_string())
+        ParsedSkillMetadata {
+            title: slug.clone(),
+            description: "Custom Markdown skill file.".to_string(),
+            ..ParsedSkillMetadata::default()
+        }
     };
 
-    let preview = if report.allowed {
+    let provenance_key = format!("{}/{}", author.to_ascii_lowercase(), slug.to_ascii_lowercase());
+    let provenance = sources_manifest.skills.get(&provenance_key);
+    let sha256_hex = if report.sha256_hex.is_empty() && !raw_text.is_empty() {
+        sha256_hex_str(&raw_text)
+    } else {
+        report.sha256_hex
+    };
+    let revocation = match_skill_revocation(
+        &sha256_hex,
+        provenance.map(|p| p.commit_sha.as_str()),
+        provenance.map(|p| p.repo.as_str()),
+        provenance.and_then(|p| p.owner_id),
+        advisories,
+    );
+
+    let preview = if report.allowed && revocation.is_none() {
         bounded_preview(&raw_text)
+    } else if let Some(adv) = revocation {
+        format!(
+            "# Revoked by Global Security Advisory\n\nAdvisory {}: {}\n",
+            adv.advisory_id, adv.reason
+        )
     } else {
         format!("# Security Check Blocked Preview\n\n{}\n", report.summary)
     };
-    let enabled = !disabled_uris.contains(&uri);
+    let enabled = revocation.is_none() && !disabled_uris.contains(&uri);
 
     Some(InstalledSkillInfo {
         slug,
         uri,
         author,
-        title,
-        description,
+        title: meta.title,
+        description: meta.description,
         source: source.to_string(),
         enabled,
         installed_path: Some(skill_file.to_string_lossy().to_string()),
         byte_size: report.byte_size,
         line_count: report.line_count,
-        security_passed: report.allowed,
+        security_passed: report.allowed && revocation.is_none(),
         security_findings_count: report.findings.len(),
         markdown_preview: preview,
+        version: meta
+            .version
+            .or_else(|| provenance.map(|p| p.version.clone())),
+        tags: meta.tags,
+        fandom: meta.fandom,
+        repo: provenance.map(|p| p.repo.clone()),
+        commit_sha: provenance.map(|p| p.commit_sha.clone()),
+        sha256_hex,
+        revoked: revocation.is_some(),
+        revocation_advisory_id: revocation.map(|a| a.advisory_id.clone()),
+        revocation_reason: revocation.map(|a| a.reason.clone()),
     })
 }
 
 /// Lists all bundled offline skills followed by validated user-imported
 /// community (`community/<author>/<slug>`) and legacy local (`<slug>`) skills.
 pub fn list_available_skills(local_skills_root: &Path) -> Vec<InstalledSkillInfo> {
+    list_available_skills_with_revocations(local_skills_root, false)
+}
+
+pub fn list_available_skills_with_revocations(
+    local_skills_root: &Path,
+    local_dev: bool,
+) -> Vec<InstalledSkillInfo> {
     let disabled_uris = load_disabled_skill_uris(local_skills_root);
+    let sources_manifest = load_community_sources(local_skills_root);
+    let advisories = load_revocations_cache(local_skills_root, local_dev)
+        .map(|c| c.revocations.advisories)
+        .unwrap_or_default();
+    let scan_ctx = SkillScanContext {
+        disabled_uris: &disabled_uris,
+        sources_manifest: &sources_manifest,
+        advisories: &advisories,
+    };
     let mut skills = Vec::with_capacity(BUNDLED_SKILLS.len() + 8);
 
     for bundled in BUNDLED_SKILLS {
         let report = validate_skill_markdown("SKILL.md", bundled.markdown);
+        let parsed = parse_skill_metadata(bundled.markdown, bundled.slug);
         let disk_path = local_skills_root.join(bundled.slug).join("SKILL.md");
         let installed_path = if disk_path.is_file() {
             Some(disk_path.to_string_lossy().to_string())
@@ -487,6 +652,15 @@ pub fn list_available_skills(local_skills_root: &Path) -> Vec<InstalledSkillInfo
             security_passed: report.allowed,
             security_findings_count: report.findings.len(),
             markdown_preview: bounded_preview(bundled.markdown),
+            version: parsed.version.or_else(|| Some("1.0.0".to_string())),
+            tags: parsed.tags,
+            fandom: parsed.fandom,
+            repo: None,
+            commit_sha: None,
+            sha256_hex: report.sha256_hex,
+            revoked: false,
+            revocation_advisory_id: None,
+            revocation_reason: None,
         });
     }
 
@@ -531,7 +705,7 @@ pub fn list_available_skills(local_skills_root: &Path) -> Vec<InstalledSkillInfo
                     author.clone(),
                     uri,
                     "community",
-                    &disabled_uris,
+                    &scan_ctx,
                 ) {
                     custom_entries.push(info);
                 }
@@ -567,7 +741,7 @@ pub fn list_available_skills(local_skills_root: &Path) -> Vec<InstalledSkillInfo
                 "local".to_string(),
                 uri,
                 "local",
-                &disabled_uris,
+                &scan_ctx,
             ) {
                 custom_entries.push(info);
             }
@@ -621,7 +795,35 @@ pub fn set_skill_enabled(
     skill_id_or_uri: &str,
     enabled: bool,
 ) -> Result<(), String> {
+    set_skill_enabled_with_revocations(local_skills_root, skill_id_or_uri, enabled, false)
+}
+
+pub fn set_skill_enabled_with_revocations(
+    local_skills_root: &Path,
+    skill_id_or_uri: &str,
+    enabled: bool,
+    local_dev: bool,
+) -> Result<(), String> {
     let canonical_uri = find_matching_skill_uri(local_skills_root, skill_id_or_uri)?;
+    if enabled {
+        let available = list_available_skills_with_revocations(local_skills_root, local_dev);
+        if let Some(skill) = available.iter().find(|s| s.uri == canonical_uri) {
+            if skill.revoked {
+                let id = skill
+                    .revocation_advisory_id
+                    .as_deref()
+                    .unwrap_or("ENSEMBLE-ADV");
+                let reason = skill
+                    .revocation_reason
+                    .as_deref()
+                    .unwrap_or("Revoked by global security advisory.");
+                return Err(format!(
+                    "Cannot enable '{}' because it is revoked by {}: {}",
+                    canonical_uri, id, reason
+                ));
+            }
+        }
+    }
     let mut disabled = load_disabled_skill_uris(local_skills_root);
     if enabled {
         disabled.remove(&canonical_uri);
@@ -636,6 +838,14 @@ pub fn set_skill_enabled(
 pub fn resolve_skill_for_mcp(
     local_skills_root: &Path,
     uri_or_slug: &str,
+) -> Result<ResolvedSkillContent, String> {
+    resolve_skill_for_mcp_with_revocations(local_skills_root, uri_or_slug, false)
+}
+
+pub fn resolve_skill_for_mcp_with_revocations(
+    local_skills_root: &Path,
+    uri_or_slug: &str,
+    local_dev: bool,
 ) -> Result<ResolvedSkillContent, String> {
     let trimmed = uri_or_slug.trim();
     if trimmed.is_empty() {
@@ -660,6 +870,7 @@ pub fn resolve_skill_for_mcp(
                 bundled.uri
             ));
         }
+        let parsed = parse_skill_metadata(bundled.markdown, bundled.slug);
         return Ok(ResolvedSkillContent {
             uri: bundled.uri.to_string(),
             slug: bundled.slug.to_string(),
@@ -671,6 +882,14 @@ pub fn resolve_skill_for_mcp(
             security_passed: true,
             sha256_hex: report.sha256_hex,
             markdown: bundled.markdown.to_string(),
+            version: parsed.version.or_else(|| Some("1.0.0".to_string())),
+            tags: parsed.tags,
+            fandom: parsed.fandom,
+            repo: None,
+            commit_sha: None,
+            revoked: false,
+            revocation_advisory_id: None,
+            revocation_reason: None,
         });
     }
 
@@ -681,7 +900,7 @@ pub fn resolve_skill_for_mcp(
         let valid_s = validate_skill_slug(s)?;
         (valid_a, valid_s)
     } else {
-        let available = list_available_skills(local_skills_root);
+        let available = list_available_skills_with_revocations(local_skills_root, local_dev);
         let matching: Vec<&InstalledSkillInfo> = available
             .iter()
             .filter(|s| s.slug.eq_ignore_ascii_case(trimmed))
@@ -744,24 +963,53 @@ pub fn resolve_skill_for_mcp(
 
     let markdown = fs::read_to_string(&skill_file)
         .map_err(|e| format!("Failed reading skill '{}': {}", canonical_uri, e))?;
-    let (title, description) = parse_skill_frontmatter_and_heading(&markdown, &slug);
+    let parsed = parse_skill_metadata(&markdown, &slug);
     let sha256_hex = if report.sha256_hex.is_empty() {
         sha256_hex_str(&markdown)
     } else {
         report.sha256_hex
     };
 
+    let sources_manifest = load_community_sources(local_skills_root);
+    let provenance_key = format!("{}/{}", author.to_ascii_lowercase(), slug.to_ascii_lowercase());
+    let provenance = sources_manifest.skills.get(&provenance_key);
+    let advisories = load_revocations_cache(local_skills_root, local_dev)
+        .map(|c| c.revocations.advisories)
+        .unwrap_or_default();
+    if let Some(adv) = match_skill_revocation(
+        &sha256_hex,
+        provenance.map(|p| p.commit_sha.as_str()),
+        provenance.map(|p| p.repo.as_str()),
+        provenance.and_then(|p| p.owner_id),
+        &advisories,
+    ) {
+        return Err(format!(
+            "Skill '{}' is revoked by global security advisory {}: {}",
+            canonical_uri, adv.advisory_id, adv.reason
+        ));
+    }
+
     Ok(ResolvedSkillContent {
         uri: canonical_uri,
         slug,
         author,
-        title,
-        description,
+        title: parsed.title,
+        description: parsed.description,
         source: source.to_string(),
         enabled: true,
         security_passed: true,
         sha256_hex,
         markdown,
+        version: parsed
+            .version
+            .or_else(|| provenance.map(|p| p.version.clone())),
+        tags: parsed.tags,
+        fandom: parsed.fandom,
+        repo: provenance.map(|p| p.repo.clone()),
+        commit_sha: provenance.map(|p| p.commit_sha.clone()),
+        revoked: false,
+        revocation_advisory_id: None,
+        revocation_reason: None,
     })
 }
 
@@ -841,6 +1089,10 @@ pub fn uninstall_local_skill(
 
     fs::remove_dir_all(&target_dir)
         .map_err(|e| format!("Failed removing local skill '{}': {}", canonical_uri, e))?;
+
+    if let Some((author, slug)) = parse_community_skill_uri(&canonical_uri) {
+        remove_community_source_entry(local_skills_root, &author, &slug);
+    }
 
     let mut disabled = load_disabled_skill_uris(local_skills_root);
     if disabled.remove(&canonical_uri) {

@@ -14,12 +14,14 @@ import type {
   Ao3WorkSummaryDto,
   AppSettingsDto,
   ApprovalDecision,
+  CommunitySkillUpdateCheckDto,
   CssLintResponseDto,
   DeletedChapterRestoreDto,
   HelpTopicDto,
   HtmlLintResponseDto,
   InstalledSkillInfoDto,
   LoreWorkspaceDto,
+  MarketplaceRuntimeInfoDto,
   McpStatusDto,
   McpTestResultDto,
   PendingApprovalRequestDto,
@@ -30,8 +32,12 @@ import type {
   PluginSecurityReviewDto,
   PluginWindowDescriptorDto,
   ProjectMetadataDto,
+  RemoteSkillInspectionDto,
+  RemoteSkillInstallResultDto,
+  RevocationsSyncDto,
   SamplePluginCatalogItemDto,
   SkillImportResultDto,
+  SkillsMarketplaceCatalogDto,
   SkillSecurityReportDto,
   SnapshotDiffDto,
   SnapshotSummaryDto,
@@ -132,6 +138,11 @@ const browserFallbackState: {
     mcpAllowDiskReload: false,
     mcpRequireChapterRevision: false,
     mcpHttpEnabled: false,
+    experimentalFlagsAcknowledged: false,
+    flagSkillsMarketplaceLive: false,
+    flagCommunityGithubSkills: false,
+    flagMarketplacePortalHandshake: false,
+    flagDeepLinkSkillInstall: false,
     proseFont: "Literata",
     codeFont: "IBM Plex Mono",
     proseFontSize: 16,
@@ -189,6 +200,11 @@ const browserFallbackState: {
       mcpAllowDiskReload: false,
       mcpRequireChapterRevision: false,
       mcpHttpEnabled: false,
+      experimentalFlagsAcknowledged: false,
+      flagSkillsMarketplaceLive: false,
+      flagCommunityGithubSkills: false,
+      flagMarketplacePortalHandshake: false,
+      flagDeepLinkSkillInstall: false,
       proseFont: "Literata",
       codeFont: "IBM Plex Mono",
       proseFontSize: 16,
@@ -1702,6 +1718,100 @@ export const api = {
   async uninstallLocalSkill(slug: string): Promise<InstalledSkillInfoDto[]> {
     if (isTauriRuntime()) return invoke("uninstall_local_skill", { slug });
     return api.listInstalledSkills();
+  },
+
+  async getMarketplaceRuntimeInfo(): Promise<MarketplaceRuntimeInfoDto> {
+    if (isTauriRuntime()) return invoke("get_marketplace_runtime_info");
+    return {
+      catalogPrimaryUrl:
+        "https://raw.githubusercontent.com/Mizumo-prjkt/ensemble-marketplace-repository/main/catalog.json",
+      revocationsPrimaryUrl:
+        "https://raw.githubusercontent.com/Mizumo-prjkt/ensemble-vulnerability-reports/main/revocations.json",
+      webPortalUrl: "https://mizproject.org",
+      devOverrideActive: false,
+      skipRemoteScouring: false,
+      catalogOverridden: false,
+      revocationsOverridden: false,
+      webOverridden: false,
+    };
+  },
+
+  async syncSkillRevocations(): Promise<RevocationsSyncDto> {
+    if (isTauriRuntime()) return invoke("sync_skill_revocations");
+    return {
+      source: "none",
+      advisoryCount: 0,
+      updatedAt: "",
+      error: "Live revocation sync is only available inside the Ensemble desktop runtime.",
+      devOverrideActive: false,
+    };
+  },
+
+  async fetchSkillsMarketplaceCatalog(
+    includePortalHealth = false,
+  ): Promise<SkillsMarketplaceCatalogDto> {
+    if (isTauriRuntime()) {
+      return invoke("fetch_skills_marketplace_catalog", { includePortalHealth });
+    }
+    return {
+      generatedAt: "",
+      packs: [],
+      skills: [],
+      advisories: [],
+      catalogSource: "none",
+      revocationsSource: "none",
+      catalogError: "Run Ensemble desktop to fetch live catalog.json and revocations.json feeds.",
+      revocationsError: null,
+      devOverrideActive: false,
+      skipRemoteScouring: false,
+      webPortalUrl: "https://mizproject.org",
+      portalHealth: null,
+    };
+  },
+
+  async inspectCommunitySkillSource(
+    input: string,
+    expectedSha256?: string | null,
+    ownerId?: number | null,
+  ): Promise<RemoteSkillInspectionDto> {
+    if (isTauriRuntime()) {
+      return invoke("inspect_community_skill_source", {
+        input,
+        expectedSha256: expectedSha256 ?? null,
+        ownerId: ownerId ?? null,
+      });
+    }
+    throw new Error("Remote GitHub skill inspection requires the Ensemble desktop runtime.");
+  },
+
+  async installStagedCommunitySkills(
+    inspectionId: string,
+    selectedSlugs: string[],
+    allowOverwrite: boolean,
+  ): Promise<RemoteSkillInstallResultDto> {
+    if (isTauriRuntime()) {
+      return invoke("install_staged_community_skills", {
+        inspectionId,
+        selectedSlugs,
+        allowOverwrite,
+      });
+    }
+    throw new Error("Installing community skills requires the Ensemble desktop runtime.");
+  },
+
+  async checkCommunitySkillUpdates(): Promise<CommunitySkillUpdateCheckDto> {
+    if (isTauriRuntime()) return invoke("check_community_skill_updates");
+    return {
+      items: [],
+      stagedInspection: null,
+      revocationsSource: "none",
+      errors: ["Update checks require the Ensemble desktop runtime."],
+    };
+  },
+
+  async openMarketplacePortalUrl(path: string): Promise<void> {
+    if (isTauriRuntime()) return invoke("open_marketplace_portal_url", { path });
+    window.open(`https://mizproject.org${path}`, "_blank", "noopener,noreferrer");
   },
 
   async listAgentActivity(): Promise<AgentActivityDto[]> {

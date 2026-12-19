@@ -1,5 +1,6 @@
 ---
 name: ensemble-localization
+version: 1.0.0
 description: Translation and cross-cultural localization for AO3 fanfiction in Ensemble. Use when an author translates their own work into another language, writes characters or settings from another country/region, or needs accurate handling of local objects, customs, dialects, honorifics, idioms, and regional varieties without stereotypes or stiff literal phrasing.
 ---
 

@@ -1,5 +1,6 @@
 ---
 name: ensemble-mature-gore
+version: 1.0.0
 description: Guidance for gore-based mature fiction, graphic violence, horror, body horror, combat/medical trauma, and "Dead Dove: Do Not Eat" darkfic in Ensemble. Distinct from relationship/sexual mature content. Covers visceral pacing, AO3 violence ratings and warnings, strictly fictional boundaries, cloud AI provider ToS warnings, and offline local AI recommendations.
 ---
 

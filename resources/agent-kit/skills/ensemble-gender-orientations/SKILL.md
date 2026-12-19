@@ -1,5 +1,6 @@
 ---
 name: ensemble-gender-orientations
+version: 1.0.0
 description: Gender identity, pronoun continuity, and sexual/romantic orientation craft for AO3 fanfiction in Ensemble. Use when writing LGBTQ+ characters, trans/non-binary/genderfluid headcanons, genderbend AUs, ace/aro-spectrum dynamics, queerplatonic bonds, or multi-gender pairings while keeping character voice natural and free of stereotypes or pronoun drift.
 ---
 

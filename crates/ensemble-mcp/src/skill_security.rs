@@ -720,6 +720,18 @@ pub fn validate_skill_markdown(file_name: &str, content: &str) -> SkillSecurityR
         }
     }
 
+    for warning in ensemble_core::prompt_guard::detect_suspicious_directives(content) {
+        push_finding(
+            &mut findings,
+            &mut counts,
+            "PROMPT_GUARD_DIRECTIVE",
+            SkillFindingSeverity::Block,
+            None,
+            warning.clone(),
+            &warning,
+        );
+    }
+
     build_report(file_name, bytes, line_count, findings)
 }
 
@@ -787,6 +799,71 @@ pub fn inspect_skill_file(path: &Path) -> Result<SkillSecurityReport, String> {
             Ok(build_report(&file_name, &bytes, 0, findings))
         }
     }
+}
+
+pub const RESERVED_REMOTE_AUTHOR_NAMESPACES: &[&str] = &[
+    "community",
+    "local",
+    "ensemble",
+    "bundled",
+    "system",
+    "official",
+];
+
+pub fn is_reserved_remote_author(author: &str) -> bool {
+    let lower = author.trim().to_ascii_lowercase();
+    RESERVED_REMOTE_AUTHOR_NAMESPACES.contains(&lower.as_str())
+}
+
+/// Validates a remote repository owner/author namespace, rejecting reserved local/system slots.
+pub fn validate_remote_author_namespace(raw: &str) -> Result<String, String> {
+    let slug = validate_skill_slug(raw)?;
+    if is_reserved_remote_author(&slug) {
+        return Err(format!(
+            "Author namespace '{}' is reserved and cannot be used by remote repositories.",
+            slug
+        ));
+    }
+    Ok(slug)
+}
+
+/// Validates strict SemVer (`MAJOR.MINOR.PATCH`) without leading zeros, `v` prefix, or prerelease suffixes.
+pub fn validate_semver(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Skill version is required (strict SemVer MAJOR.MINOR.PATCH).".to_string());
+    }
+    let mut parts = trimmed.split('.');
+    let major = parts
+        .next()
+        .ok_or_else(|| format!("Invalid SemVer version '{}'. Expected MAJOR.MINOR.PATCH.", trimmed))?;
+    let minor = parts
+        .next()
+        .ok_or_else(|| format!("Invalid SemVer version '{}'. Expected MAJOR.MINOR.PATCH.", trimmed))?;
+    let patch = parts
+        .next()
+        .ok_or_else(|| format!("Invalid SemVer version '{}'. Expected MAJOR.MINOR.PATCH.", trimmed))?;
+    if parts.next().is_some() {
+        return Err(format!(
+            "Invalid SemVer version '{}'. Expected exactly MAJOR.MINOR.PATCH.",
+            trimmed
+        ));
+    }
+    for segment in [major, minor, patch] {
+        if segment.is_empty() || !segment.chars().all(|c| c.is_ascii_digit()) {
+            return Err(format!(
+                "Invalid SemVer version '{}'. Each component must be ASCII digits.",
+                trimmed
+            ));
+        }
+        if segment.len() > 1 && segment.starts_with('0') {
+            return Err(format!(
+                "Invalid SemVer version '{}'. Leading zeros are not permitted.",
+                trimmed
+            ));
+        }
+    }
+    Ok(trimmed.to_string())
 }
 
 /// Validates and normalizes a skill folder slug under the local skills root.

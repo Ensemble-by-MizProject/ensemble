@@ -2026,3 +2026,191 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Community Skills Marketplace & Remote Review */
+.marketplace-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.marketplace-toolbar__left,
+.marketplace-toolbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.marketplace-select {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-outline);
+  background-color: var(--color-surface-base);
+  color: var(--color-text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.marketplace-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.marketplace-tag-chip {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-container);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
+}
+
+.marketplace-tag-chip:hover {
+  background-color: var(--color-surface-container-high);
+  color: var(--color-text-primary);
+}
+
+.marketplace-tag-chip.is-active {
+  border-color: var(--color-accent-text);
+  background-color: var(--color-accent-tonal-bg);
+  color: var(--color-accent-on-tonal);
+  font-weight: 600;
+}
+
+.remote-import-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-container);
+}
+
+.remote-import-bar__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.remote-import-bar__input {
+  flex: 1 1 260px;
+  min-width: 220px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-outline);
+  background-color: var(--color-surface-base);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.remote-import-bar__input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.remote-skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.remote-skill-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-base);
+}
+
+.remote-skill-item.is-blocked {
+  border-color: var(--color-status-danger);
+  opacity: 0.92;
+}
+
+.remote-skill-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.remote-skill-item__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.remote-skill-item__check input[type="checkbox"] {
+  accent-color: var(--color-accent-primary);
+  cursor: pointer;
+}
+
+.remote-skill-item__check input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
+.remote-skill-item__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.remote-skill-item__badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.remote-skill-item__desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--color-text-secondary);
+}
+
+.remote-skill-item__meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.remote-skill-item__meta code {
+  font-family: var(--font-mono);
+}
+
+.remote-skill-findings {
+  margin: 0;
+  padding: 8px 12px 8px 24px;
+  border-radius: var(--radius-sm);
+  background-color: color-mix(in srgb, var(--color-status-danger) 10%, var(--color-surface-container));
+  color: var(--color-text-primary);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.plugin-status-pill.is-danger {
+  background-color: color-mix(in srgb, var(--color-status-danger) 18%, transparent);
+  color: var(--color-status-danger);
+}

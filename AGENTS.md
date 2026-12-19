@@ -1,4 +1,4 @@
-# AGENTS.md: AO3 Ensemble (`ao3-typewriter`)
+# AGENTS.md: Ensemble (`ao3-typewriter`)
 
 Operational guide for AI coding agents working in `/home/miku/Documents/ao3-typewriter`. Read this file before modifying Rust crates, Tauri shell code, or frontend UI.
 

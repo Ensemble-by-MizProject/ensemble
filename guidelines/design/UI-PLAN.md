@@ -276,7 +276,7 @@ The existing repository cleanly isolates UI from domain logic. Six of the seven 
 
 ### Usability Heuristic Audit: Legacy GTK4 Shell vs. Redesigned Tauri Editorial Shell
 
-**Context:** Desktop creative writing studio (`ao3-typewriter` v1.3.0 -> Tauri v2 rework) · Audience: AO3 fanfiction authors (novice WYSIWYG writers to power HTML/CSS skin authors) · Primary task: Draft, format, lint, preview, and export AO3-compliant multi-chapter works.
+**Context:** Desktop creative writing studio (`ensemble` v1.3.0 -> Tauri v2 rework) · Audience: AO3 fanfiction authors (novice WYSIWYG writers to power HTML/CSS skin authors) · Primary task: Draft, format, lint, preview, and export AO3-compliant multi-chapter works.
 
 #### Critical (Fixed in Redesign)
 - **Silent/Broken Theme Customization Disconnect** *(Heuristic #4: Consistency & Standards, #1: Visibility of System Status)*: `ensemble-theme` exposes `Ao3Reversi`, `Darker`, `MaterialYou`, and `KdeUi`, yet the GTK4 UI ignores them and only flips Libadwaita light/dark. **Fix:** Bind `ThemeManager` outputs directly to CSS custom properties and show live swatches in the Theme Switcher popover.

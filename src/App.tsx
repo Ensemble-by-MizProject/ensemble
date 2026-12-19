@@ -33,7 +33,7 @@ import {
 import { StatusBar, type SaveStatusKind } from "./components/shell/StatusBar";
 import { EditorWorkspace } from "./components/editor/EditorWorkspace";
 import { WelcomeScreen } from "./screens/WelcomeScreen";
-import { SettingsScreen } from "./screens/SettingsScreen";
+import { SettingsScreen, type SettingsCategoryId } from "./screens/SettingsScreen";
 import { PluginsScreen, type PluginsScreenTab } from "./screens/PluginsScreen";
 import { SkillsScreen, type SkillsScreenTab } from "./screens/SkillsScreen";
 import { MarketplaceScreen, type MarketplaceTab } from "./screens/MarketplaceScreen";
@@ -136,6 +136,11 @@ const DEFAULT_THEME_STATE: ThemeStateDto = {
     mcpAllowDiskReload: false,
     mcpRequireChapterRevision: false,
     mcpHttpEnabled: false,
+    experimentalFlagsAcknowledged: false,
+    flagSkillsMarketplaceLive: false,
+    flagCommunityGithubSkills: false,
+    flagMarketplacePortalHandshake: false,
+    flagDeepLinkSkillInstall: false,
     proseFont: "Literata",
     codeFont: "IBM Plex Mono",
     proseFontSize: 16,
@@ -189,6 +194,7 @@ export function App() {
   const [snapshotCount, setSnapshotCount] = useState(0);
 
   const [view, setView] = useState<AppView>("welcome");
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>("appearance");
   const [pluginsTab, setPluginsTab] = useState<PluginsScreenTab>("installed");
   const [skillsTab, setSkillsTab] = useState<SkillsScreenTab>("bundled");
   const [marketplaceTab, setMarketplaceTab] = useState<MarketplaceTab>("plugins");
@@ -1679,6 +1685,7 @@ export function App() {
             themeState={themeState}
             mcpStatus={mcpStatus}
             hasActiveProject={workspace.hasProject}
+            initialCategory={settingsCategory}
             showHeaderBack={false}
             onBackToEditor={() => setView(workspace.hasProject ? "editor" : "welcome")}
             onSetTheme={(theme) => {
@@ -1762,6 +1769,7 @@ export function App() {
         {view === "skills" && (
           <SkillsScreen
             initialTab={skillsTab}
+            settings={themeState.settings}
             showHeaderBack={false}
             onBack={() => setView(workspace.hasProject ? "editor" : "welcome")}
             onOpenMarketplace={() => {
@@ -1775,6 +1783,7 @@ export function App() {
         {view === "marketplace" && (
           <MarketplaceScreen
             initialTab={marketplaceTab}
+            settings={themeState.settings}
             showHeaderBack={false}
             onBack={() => setView(workspace.hasProject ? "editor" : "welcome")}
             onOpenPlugins={(tab = "installed") => {
@@ -1785,6 +1794,11 @@ export function App() {
               setSkillsTab(tab);
               setView("skills");
             }}
+            onOpenSettingsFlags={() => {
+              setSettingsCategory("flags");
+              setView("settings");
+            }}
+            onNotify={(msg, tone) => showToast(msg, tone ?? "info")}
           />
         )}
 

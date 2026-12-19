@@ -1,5 +1,6 @@
 ---
 name: ensemble-mature-relationships
+version: 1.0.0
 description: Guidance for relationship-based mature/explicit fiction and AO3 shipping craft in Ensemble. Distinct from gore/horror darkfic. Covers strict AO3 `/` vs `&` tagging, polyamory vs love triangles, background ship discipline, `Mature` vs `Explicit` intimacy ratings, dark romance/"Dead Dove" consent tagging, cloud AI ToS warnings, and offline local AI guidance.
 ---
 

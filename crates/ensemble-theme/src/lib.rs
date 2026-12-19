@@ -59,6 +59,16 @@ pub struct AppSettings {
     pub mcp_require_chapter_revision: bool,
     #[serde(default)]
     pub mcp_http_enabled: bool,
+    #[serde(default)]
+    pub experimental_flags_acknowledged: bool,
+    #[serde(default)]
+    pub flag_skills_marketplace_live: bool,
+    #[serde(default)]
+    pub flag_community_github_skills: bool,
+    #[serde(default)]
+    pub flag_marketplace_portal_handshake: bool,
+    #[serde(default)]
+    pub flag_deep_link_skill_install: bool,
 }
 
 impl Default for AppSettings {
@@ -81,6 +91,11 @@ impl Default for AppSettings {
             mcp_allow_disk_reload: false,
             mcp_require_chapter_revision: false,
             mcp_http_enabled: false,
+            experimental_flags_acknowledged: false,
+            flag_skills_marketplace_live: false,
+            flag_community_github_skills: false,
+            flag_marketplace_portal_handshake: false,
+            flag_deep_link_skill_install: false,
         }
     }
 }

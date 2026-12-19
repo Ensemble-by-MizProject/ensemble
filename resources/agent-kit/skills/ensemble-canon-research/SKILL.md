@@ -1,5 +1,6 @@
 ---
 name: ensemble-canon-research
+version: 1.0.0
 description: Canon-faithful fanfiction with twists, crossover characters, or Original Characters (OCs). Use when writing a crossover, canon-divergence AU, or OC insert that stays anchored to official canon lore rather than invented lore. Covers anti-bot-safe browser research, transparent author coordination, niche fandom fact-checking, and tagging `[Verified Canon]` vs `[AU / Twist Divergence]` in Ensemble.
 ---
 

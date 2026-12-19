@@ -25,17 +25,21 @@ Community and local custom skills are standalone Markdown files imported by user
 - **Author & Skill Slugs:** Both `<author>` and `<skill-name>` must pass `validate_skill_slug`:
   - Length between `2` and `64` characters.
   - Lowercase ASCII letters (`a-z`), digits (`0-9`), hyphens (`-`), or underscores (`_`), starting with a letter or digit.
-  - No slashes, backslashes, or `..` segments. Note that `"community"` is reserved as a folder name in flat legacy paths.
+  - No slashes, backslashes, or `..` segments.
+  - **Reserved Namespaces:** Remote repositories may **not** use `community`, `local`, `ensemble`, `bundled`, `system`, or `official` as an `<author>` namespace so remote content cannot collide with built-in or local slots. (In flat legacy paths, `"community"` is also reserved as a folder name.)
 
 ### 2. Frontmatter & Starter Template
 
-Every `SKILL.md` should start with clean YAML frontmatter (`name`, optional `author`, and `description`) followed by direct Markdown sections:
+Every `SKILL.md` should start with clean YAML frontmatter (`name`, `version`, optional `author`, `description`, and optional discovery fields `tags` and `fandom`) followed by direct Markdown sections:
 
 ```markdown
 ---
 name: slow-burn-pacing
+version: 1.0.0
 author: alice-writes
 description: Track emotional beats, unspoken tension, and scene transitions across multi-chapter slow-burn drafts in Ensemble.
+tags: [romance, slow-burn, pacing]
+fandom: Original Fiction
 ---
 
 # Slow Burn Pacing
@@ -48,13 +52,20 @@ Query `ensemble://project/summary` and recent chapters before planning a beat so
 - Save beat notes in `outline.md` via `write_agentic_file` rather than keeping them only in chat history.
 ```
 
-- **`name`:** Short lowercase slug matching your skill name.
-- **`author`:** Optional normalized handle used as the default `<author>` namespace during community import when the user leaves the Author field blank (defaults to `local` if omitted).
+- **`name`:** Short lowercase slug matching your skill folder name.
+- **`version`:** Strict SemVer (`MAJOR.MINOR.PATCH`, e.g. `1.0.0`, matching `^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`). **Required** for remote GitHub and marketplace registry skills to prevent version overlap and clarify updates. Recommended (optional for backward compatibility) for local `.md` imports. Cryptographic `commitSha` + `sha256` remain the security truth even if a maintainer forgets to bump `version`.
+- **`author`:** Optional normalized handle used as the default `<author>` namespace during local `.md` import when the user leaves the Author field blank (defaults to `local` if omitted). For remote GitHub repositories, the lowercased repository `<owner>` always acts as `<author>`.
 - **`description`:** One or two plain sentences stating *what* the skill covers and *when* an AI agent should read it.
+- **`tags` (optional):** Array of lowercase slug tags for client-side search and filtering in `mizproject-web` and Ensemble Marketplace.
+- **`fandom` (optional):** Plain-text fandom or genre label (for example `Original Fiction` or a canonical fandom name) used for catalog filtering.
 
-### 3. Mandatory Static Security Rules (`validate_skill_markdown`)
+### 3. Mandatory Dual-Pass Static Security Rules
 
-Every local and community `SKILL.md` is audited statically before import **and** re-audited on disk whenever an MCP client calls `fetch_skill` or `resources/read`. Any blocking violation prevents import and blocks MCP delivery:
+Every local and community `SKILL.md` must pass a **dual-pass static security audit** combining:
+1. `validate_skill_markdown` (`crates/ensemble-mcp/src/skill_security.rs`)
+2. `prompt_guard::detect_suspicious_directives` (`crates/ensemble-core/src/prompt_guard.rs`)
+
+Both checks run identically before local import, before remote GitHub install/update, at MCP runtime (`fetch_skill` / `resources/read`), and in CI via `skill-scanner` (`.github/workflows/skills-security-scan.yaml`). Any blocking violation prevents import and blocks MCP delivery:
 
 | Rule Category | Blocking Codes | Enforced Policy |
 |---|---|---|
@@ -81,14 +92,19 @@ If your skill needs to cite external primary works (e.g. for fandom research), r
 3. Switch to **Custom / Community** in Skills, inspect the card preview, test toggling the **Enabled / Disabled** switch, and test `Copy URI`.
 4. With MCP enabled, confirm external clients see it via `list_skills`, fetch it via `fetch_skill` (`uri: "ensemble://skills/community/<author>/<skill-name>"` or `author` + `skillName`) and `resources/read`, and receive an error refusal when you toggle the skill OFF.
 
-### 6. Hosting a Community Skill Repository (GitHub Policy)
+### 6. Hosting a Community Skill Repository (GitHub Policy & Fetch Pipeline)
 
-To distribute custom skills through a public GitHub repository so Ensemble can fetch and index them cleanly, your repository must follow this exact URL format, folder layout, and branch policy:
+To distribute custom skills through a public GitHub repository so Ensemble and `mizproject-web` can fetch, audit, and index them cleanly without burning REST API quotas or serverless bandwidth, repositories must follow the exact layout, branch, security, and schema rules below. See [REGISTRY-SCHEMA.md](REGISTRY-SCHEMA.md) for the shared `schemaVersion: 1` JSON contracts and [MIZPROJECT-WEB-HANDOFF.md](MIZPROJECT-WEB-HANDOFF.md) for the web marketplace brief.
 
-- **Repository URL Format:** Host a public HTTPS GitHub repository under your account, for example:
-  `https://github.com/user/amazing-skills-for-ensemble`
-  When mapped into Ensemble, the repository owner (`<user>`) corresponds to the `<author>` namespace and each skill folder name becomes `<skill-name>` in `ensemble://skills/community/<author>/<skill-name>`.
-- **Required Root Directory Layout:** Place each skill in its own top-level folder directly under the repository `ROOT`, containing a single `SKILL.md` file:
+#### 6.1 Strict URL, Namespace & Redirect Validation (Before Any Network Call)
+
+- **Repository URL Format:** Strictly `https://github.com/<owner>/<repo>` (public HTTPS only; no userinfo, custom port, query string, or fragment; trailing `/` or `.git` stripped; exact two path segments).
+- **Author Namespace Guard:** Normalize `<owner>` to lowercase, validate with `validate_skill_slug`, and reject reserved namespaces (`community`, `local`, `ensemble`, `bundled`, `system`, `official`).
+- **Redirect Allowlist:** HTTP clients must use a custom redirect policy allowing only HTTPS redirects to `github.com`, `codeload.github.com`, `raw.githubusercontent.com`, and `objects.githubusercontent.com` to prevent SSRF and open-redirect pivots.
+
+#### 6.2 Required Root Directory Layout & Strict SemVer
+
+Place each skill in its own top-level folder directly under the repository `ROOT`, containing a single `SKILL.md` file with a strict SemVer `version` (`MAJOR.MINOR.PATCH`):
 
 ```text
 ROOT/
@@ -98,12 +114,64 @@ ROOT/
   - SKILL.md
 ```
 
-  Every top-level skill folder name must pass `validate_skill_slug` (`[a-z0-9][a-z0-9_-]*`, 2 to 64 characters), and every `SKILL.md` must pass all Track 1 static security checks (strictly `.md`, zero emoji/Unicode smuggling, zero external links, zero CLI or script instructions, zero prompt-override directives). Symlinks and non-Markdown scripts are ignored or blocked.
+- Every top-level skill folder name must pass `validate_skill_slug` (`[a-z0-9][a-z0-9_-]*`, 2 to 64 characters).
+- Every `SKILL.md` must declare a valid strict SemVer `version` and pass both static audit passes (`validate_skill_markdown` and `prompt_guard::detect_suspicious_directives`).
+- Extra non-Markdown files inside a skill folder are ignored and trigger a non-blocking warning in the review UI. Symlinks and scripts are rejected.
 
-- **Strict Branch Policy (`main` OR `origin` Only, Mutually Exclusive):**
-  - Ensemble fetches exclusively from the `main` branch or the `origin` branch.
-  - Any other branch name (`master`, `dev`, `beta`, feature branches, etc.) is ignored.
-  - **Never keep both `main` and `origin`:** If a repository contains both a `main` branch and an `origin` branch at the same time, Ensemble ignores the entire repository unconditionally regardless of which branch is more recent. Choose one branch (recommended: `main`) and delete the other from the remote.
+#### 6.3 Zero-Quota Branch Discovery (`main` XOR `origin` Only)
+
+Ensemble avoids `api.github.com/repos/{owner}/{repo}/branches` (60 req/hr unauthenticated IP limit) and instead probes GitHub's Git Smart HTTP endpoint:
+
+```text
+GET https://github.com/{owner}/{repo}.git/info/refs?service=git-upload-pack
+```
+
+- Parses Git `pkt-line` framing (4-hex-digit lengths, `0000` flush packets, NUL-delimited capabilities) with zero `git` binary dependency.
+- Inspects only `refs/heads/main` and `refs/heads/origin` (all other branches such as `master`, `dev`, `beta`, or feature branches are ignored):
+  - **Both present:** Reject the entire repository immediately (`AMBIGUOUS_DUAL_BRANCH`).
+  - **Neither present:** Reject immediately (`NO_SUPPORTED_BRANCH`).
+  - **Exactly one present:** Capture `(branch_name, commit_sha)` (40-char hex SHA).
+- Conditional update checks compare the discovered `commit_sha` against the locally recorded `commitSha` before downloading any archive or file bytes.
+
+#### 6.4 Single-Skill Breakdown Fast Path vs. Sealed In-Memory Pack Fetch
+
+Users never have to install an entire multi-skill bundle just to grab one skill:
+
+- **Single-Skill Breakdown Fast Path:**
+  - Install spec: `owner/repo@<commitSha>#<skill-slug>` (or `owner/repo#<skill-slug>` resolved through `info/refs`).
+  - Fetches only `https://raw.githubusercontent.com/{owner}/{repo}/{commit_sha}/{skill_slug}/SKILL.md` (`<= 256 KB`, 15s timeout, HTTPS allowlist redirect policy, zero disk writes prior to audit).
+  - Verifies the computed `sha256` against the catalog/expected checksum when provided, then runs the dual-pass audit.
+- **Selective Pack Fetch (Sealed In-Memory ZIP):**
+  - Bare repo URLs download `https://codeload.github.com/{owner}/{repo}/zip/{commit_sha}` pinned by `commit_sha` to prevent TOCTOU swaps between branch discovery and download.
+  - Enforces hard in-memory bounds while streaming and reading (zero disk writes before user approval):
+    - `15s` request timeout.
+    - Max `5 MB` compressed archive size (checked via `Content-Length` and streamed byte count).
+    - Max `10 MB` actual cumulative uncompressed bytes read across entries (using bounded `.take()` readers, never trusting ZIP header `entry.size()` alone).
+    - Max `100` skill entries per repository.
+    - Strips the single root directory (`<repo>-<commit_sha>/`), rejects `..`, backslashes, absolute paths, and Unix symlink mode bits (`(unix_mode & 0o170000) == 0o120000`), accepts only exact 2-segment `<slug>/SKILL.md` paths with `<= 262,144` bytes per file, and ignores all other files.
+- **Human Review Gate & Per-Skill Isolation:**
+  - Every discovered skill is displayed individually with title, description, SemVer `version`, `sha256`, and `Passed` vs `Blocked` status (plus exact finding codes).
+  - Blocked skills remain visible for transparency but cannot be selected or installed.
+  - Clean skills can be selectively checked and installed (cherry-picked) inside the review modal.
+
+#### 6.5 Atomic Install, Per-Skill Provenance, Manual Updates & Global Revocations
+
+- **Atomic Private Writes:** Approved skills are written via `write_private_file` (temp file + rename, `0600` on Unix / owner-only DACL on Windows) to `~/.config/Ensemble/skills/community/<author>/<slug>/SKILL.md`.
+- **Per-Skill Provenance Manifest (`~/.config/Ensemble/skills/community_sources.json`):** Stores per installed `<author>/<slug>`: `{ repo, ownerId, branch, commitSha, version, sha256, installedAt, installMode }`.
+- **Collision Protection:** If `community/<author>/<slug>` already exists from a local `.md` import or a different repository under the same GitHub owner, Ensemble warns and requires explicit overwrite confirmation.
+- **Manual Updates Only:** Checking updates is strictly manual (zero background startup network calls). Ensemble groups installed skills by `repo`, performs one `info/refs` probe per repo, and when `commitSha` changes fetches only the skills the user actually installed via `raw.githubusercontent.com`. If a file's `sha256` changed without a SemVer `version` bump, the review modal displays an explicit `Content changed without a version bump` warning and requires user confirmation before replacing local files.
+- **Global Revocation & Blacklist (`Mizumo-prjkt/ensemble-vulnerability-reports`):**
+  - Ensemble fetches `revocations.json` with conditional `If-None-Match` (`304 Not Modified`) headers when opening Skills/Marketplace or checking updates, caching the response privately at `~/.config/Ensemble/skills/revocations_cache.json` so revocations remain enforced offline.
+  - Supports `sha256`, `commit` (`repo + commitSha`), `repo`, and numeric GitHub `ownerId` bans.
+  - Matching installed skills are automatically forced disabled (`enabled = false`), marked `Revoked` with advisory ID and reason, blocked from MCP delivery, and surfaced with an **Uninstall** button.
+
+#### 6.6 Marketplace Submission & Uploader-Only GitHub OAuth
+
+- **Reading and Installing (Desktop & Web):** Require **zero GitHub OAuth login**. Desktop identifies repositories using `ownerId` (numeric GitHub ID recorded by registry CI), `owner/repo`, pinned `commitSha`, and `sha256`.
+- **Submitting to the Marketplace (`Mizumo-prjkt/ensemble-marketplace-repository`):**
+  - Uses **GitHub OAuth (`read:user` scope only)** exclusively for uploaders submitting via `mizproject-web` (`/submit`). Never request `repo` write scope.
+  - Verifies the uploader's GitHub identity (`login` + numeric `id`) and opens a structured submission PR or Issue for **manual maintainer supply-chain trust review** before adding the repository to `repos.json`. Submissions are never auto-published.
+  - Web hosting uses **Cloudflare Pages** (primary, unlimited static bandwidth) and **Vercel** (secondary mirror). All catalog scanning runs in public GitHub Actions inside `Mizumo-prjkt/ensemble-marketplace-repository` (free unlimited minutes) and mirrors snapshots to a private backup repository.
 
 ---
 
@@ -125,8 +193,8 @@ Bake a skill into `BUNDLED_SKILLS` **only** when it meets all four criteria:
 Follow every step below in order when adding a baked-in skill `ensemble-<short-name>`:
 
 1. **Create the Canonical Skill File**
-   - Add `resources/agent-kit/skills/ensemble-<short-name>/SKILL.md`.
-   - Ensure it satisfies every Track 1 security check (zero findings from `validate_skill_markdown`) and contains zero em dashes.
+   - Add `resources/agent-kit/skills/ensemble-<short-name>/SKILL.md` with strict SemVer `version: 1.0.0` in YAML frontmatter (matching the shared Track 1 schema).
+   - Ensure it satisfies every Track 1 dual-pass security check (zero findings from `validate_skill_markdown` and `prompt_guard::detect_suspicious_directives`) and contains zero em dashes.
    - Note that `extract_skills_to_root` runs `validate_skill_markdown` at runtime and refuses extraction if any bundled skill fails validation.
 
 2. **Register in the Rust Skill Bundle**
@@ -151,7 +219,8 @@ Follow every step below in order when adding a baked-in skill `ensemble-<short-n
    - Update expected counts in `test_import_validated_skill_enforces_rules_on_disk` (`list_available_skills` totals).
 
 5. **Run Full Verification Before Opening a PR**
-   - `cargo test -p ensemble-mcp` (confirms all bundled skills pass `validate_skill_markdown`, extract cleanly, and serve over `ensemble://guide/*` and `fetch_skill`)
+   - `cargo run -p ensemble-mcp --bin skill-scanner -- resources/agent-kit/skills resources/agent-kit/agy-plugin/rules` (matches the automated CI scan in `.github/workflows/skills-security-scan.yaml`)
+   - `cargo test -p ensemble-mcp` (confirms all bundled skills pass validation, extract cleanly, and serve over `ensemble://guide/*` and `fetch_skill`)
    - `cargo test -p ensemble-tauri`
    - `cargo clippy --workspace --all-targets -- -D warnings`
    - `npm run build`

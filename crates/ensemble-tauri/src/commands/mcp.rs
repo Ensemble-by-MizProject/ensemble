@@ -2,10 +2,10 @@ use crate::error::{AppError, AppResult};
 use crate::path_guard::validate_skill_file_path;
 use crate::state::AppState;
 use ensemble_mcp::{
-    import_validated_community_skill, inspect_skill_file, list_available_skills, set_skill_enabled,
-    ActiveGrantInfo, AgentActivityEvent, AgentInstallResult, ApprovalDecision, InstalledSkillInfo,
-    McpAccessMode, McpAgentInstaller, McpAgentSession, McpSecurityConfig, McpServer,
-    McpTestResult, PendingApprovalRequest, SkillImportResult, SkillSecurityReport,
+    import_validated_community_skill, inspect_skill_file, ActiveGrantInfo, AgentActivityEvent,
+    AgentInstallResult, ApprovalDecision, InstalledSkillInfo, McpAccessMode, McpAgentInstaller,
+    McpAgentSession, McpSecurityConfig, McpServer, McpTestResult, PendingApprovalRequest,
+    SkillImportResult, SkillSecurityReport,
 };
 use ensemble_theme::{AppSettings, McpAccessMode as ThemeMcpAccessMode, ThemeManager};
 use serde::{Deserialize, Serialize};
@@ -311,7 +311,11 @@ pub fn import_local_skill(
 
 #[tauri::command]
 pub fn list_installed_skills() -> AppResult<Vec<InstalledSkillInfo>> {
-    Ok(list_available_skills(&McpAgentInstaller::local_skills_root()))
+    let local_dev = ensemble_net::MarketplaceEndpointsConfig::from_env().dev_override_active;
+    Ok(ensemble_mcp::list_available_skills_with_revocations(
+        &McpAgentInstaller::local_skills_root(),
+        local_dev,
+    ))
 }
 
 #[tauri::command]
@@ -320,15 +324,22 @@ pub fn toggle_skill_enabled(
     enabled: bool,
 ) -> AppResult<Vec<InstalledSkillInfo>> {
     let root = McpAgentInstaller::local_skills_root();
-    set_skill_enabled(&root, &skill_id, enabled).map_err(AppError::Validation)?;
-    Ok(list_available_skills(&root))
+    let local_dev = ensemble_net::MarketplaceEndpointsConfig::from_env().dev_override_active;
+    ensemble_mcp::set_skill_enabled_with_revocations(&root, &skill_id, enabled, local_dev)
+        .map_err(AppError::Validation)?;
+    Ok(ensemble_mcp::list_available_skills_with_revocations(
+        &root, local_dev,
+    ))
 }
 
 #[tauri::command]
 pub fn uninstall_local_skill(slug: String) -> AppResult<Vec<InstalledSkillInfo>> {
     let root = McpAgentInstaller::local_skills_root();
+    let local_dev = ensemble_net::MarketplaceEndpointsConfig::from_env().dev_override_active;
     ensemble_mcp::uninstall_local_skill(&root, &slug).map_err(AppError::Validation)?;
-    Ok(list_available_skills(&root))
+    Ok(ensemble_mcp::list_available_skills_with_revocations(
+        &root, local_dev,
+    ))
 }
 
 #[tauri::command]

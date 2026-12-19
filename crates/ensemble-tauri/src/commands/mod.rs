@@ -1,5 +1,6 @@
 pub mod html;
 pub mod lore;
+pub mod marketplace;
 pub mod mcp;
 pub mod net;
 pub mod plugins;
