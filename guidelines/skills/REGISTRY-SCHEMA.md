@@ -1,8 +1,8 @@
 # Ensemble Skills Registry & Revocation Schema (`schemaVersion: 1`)
 
 Shared data contract consumed by:
-- **Ensemble Desktop (`ao3-typewriter`)** (`SkillsScreen`, `MarketplaceScreen`, and MCP runtime skill firewall)
-- **`mizproject-web`** (public web dashboard, individual skill breakdown pages, pack views, advisories, and uploader submission flow)
+- **Ensemble Desktop (`ensemble`)** (`SkillsScreen`, `MarketplaceScreen`, and MCP runtime skill firewall)
+- **`MizProject/mizproject_web`** (public web dashboard, individual skill breakdown pages, pack views, advisories, and uploader submission flow)
 - **`Mizumo-prjkt/ensemble-marketplace-repository`** (public curated registry repo and GitHub Actions scanner)
 - **`Mizumo-prjkt/ensemble-vulnerability-reports`** (public maintainer-audited revocation blacklist)
 

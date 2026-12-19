@@ -191,3 +191,5 @@ cargo test --workspace
 - **Security Policy:** [SECURITY.md](SECURITY.md)
 
 Ensemble is an independent open-source project and is not affiliated with, endorsed by, or associated with Archive of Our Own (AO3) or the Organization for Transformative Works (OTW). AO3 and OTW are registered trademarks of the Organization for Transformative Works.
+
+This software is part of MizProject's Family of Open Source Software. The organization's region is located at Zamboanga Peninsula, Region IX, of the Philippines.
