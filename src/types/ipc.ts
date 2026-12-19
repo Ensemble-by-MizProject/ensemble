@@ -610,6 +610,23 @@ export interface CommunitySkillUpdateCheckDto {
   errors: string[];
 }
 
+export type MarketplaceCommentTargetType = "skill" | "pack" | "plugin" | "kernel";
+
+export interface MarketplaceCommentDto {
+  id: string;
+  author: string;
+  tag: string;
+  markdown: string;
+  createdAt: string;
+}
+
+export interface MarketplaceCommentsResponseDto {
+  comments: MarketplaceCommentDto[];
+  portalUrl: string;
+  targetType: MarketplaceCommentTargetType;
+  targetId: string;
+}
+
 export interface LoreEntityDto {
   id: string;
   name: string;

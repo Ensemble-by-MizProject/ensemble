@@ -10,8 +10,11 @@ use ensemble_mcp::{
     RevocationsDto, SkillSecurityReport,
 };
 use ensemble_net::{
-    check_portal_health, fetch_feed_json, fetch_repo_skills_zip_in_memory,
-    fetch_single_skill_markdown, parse_skill_source_input, probe_github_branch, FeedFetchResult,
+    check_portal_health, fetch_feed_json, fetch_marketplace_comments as fetch_portal_comments,
+    fetch_repo_skills_zip_in_memory, fetch_single_skill_markdown, is_valid_comment_target_type,
+    normalize_comment_target_id, parse_skill_source_input,
+    post_marketplace_comment as post_portal_comment, probe_github_branch,
+    validate_and_sanitize_comment, FeedFetchResult, MarketplaceCommentDto,
     MarketplaceEndpointsConfig, PortalHealthDto, SkillSourceTarget,
 };
 use serde::{Deserialize, Serialize};
@@ -916,6 +919,80 @@ pub async fn check_community_skill_updates(
         staged_inspection,
         revocations_source,
         errors,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceCommentsResponseDto {
+    pub comments: Vec<MarketplaceCommentDto>,
+    pub portal_url: String,
+    pub target_type: String,
+    pub target_id: String,
+}
+
+#[tauri::command]
+pub async fn fetch_marketplace_comments(
+    target_type: String,
+    target_id: String,
+) -> AppResult<MarketplaceCommentsResponseDto> {
+    let clean_type = target_type.trim().to_ascii_lowercase();
+    if !is_valid_comment_target_type(&clean_type) {
+        return Err(AppError::Validation("Invalid comment target type.".to_string()));
+    }
+    let clean_id = normalize_comment_target_id(&target_id)
+        .ok_or_else(|| AppError::Validation("Invalid comment target ID.".to_string()))?;
+
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let allow_loopback = cfg.dev_override_active || cfg.web_overridden;
+    let comments = fetch_portal_comments(&cfg.web_portal_url, &clean_type, &clean_id, allow_loopback)
+        .await
+        .map_err(AppError::Network)?;
+
+    Ok(MarketplaceCommentsResponseDto {
+        comments,
+        portal_url: cfg.web_portal_url,
+        target_type: clean_type,
+        target_id: clean_id,
+    })
+}
+
+#[tauri::command]
+pub async fn post_marketplace_comment(
+    target_type: String,
+    target_id: String,
+    author: String,
+    tag: String,
+    markdown: String,
+) -> AppResult<MarketplaceCommentsResponseDto> {
+    let clean_type = target_type.trim().to_ascii_lowercase();
+    if !is_valid_comment_target_type(&clean_type) {
+        return Err(AppError::Validation("Invalid comment target type.".to_string()));
+    }
+    let clean_id = normalize_comment_target_id(&target_id)
+        .ok_or_else(|| AppError::Validation("Invalid comment target ID.".to_string()))?;
+    let clean = validate_and_sanitize_comment(&author, &tag, &markdown)
+        .map_err(AppError::Validation)?;
+
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let allow_loopback = cfg.dev_override_active || cfg.web_overridden;
+    let comments = post_portal_comment(
+        &cfg.web_portal_url,
+        &clean_type,
+        &clean_id,
+        &clean.author,
+        &clean.tag,
+        &clean.markdown,
+        allow_loopback,
+    )
+    .await
+    .map_err(AppError::Network)?;
+
+    Ok(MarketplaceCommentsResponseDto {
+        comments,
+        portal_url: cfg.web_portal_url,
+        target_type: clean_type,
+        target_id: clean_id,
     })
 }
 

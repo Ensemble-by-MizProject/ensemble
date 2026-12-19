@@ -312,6 +312,8 @@ pub fn run() {
             commands::marketplace::inspect_community_skill_source,
             commands::marketplace::install_staged_community_skills,
             commands::marketplace::check_community_skill_updates,
+            commands::marketplace::fetch_marketplace_comments,
+            commands::marketplace::post_marketplace_comment,
             commands::marketplace::open_marketplace_portal_url,
             commands::lore::get_lore_workspace,
             commands::lore::add_lore_entity,

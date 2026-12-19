@@ -11,8 +11,13 @@ import type {
   AppSettingsDto,
   EnrichedCatalogSkillDto,
   RemoteSkillInspectionDto,
+  SamplePluginCatalogItemDto,
   SkillsMarketplaceCatalogDto,
 } from "../types/ipc";
+import {
+  MarketplaceItemDetailView,
+  type MarketplaceItemDetailTarget,
+} from "../components/marketplace/MarketplaceItemDetailView";
 import { RemoteSkillReviewModal } from "../components/skills/RemoteSkillReviewModal";
 import { Button } from "../components/ui/Button";
 import { ContextualPillPopover } from "../components/ui/ContextualPillPopover";
@@ -82,6 +87,14 @@ export function MarketplaceScreen({
   const [catalogData, setCatalogData] = useState<SkillsMarketplaceCatalogDto | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
+  const [samplePlugins, setSamplePlugins] = useState<SamplePluginCatalogItemDto[]>([]);
+  const [samplePluginsLoading, setSamplePluginsLoading] = useState(false);
+  const [selectedDetail, setSelectedDetail] = useState<
+    | { kind: "skill"; id: string }
+    | { kind: "pack"; repo: string }
+    | { kind: "plugin"; id: string }
+    | null
+  >(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedFandom, setSelectedFandom] = useState("all");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -123,6 +136,70 @@ export function MarketplaceScreen({
       void loadCatalog();
     }
   }, [activeTab, liveMarketplaceEnabled, loadCatalog]);
+
+  useEffect(() => {
+    if (activeTab !== "plugins") return;
+    let active = true;
+    setSamplePluginsLoading(true);
+    void api
+      .listSamplePluginCatalog()
+      .then((items) => {
+        if (active) setSamplePlugins(items);
+      })
+      .catch(() => {
+        if (active) setSamplePlugins([]);
+      })
+      .finally(() => {
+        if (active) setSamplePluginsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab]);
+
+  const openAdvisoryPage = useCallback(
+    (advisoryId: string) => {
+      void api
+        .openMarketplacePortalUrl(`/advisories/${encodeURIComponent(advisoryId)}`)
+        .catch((err) => {
+          const message = err instanceof Error ? err.message : String(err);
+          notify(message, "warning");
+        });
+    },
+    [notify],
+  );
+
+  const detailTarget = useMemo<MarketplaceItemDetailTarget | null>(() => {
+    if (!selectedDetail) return null;
+    const advisories = catalogData?.advisories ?? [];
+    if (selectedDetail.kind === "skill") {
+      const skill = (catalogData?.skills ?? []).find((s) => s.id === selectedDetail.id);
+      if (!skill) return null;
+      const pack =
+        (catalogData?.packs ?? []).find((p) => p.repo.toLowerCase() === skill.repo.toLowerCase()) ??
+        null;
+      const advisory = skill.revocationAdvisoryId
+        ? advisories.find((a) => a.advisoryId === skill.revocationAdvisoryId) ?? null
+        : null;
+      return { kind: "skill", skill, pack, advisory };
+    }
+    if (selectedDetail.kind === "pack") {
+      const pack = (catalogData?.packs ?? []).find(
+        (p) => p.repo.toLowerCase() === selectedDetail.repo.toLowerCase(),
+      );
+      if (!pack) return null;
+      const skills = (catalogData?.skills ?? []).filter(
+        (s) => s.repo.toLowerCase() === pack.repo.toLowerCase(),
+      );
+      const advisory = pack.revocationAdvisoryId
+        ? advisories.find((a) => a.advisoryId === pack.revocationAdvisoryId) ?? null
+        : null;
+      return { kind: "pack", pack, skills, advisory };
+    }
+    const plugin = samplePlugins.find((p) => p.id === selectedDetail.id);
+    if (!plugin) return null;
+    return { kind: "plugin", plugin, advisory: null };
+  }, [selectedDetail, catalogData, samplePlugins]);
 
   const fandomOptions = useMemo(() => {
     const set = new Set<string>();
@@ -336,7 +413,10 @@ export function MarketplaceScreen({
                   aria-controls={`marketplace-panel-${tab.id}`}
                   tabIndex={selected ? 0 : -1}
                   className={`plugins-tab${selected ? " is-active" : ""}`}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    setSelectedDetail(null);
+                    setActiveTab(tab.id);
+                  }}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
                 >
                   <Icon name={tab.icon} size={16} />
@@ -350,7 +430,23 @@ export function MarketplaceScreen({
 
       <div className="plugins-scroll">
         <div className="plugins-content">
-          {activeTab === "plugins" && (
+          {detailTarget ? (
+            <MarketplaceItemDetailView
+              target={detailTarget}
+              portalUrl={catalogData?.webPortalUrl ?? "https://mizproject.org"}
+              skipRemoteScouring={Boolean(catalogData?.skipRemoteScouring)}
+              inspectingKey={inspectingKey}
+              onBack={() => setSelectedDetail(null)}
+              onSelectSkill={(id) => setSelectedDetail({ kind: "skill", id })}
+              onSelectPack={(repo) => setSelectedDetail({ kind: "pack", repo })}
+              onInspectSkill={(skill) => void handleInspectSingleSkill(skill)}
+              onInspectPack={(repo, ownerId) => void handleInspectPack(repo, ownerId)}
+              onManagePlugins={() => onOpenPlugins("installed")}
+              onNotify={notify}
+            />
+          ) : (
+            <>
+              {activeTab === "plugins" && (
             <div
               id="marketplace-panel-plugins"
               role="tabpanel"
@@ -368,49 +464,117 @@ export function MarketplaceScreen({
                   <p className="plugins-security-banner__text">
                     Marketplace plugins are download-only <code>.er</code> scripts executed under{" "}
                     <code>#![forbid(unsafe_code)]</code> with explicit HTTPS domain quarantine and a 64 MB memory limit.
+                    Remote third-party plugin feeds are still coming soon; bundled catalog plugins can be inspected and discussed below.
                   </p>
                 </div>
               </div>
 
-              <div className="marketplace-coming-soon">
-                <div className="marketplace-coming-soon__icon" aria-hidden="true">
-                  <Icon name="storefront" size={32} />
+              {samplePluginsLoading ? (
+                <LoadingStateCard
+                  title="Loading plugin catalog..."
+                  detail="Fetching bundled .er plugin entries for inspection and discussion."
+                />
+              ) : samplePlugins.length === 0 ? (
+                <div className="marketplace-coming-soon">
+                  <div className="marketplace-coming-soon__icon" aria-hidden="true">
+                    <Icon name="storefront" size={32} />
+                  </div>
+                  <h2 className="marketplace-coming-soon__title">
+                    Online Plugin Marketplace: Coming soon
+                  </h2>
+                  <p className="marketplace-coming-soon__desc">
+                    Remote GitHub-verified plugin browsing and account-gated community reviews are still
+                    under construction. Configure your HTTPS repository URL or manage installed plugins right now.
+                  </p>
+                  <div className="marketplace-coming-soon__actions">
+                    <Button
+                      variant="primary"
+                      size="md"
+                      icon="science"
+                      onClick={() => onOpenPlugins("samples")}
+                    >
+                      Browse Bundled Samples
+                    </Button>
+                    <Button
+                      variant="tonal"
+                      size="md"
+                      icon="extension"
+                      onClick={() => onOpenPlugins("installed")}
+                    >
+                      Manage Installed Plugins
+                    </Button>
+                    <Button
+                      variant="text"
+                      size="md"
+                      icon="link"
+                      onClick={() => onOpenPlugins("security")}
+                    >
+                      Configure Repo URL
+                    </Button>
+                  </div>
                 </div>
-                <h2 className="marketplace-coming-soon__title">
-                  Online Plugin Marketplace: Coming soon
-                </h2>
-                <p className="marketplace-coming-soon__desc">
-                  Remote GitHub-verified plugin browsing and account-gated community reviews are still
-                  under construction. You can explore bundled <code>.er</code> samples, configure your
-                  HTTPS repository URL, or load local scripts right now in Plugins.
-                </p>
-                <div className="marketplace-coming-soon__actions">
-                  <Button
-                    variant="primary"
-                    size="md"
-                    icon="science"
-                    onClick={() => onOpenPlugins("samples")}
-                  >
-                    Browse Bundled Samples
-                  </Button>
-                  <Button
-                    variant="tonal"
-                    size="md"
-                    icon="extension"
-                    onClick={() => onOpenPlugins("installed")}
-                  >
-                    Manage Installed Plugins
-                  </Button>
-                  <Button
-                    variant="text"
-                    size="md"
-                    icon="link"
-                    onClick={() => onOpenPlugins("security")}
-                  >
-                    Configure Repo URL
-                  </Button>
+              ) : (
+                <div className="plugins-catalog-grid">
+                  {samplePlugins.map((plugin) => (
+                    <article key={plugin.id} className="plugin-card">
+                      <div className="plugin-card__header">
+                        <div className="plugin-card__title-wrap">
+                          <h2 className="plugin-card__name">
+                            <button
+                              type="button"
+                              className="plugin-card__name-btn"
+                              onClick={() => setSelectedDetail({ kind: "plugin", id: plugin.id })}
+                            >
+                              {plugin.name}
+                            </button>
+                          </h2>
+                          <div className="plugin-card__meta">
+                            <code className="plugin-card__version">v{plugin.version}</code>
+                            <span className="plugin-card__dot" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="plugin-card__author">{plugin.author}</span>
+                            <span className="plugin-status-pill">Sample Catalog</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <p className="plugin-card__description">{plugin.description}</p>
+
+                      <div className="plugin-card__scopes">
+                        {plugin.scopes.map((scope) => (
+                          <span key={scope.label} className={`plugin-scope-chip is-${scope.kind}`}>
+                            <Icon name={scope.kind === "network" ? "public" : "shield_lock"} size={13} />
+                            <span>{scope.label}</span>
+                          </span>
+                        ))}
+                      </div>
+
+                      <div className="plugin-card__footer">
+                        <span className="plugin-card__filename">{plugin.filename}</span>
+                        <div className="plugin-card__footer-actions">
+                          <Button
+                            variant="outlined"
+                            size="sm"
+                            icon="forum"
+                            onClick={() => setSelectedDetail({ kind: "plugin", id: plugin.id })}
+                          >
+                            Details &amp; Comments
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            icon="extension"
+                            onClick={() => onOpenPlugins("samples")}
+                          >
+                            Open in Plugins
+                          </Button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
                 </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -685,7 +849,15 @@ export function MarketplaceScreen({
                         <article key={skill.id} className="plugin-card">
                           <div className="plugin-card__header">
                             <div className="plugin-card__title-wrap">
-                              <h2 className="plugin-card__name">{skill.title}</h2>
+                              <h2 className="plugin-card__name">
+                                <button
+                                  type="button"
+                                  className="plugin-card__name-btn"
+                                  onClick={() => setSelectedDetail({ kind: "skill", id: skill.id })}
+                                >
+                                  {skill.title}
+                                </button>
+                              </h2>
                               <div className="plugin-card__meta">
                                 <code className="plugin-card__version">v{skill.version}</code>
                                 <span className="plugin-card__dot" aria-hidden="true">
@@ -739,6 +911,16 @@ export function MarketplaceScreen({
                                 {skill.revocationAdvisoryId ?? "Advisory"}:{" "}
                                 {skill.revocationReason ?? "Blocked globally."}
                               </span>
+                              {skill.revocationAdvisoryId && (
+                                <Button
+                                  variant="outlined"
+                                  size="sm"
+                                  icon="open_in_new"
+                                  onClick={() => openAdvisoryPage(skill.revocationAdvisoryId!)}
+                                >
+                                  View Advisory
+                                </Button>
+                              )}
                             </div>
                           )}
 
@@ -747,6 +929,14 @@ export function MarketplaceScreen({
                               sha256: {skill.sha256.slice(0, 12)}
                             </span>
                             <div className="plugin-card__footer-actions">
+                              <Button
+                                variant="outlined"
+                                size="sm"
+                                icon="forum"
+                                onClick={() => setSelectedDetail({ kind: "skill", id: skill.id })}
+                              >
+                                Details &amp; Comments
+                              </Button>
                               <Button
                                 variant="outlined"
                                 size="sm"
@@ -806,7 +996,15 @@ export function MarketplaceScreen({
                       <article key={pack.repo} className="plugin-card">
                         <div className="plugin-card__header">
                           <div className="plugin-card__title-wrap">
-                            <h2 className="plugin-card__name">{pack.repo}</h2>
+                            <h2 className="plugin-card__name">
+                              <button
+                                type="button"
+                                className="plugin-card__name-btn"
+                                onClick={() => setSelectedDetail({ kind: "pack", repo: pack.repo })}
+                              >
+                                {pack.repo}
+                              </button>
+                            </h2>
                             <div className="plugin-card__meta">
                               <code className="plugin-card__version">{pack.branch}</code>
                               <span className="plugin-card__dot" aria-hidden="true">
@@ -832,6 +1030,16 @@ export function MarketplaceScreen({
                               {pack.revocationAdvisoryId ?? "Advisory"}:{" "}
                               {pack.revocationReason ?? "Pack blocked globally."}
                             </span>
+                            {pack.revocationAdvisoryId && (
+                              <Button
+                                variant="outlined"
+                                size="sm"
+                                icon="open_in_new"
+                                onClick={() => openAdvisoryPage(pack.revocationAdvisoryId!)}
+                              >
+                                View Advisory
+                              </Button>
+                            )}
                           </div>
                         ) : pack.blockedSkillCount > 0 ? (
                           <div className="plugins-inline-banner is-warning" role="status">
@@ -847,6 +1055,14 @@ export function MarketplaceScreen({
                             Commit {pack.commitSha.slice(0, 7)}
                           </span>
                           <div className="plugin-card__footer-actions">
+                            <Button
+                              variant="outlined"
+                              size="sm"
+                              icon="forum"
+                              onClick={() => setSelectedDetail({ kind: "pack", repo: pack.repo })}
+                            >
+                              Details &amp; Comments
+                            </Button>
                             <Button
                               variant="outlined"
                               size="sm"
@@ -885,6 +1101,8 @@ export function MarketplaceScreen({
                 </div>
               )}
             </div>
+          )}
+            </>
           )}
         </div>
       </div>

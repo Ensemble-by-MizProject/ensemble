@@ -21,6 +21,9 @@ import type {
   HtmlLintResponseDto,
   InstalledSkillInfoDto,
   LoreWorkspaceDto,
+  MarketplaceCommentDto,
+  MarketplaceCommentsResponseDto,
+  MarketplaceCommentTargetType,
   MarketplaceRuntimeInfoDto,
   McpStatusDto,
   McpTestResultDto,
@@ -45,6 +48,7 @@ import type {
   ThemeStateDto,
   WorkspaceStateDto,
 } from "../types/ipc";
+import { validateAndSanitizeComment } from "./commentSanitize";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -376,6 +380,8 @@ const browserFallbackState: {
     pseuds: [],
   },
 };
+
+const browserCommentsMap = new Map<string, MarketplaceCommentDto[]>();
 
 function countWordsHtml(html: string): number {
   const plain = html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").trim();
@@ -1806,6 +1812,66 @@ export const api = {
       stagedInspection: null,
       revocationsSource: "none",
       errors: ["Update checks require the Ensemble desktop runtime."],
+    };
+  },
+
+  async fetchMarketplaceComments(
+    targetType: MarketplaceCommentTargetType,
+    targetId: string,
+  ): Promise<MarketplaceCommentsResponseDto> {
+    const cleanId = targetId.trim().toLowerCase();
+    if (isTauriRuntime()) {
+      return invoke("fetch_marketplace_comments", {
+        targetType,
+        targetId: cleanId,
+      });
+    }
+    const key = `${targetType}:${cleanId}`;
+    return {
+      comments: structuredClone(browserCommentsMap.get(key) ?? []),
+      portalUrl: "https://mizproject.org",
+      targetType,
+      targetId: cleanId,
+    };
+  },
+
+  async postMarketplaceComment(
+    targetType: MarketplaceCommentTargetType,
+    targetId: string,
+    author: string,
+    tag: string,
+    markdown: string,
+  ): Promise<MarketplaceCommentsResponseDto> {
+    const cleanId = targetId.trim().toLowerCase();
+    const checked = validateAndSanitizeComment({ author, tag, markdown });
+    if (!checked.ok) {
+      throw new Error(checked.error);
+    }
+    if (isTauriRuntime()) {
+      return invoke("post_marketplace_comment", {
+        targetType,
+        targetId: cleanId,
+        author: checked.author,
+        tag: checked.tag,
+        markdown: checked.markdown,
+      });
+    }
+    const key = `${targetType}:${cleanId}`;
+    const existing = browserCommentsMap.get(key) ?? [];
+    const nextComment: MarketplaceCommentDto = {
+      id: crypto.randomUUID(),
+      author: checked.author,
+      tag: checked.tag,
+      markdown: checked.markdown,
+      createdAt: new Date().toISOString(),
+    };
+    const nextList = [nextComment, ...existing];
+    browserCommentsMap.set(key, nextList);
+    return {
+      comments: structuredClone(nextList),
+      portalUrl: "https://mizproject.org",
+      targetType,
+      targetId: cleanId,
     };
   },
 
