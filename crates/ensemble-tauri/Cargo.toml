@@ -30,6 +30,7 @@ ensemble-html.workspace = true
 ensemble-theme.workspace = true
 ensemble-plugin-engine.workspace = true
 ensemble-net.workspace = true
+ensemble-account.workspace = true
 ensemble-mcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true

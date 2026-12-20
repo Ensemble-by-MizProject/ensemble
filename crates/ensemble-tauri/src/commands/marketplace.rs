@@ -11,10 +11,12 @@ use ensemble_mcp::{
 };
 use ensemble_net::{
     check_portal_health, fetch_feed_json, fetch_marketplace_comments as fetch_portal_comments,
-    fetch_repo_skills_zip_in_memory, fetch_single_skill_markdown, is_valid_comment_target_type,
-    normalize_comment_target_id, parse_skill_source_input,
-    post_marketplace_comment as post_portal_comment, probe_github_branch,
-    validate_and_sanitize_comment, FeedFetchResult, MarketplaceCommentDto,
+    fetch_repo_skills_zip_in_memory, fetch_sealed_bundle_manifest, fetch_single_skill_markdown,
+    is_valid_comment_target_type, normalize_comment_target_id, parse_skill_source_input,
+    post_marketplace_comment as post_portal_comment, probe_github_sealed_release,
+    probe_github_sealed_tag_for_commit, probe_github_specific_sealed_tag,
+    validate_and_sanitize_comment, verify_pack_against_sealed_manifest,
+    verify_single_skill_against_sealed_manifest, FeedFetchResult, MarketplaceCommentDto,
     MarketplaceEndpointsConfig, PortalHealthDto, SkillSourceTarget,
 };
 use serde::{Deserialize, Serialize};
@@ -59,6 +61,9 @@ pub struct EnrichedCatalogPackDto {
     pub owner: String,
     pub owner_id: u64,
     pub branch: String,
+    pub release_tag: Option<String>,
+    pub content_sha256: Option<String>,
+    pub ci_verdict: Option<String>,
     pub commit_sha: String,
     pub skill_count: usize,
     pub skill_ids: Vec<String>,
@@ -78,6 +83,9 @@ pub struct EnrichedCatalogSkillDto {
     pub owner_id: u64,
     pub repo: String,
     pub branch: String,
+    pub release_tag: Option<String>,
+    pub content_sha256: Option<String>,
+    pub ci_verdict: Option<String>,
     pub commit_sha: String,
     pub title: String,
     pub description: String,
@@ -157,6 +165,8 @@ pub struct RemoteSkillInspectionDto {
     pub repo: String,
     pub owner: String,
     pub branch: String,
+    pub release_tag: Option<String>,
+    pub ci_verdict: Option<String>,
     pub commit_sha: String,
     pub install_mode: String,
     pub skills: Vec<RemoteSkillCandidateDto>,
@@ -198,7 +208,7 @@ fn utc_now_rfc3339() -> String {
     Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-async fn sync_revocations_internal(
+pub(crate) async fn sync_revocations_internal(
     skills_root: &Path,
     cfg: &MarketplaceEndpointsConfig,
 ) -> (RevocationsDto, String, Option<String>) {
@@ -331,13 +341,14 @@ fn ensure_remote_scouring_allowed(cfg: &MarketplaceEndpointsConfig) -> AppResult
 }
 
 #[allow(clippy::too_many_arguments)]
-fn evaluate_candidate(
+pub(crate) fn evaluate_skill_candidate(
     skills_root: &Path,
     advisories: &[RevocationAdvisoryDto],
     owner: &str,
     owner_id: Option<u64>,
     full_repo: &str,
     branch: &str,
+    release_tag: Option<&str>,
     commit_sha: &str,
     install_mode: &str,
     slug: &str,
@@ -398,6 +409,7 @@ fn evaluate_candidate(
             repo: full_repo.to_string(),
             owner_id,
             branch: branch.to_string(),
+            release_tag: release_tag.map(str::to_string),
             commit_sha: commit_sha.to_string(),
             version,
             install_mode: install_mode.to_string(),
@@ -507,6 +519,9 @@ pub async fn fetch_skills_marketplace_catalog(
                     owner_id: s.owner_id,
                     repo: s.repo,
                     branch: s.branch,
+                    release_tag: s.release_tag,
+                    content_sha256: s.content_sha256,
+                    ci_verdict: s.ci_verdict,
                     commit_sha: s.commit_sha,
                     title: s.title,
                     description: s.description,
@@ -540,6 +555,9 @@ pub async fn fetch_skills_marketplace_catalog(
                     owner: p.owner,
                     owner_id: p.owner_id,
                     branch: p.branch,
+                    release_tag: p.release_tag,
+                    content_sha256: p.content_sha256,
+                    ci_verdict: p.ci_verdict,
                     commit_sha: p.commit_sha,
                     skill_count: p.skill_count,
                     skill_ids: p.skill_ids,
@@ -591,35 +609,51 @@ pub async fn inspect_community_skill_source(
     let mut staged_candidates = BTreeMap::new();
     let mut skill_dtos = Vec::new();
 
-    let (repo_target, branch_name, commit_sha, install_mode) = match target {
+    let (repo_target, branch_name, release_tag, ci_verdict, commit_sha, install_mode) = match target {
         SkillSourceTarget::SingleSkill {
             repo,
             slug,
             commit_sha,
+            release_tag,
             version_hint,
         } => {
-            let (branch, resolved_sha) = match commit_sha {
-                Some(sha) => ("pinned".to_string(), sha),
-                None => {
-                    let b = probe_github_branch(&repo.owner, &repo.repo)
+            let resolved = match (release_tag, commit_sha) {
+                (Some(tag), _) => probe_github_specific_sealed_tag(&repo.owner, &repo.repo, &tag)
+                    .await
+                    .map_err(AppError::Network)?,
+                (None, Some(sha)) => {
+                    probe_github_sealed_tag_for_commit(&repo.owner, &repo.repo, &sha)
                         .await
-                        .map_err(AppError::Network)?;
-                    (b.branch, b.commit_sha)
+                        .map_err(AppError::Network)?
                 }
+                (None, None) => probe_github_sealed_release(&repo.owner, &repo.repo)
+                    .await
+                    .map_err(AppError::Network)?,
             };
+            let manifest = fetch_sealed_bundle_manifest(
+                &repo.owner,
+                &repo.repo,
+                &resolved.tag,
+                Some(&resolved.commit_sha),
+            )
+            .await
+            .map_err(AppError::Validation)?;
             let fetched =
-                fetch_single_skill_markdown(&repo.owner, &repo.repo, &resolved_sha, &slug)
+                fetch_single_skill_markdown(&repo.owner, &repo.repo, &resolved.commit_sha, &slug)
                     .await
                     .map_err(AppError::Network)?;
+            verify_single_skill_against_sealed_manifest(&manifest, &fetched)
+                .map_err(AppError::Validation)?;
 
-            let (dto, staged) = evaluate_candidate(
+            let (dto, staged) = evaluate_skill_candidate(
                 &skills_root,
                 &advisories,
                 &repo.owner,
                 owner_id,
                 &repo.full_repo,
-                &branch,
-                &resolved_sha,
+                &resolved.tag,
+                Some(&resolved.tag),
+                &resolved.commit_sha,
                 "single",
                 &fetched.slug,
                 &fetched.markdown,
@@ -635,12 +669,27 @@ pub async fn inspect_community_skill_source(
                 staged_candidates.insert(fetched.slug.clone(), c);
             }
             skill_dtos.push(dto);
-            (repo, branch, resolved_sha, "single".to_string())
+            (
+                repo,
+                resolved.tag.clone(),
+                Some(resolved.tag),
+                Some(manifest.verdict),
+                resolved.commit_sha,
+                "single".to_string(),
+            )
         }
         SkillSourceTarget::Repo(repo) => {
-            let resolved = probe_github_branch(&repo.owner, &repo.repo)
+            let resolved = probe_github_sealed_release(&repo.owner, &repo.repo)
                 .await
                 .map_err(AppError::Network)?;
+            let manifest = fetch_sealed_bundle_manifest(
+                &repo.owner,
+                &repo.repo,
+                &resolved.tag,
+                Some(&resolved.commit_sha),
+            )
+            .await
+            .map_err(AppError::Validation)?;
             let extracted =
                 fetch_repo_skills_zip_in_memory(&repo.owner, &repo.repo, &resolved.commit_sha)
                     .await
@@ -651,14 +700,17 @@ pub async fn inspect_community_skill_source(
                     repo.full_repo
                 )));
             }
+            verify_pack_against_sealed_manifest(&manifest, &extracted.skills)
+                .map_err(AppError::Validation)?;
             for fetched in extracted.skills {
-                let (dto, staged) = evaluate_candidate(
+                let (dto, staged) = evaluate_skill_candidate(
                     &skills_root,
                     &advisories,
                     &repo.owner,
                     owner_id,
                     &repo.full_repo,
-                    &resolved.branch,
+                    &resolved.tag,
+                    Some(&resolved.tag),
                     &resolved.commit_sha,
                     "pack-selected",
                     &fetched.slug,
@@ -678,7 +730,9 @@ pub async fn inspect_community_skill_source(
             }
             (
                 repo,
-                resolved.branch,
+                resolved.tag.clone(),
+                Some(resolved.tag),
+                Some(manifest.verdict),
                 resolved.commit_sha,
                 "pack-selected".to_string(),
             )
@@ -696,6 +750,8 @@ pub async fn inspect_community_skill_source(
         repo: repo_target.full_repo,
         owner: repo_target.owner,
         branch: branch_name,
+        release_tag,
+        ci_verdict,
         commit_sha,
         install_mode,
         skills: skill_dtos,
@@ -726,6 +782,7 @@ pub fn install_staged_community_skills(
 
     let mut installed_slugs = Vec::new();
     let mut skipped_messages = Vec::new();
+    let mut uploaded_items: Vec<ensemble_account::SyncedSkillUploadItem> = Vec::new();
 
     for raw_slug in selected_slugs {
         let key = raw_slug.trim().to_ascii_lowercase();
@@ -736,6 +793,22 @@ pub fn install_staged_community_skills(
         match install_remote_skill_bytes(&skills_root, staged.local_dev, candidate, allow_overwrite)
         {
             Ok(outcome) if outcome.installed => {
+                let meta = parse_skill_metadata(&candidate.markdown, &candidate.slug);
+                uploaded_items.push(ensemble_account::SyncedSkillUploadItem {
+                    slug: candidate.slug.clone(),
+                    author: candidate.author.clone(),
+                    owner_id: candidate.owner_id,
+                    repo: candidate.repo.clone(),
+                    branch: candidate.branch.clone(),
+                    commit_sha: candidate.commit_sha.clone(),
+                    version: candidate.version.clone(),
+                    sha256: outcome.report.sha256_hex.clone(),
+                    install_spec: format!(
+                        "{}@{}#{}",
+                        candidate.repo, candidate.commit_sha, candidate.slug
+                    ),
+                    title: meta.title,
+                });
                 installed_slugs.push(outcome.slug);
             }
             Ok(outcome) => {
@@ -759,6 +832,27 @@ pub fn install_staged_community_skills(
 
     if !installed_slugs.is_empty() {
         *state.staged_remote_skills.lock() = None;
+        let dev_flag = cfg.dev_override_active || cfg.web_overridden;
+        if let Some(session) = ensemble_account::load_account_session(dev_flag) {
+            let portal_url = cfg.web_portal_url.clone();
+            let device = format!("Ensemble Desktop 1.3.0 ({})", std::env::consts::OS);
+            tauri::async_runtime::spawn(async move {
+                if let Ok(client) =
+                    ensemble_account::MizProjectAccountClient::new(&portal_url, dev_flag)
+                {
+                    if let Ok(mut active) = client.ensure_valid_session(&session, dev_flag).await {
+                        if let Ok(sync) = client
+                            .record_downloaded_skills(&active.access_token, &uploaded_items, &device)
+                            .await
+                        {
+                            active.skill_sync_mode = sync.sync_mode;
+                            active.cached_skills = sync.skills;
+                            let _ = ensemble_account::save_account_session(dev_flag, &active);
+                        }
+                    }
+                }
+            });
+        }
     }
 
     let skills = list_available_skills_with_revocations(&skills_root, cfg.dev_override_active);
@@ -795,13 +889,13 @@ pub async fn check_community_skill_updates(
     let mut errors = Vec::new();
     let mut staged_candidates = BTreeMap::new();
     let mut staged_dtos = Vec::new();
-    let mut staged_header: Option<(String, String, String, String)> = None;
+    let mut staged_header: Option<(String, String, String, Option<String>, String)> = None;
 
     for (repo, entries) in by_repo {
         let Some((owner, repo_name)) = repo.split_once('/') else {
             continue;
         };
-        let resolved = match probe_github_branch(owner, repo_name).await {
+        let resolved = match probe_github_sealed_release(owner, repo_name).await {
             Ok(b) => b,
             Err(err) => {
                 errors.push(format!("{}: {}", repo, err));
@@ -809,9 +903,16 @@ pub async fn check_community_skill_updates(
             }
         };
 
+        let mut repo_manifest: Option<ensemble_net::SealedBundleManifest> = None;
+
         for (key, prov) in entries {
             let slug = key.split('/').nth(1).unwrap_or(&key).to_string();
-            if resolved.commit_sha.eq_ignore_ascii_case(&prov.commit_sha) {
+            let same_commit = resolved.commit_sha.eq_ignore_ascii_case(&prov.commit_sha);
+            let same_tag = prov
+                .release_tag
+                .as_deref()
+                .is_some_and(|t| t == resolved.tag);
+            if same_commit && same_tag {
                 items.push(CommunitySkillUpdateItemDto {
                     key,
                     repo: repo.clone(),
@@ -827,6 +928,26 @@ pub async fn check_community_skill_updates(
                 continue;
             }
 
+            if repo_manifest.is_none() {
+                match fetch_sealed_bundle_manifest(
+                    owner,
+                    repo_name,
+                    &resolved.tag,
+                    Some(&resolved.commit_sha),
+                )
+                .await
+                {
+                    Ok(m) => repo_manifest = Some(m),
+                    Err(err) => {
+                        errors.push(format!("{}: {}", repo, err));
+                        break;
+                    }
+                }
+            }
+            let Some(manifest) = repo_manifest.as_ref() else {
+                continue;
+            };
+
             let fetched =
                 match fetch_single_skill_markdown(owner, repo_name, &resolved.commit_sha, &slug)
                     .await
@@ -837,14 +958,19 @@ pub async fn check_community_skill_updates(
                         continue;
                     }
                 };
+            if let Err(err) = verify_single_skill_against_sealed_manifest(manifest, &fetched) {
+                errors.push(format!("{}/{}: {}", repo, slug, err));
+                continue;
+            }
 
-            let (dto, staged) = evaluate_candidate(
+            let (dto, staged) = evaluate_skill_candidate(
                 &skills_root,
                 &advisories,
                 owner,
                 prov.owner_id,
                 &repo,
-                &resolved.branch,
+                &resolved.tag,
+                Some(&resolved.tag),
                 &resolved.commit_sha,
                 &prov.install_mode,
                 &slug,
@@ -888,7 +1014,8 @@ pub async fn check_community_skill_updates(
                 staged_header = Some((
                     repo.clone(),
                     owner.to_string(),
-                    resolved.branch.clone(),
+                    resolved.tag.clone(),
+                    Some(manifest.verdict.clone()),
                     resolved.commit_sha.clone(),
                 ));
             }
@@ -896,7 +1023,7 @@ pub async fn check_community_skill_updates(
         }
     }
 
-    let staged_inspection = staged_header.map(|(repo, owner, branch, commit_sha)| {
+    let staged_inspection = staged_header.map(|(repo, owner, release_tag, ci_verdict, commit_sha)| {
         let inspection_id = Uuid::new_v4().to_string();
         *state.staged_remote_skills.lock() = Some(StagedRemoteSkillInspection {
             inspection_id: inspection_id.clone(),
@@ -907,7 +1034,9 @@ pub async fn check_community_skill_updates(
             inspection_id,
             repo,
             owner,
-            branch,
+            branch: release_tag.clone(),
+            release_tag: Some(release_tag),
+            ci_verdict,
             commit_sha,
             install_mode: "single".to_string(),
             skills: staged_dtos,
@@ -962,7 +1091,7 @@ pub async fn post_marketplace_comment(
     target_type: String,
     target_id: String,
     author: String,
-    tag: String,
+    _tag: String,
     markdown: String,
 ) -> AppResult<MarketplaceCommentsResponseDto> {
     let clean_type = target_type.trim().to_ascii_lowercase();
@@ -971,22 +1100,55 @@ pub async fn post_marketplace_comment(
     }
     let clean_id = normalize_comment_target_id(&target_id)
         .ok_or_else(|| AppError::Validation("Invalid comment target ID.".to_string()))?;
-    let clean = validate_and_sanitize_comment(&author, &tag, &markdown)
-        .map_err(AppError::Validation)?;
 
     let cfg = MarketplaceEndpointsConfig::from_env();
     let allow_loopback = cfg.dev_override_active || cfg.web_overridden;
-    let comments = post_portal_comment(
-        &cfg.web_portal_url,
-        &clean_type,
-        &clean_id,
-        &clean.author,
-        &clean.tag,
-        &clean.markdown,
-        allow_loopback,
-    )
-    .await
-    .map_err(AppError::Network)?;
+
+    let comments = if let Some(stored) = ensemble_account::load_account_session(allow_loopback) {
+        let client =
+            ensemble_account::MizProjectAccountClient::new(&cfg.web_portal_url, allow_loopback)
+                .map_err(|e| AppError::Auth(e.to_string()))?;
+        let active = client
+            .ensure_valid_session(&stored, allow_loopback)
+            .await
+            .map_err(|_| {
+                AppError::Auth(
+                    "Your MizProject Account session expired. Please sign in again.".to_string(),
+                )
+            })?;
+        let locked_author = if active.user.display_name.trim().is_empty() {
+            active.user.username.as_str()
+        } else {
+            active.user.display_name.as_str()
+        };
+        let clean = validate_and_sanitize_comment(locked_author, "", &markdown)
+            .map_err(AppError::Validation)?;
+        client
+            .post_authenticated_comment(
+                &active.access_token,
+                &clean_type,
+                &clean_id,
+                &clean.author,
+                "",
+                &clean.markdown,
+            )
+            .await
+            .map_err(|e| AppError::Network(e.to_string()))?
+    } else {
+        let clean = validate_and_sanitize_comment(&author, "", &markdown)
+            .map_err(AppError::Validation)?;
+        post_portal_comment(
+            &cfg.web_portal_url,
+            &clean_type,
+            &clean_id,
+            &clean.author,
+            "",
+            &clean.markdown,
+            allow_loopback,
+        )
+        .await
+        .map_err(AppError::Network)?
+    };
 
     Ok(MarketplaceCommentsResponseDto {
         comments,

@@ -33,7 +33,8 @@ Neither Cloudflare Pages nor Vercel rebuilds when `catalog.json` or `revocations
 3. **Individual `SKILL.md` Downloads (Direct from GitHub, Never Proxied):**
    - `https://raw.githubusercontent.com/{owner}/{repo}/{commit_sha}/{slug}/SKILL.md`
 4. **Full Repo Pack Inspections (Direct from GitHub, Sealed In Memory):**
-   - Branch probe: `https://github.com/{owner}/{repo}.git/info/refs?service=git-upload-pack` (`main` XOR `origin`)
+   - Sealed tag probe: `https://github.com/{owner}/{repo}.git/info/refs?service=git-upload-pack` (`refs/tags/vMAJOR.MINOR.PATCH-YYYYMMDD.<12hex>`)
+   - Sealed CI manifest: `https://github.com/{owner}/{repo}/releases/download/{releaseTag}/bundle-manifest.json`
    - Pinned archive: `https://codeload.github.com/{owner}/{repo}/zip/{commit_sha}`
 
 ---
@@ -112,7 +113,7 @@ Single static index storing both **`packs[]`** (collection summaries) and flat *
 ```
 
 ### Field Guarantees
-- Every entry in `skills[]` has passed `main` XOR `origin`, strict SemVer `version` parsing, `validate_skill_markdown`, `prompt_guard::detect_suspicious_directives`, and cross-filtering against `revocations.json`.
+- Every entry in `skills[]` is backed by an immutable `ensemble-ci-checks` sealed release tag (`releaseTag`, `contentSha256`, `ciVerdict`), strict SemVer `version` parsing, `validate_skill_markdown`, `prompt_guard::detect_suspicious_directives`, and cross-filtering against `revocations.json`. Legacy `branch` remains optional for backward compatibility.
 - `installSpec` works immediately via copy/paste inside Ensemble desktop even if OS protocol handlers (`ensemble://`) are unavailable (for example, portable Linux AppImages).
 - `deepLink` must never auto-install; Ensemble always fetches directly from GitHub, verifies `sha256`, re-runs both static audit passes locally, and opens `SkillSecurityReviewModal` for explicit user approval.
 
@@ -211,8 +212,9 @@ Both files are written atomically with `0600` permissions (Unix) or owner-only D
    - Fetch `revocations.json` from `Mizumo-prjkt/ensemble-vulnerability-reports`.
    - For each approved entry in `repos.json`:
      - Verify numeric `ownerId` still matches the repository owner.
-     - Probe `info/refs?service=git-upload-pack` enforcing `main` XOR `origin`.
-     - Download pinned `codeload` ZIP in bounded memory.
+     - Probe `info/refs?service=git-upload-pack` for the latest sealed `ensemble-ci-checks` release tag (`refs/tags/vMAJOR.MINOR.PATCH-YYYYMMDD.<12hex>`), ignoring mutable branches.
+     - Download and verify `bundle-manifest.json` from that GitHub Release (`verdict` in `PASS`/`WARN`, matching `commitSha` and `contentSha256`).
+     - Download pinned `codeload` ZIP in bounded memory and verify every skill's SHA-256 against the manifest.
      - Validate strict SemVer `version`, `validate_skill_slug`, and run Ensemble's `skill-scanner` binary (`validate_skill_markdown` + `prompt_guard`).
      - Exclude any skill/commit/repo/owner matched by `revocations.json`.
    - Emit `catalog.json` and commit **only if bytes changed** (avoids churn and unnecessary history).

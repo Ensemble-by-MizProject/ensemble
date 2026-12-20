@@ -370,6 +370,14 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::marketplace::fetch_marketplace_comments",
         "commands::marketplace::post_marketplace_comment",
         "commands::marketplace::open_marketplace_portal_url",
+        // MizProject Account OAuth & downloaded-skills sync
+        "commands::account::account_get_status",
+        "commands::account::account_begin_oauth_sign_in",
+        "commands::account::account_sign_out",
+        "commands::account::account_refresh_sync",
+        "commands::account::account_update_skill_sync_mode",
+        "commands::account::account_remove_synced_skill",
+        "commands::account::account_sync_missing_skills",
         // Lore graph
         "commands::lore::get_lore_workspace",
         "commands::lore::add_lore_entity",

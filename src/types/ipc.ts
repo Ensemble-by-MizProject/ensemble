@@ -491,6 +491,9 @@ export interface EnrichedCatalogPackDto {
   owner: string;
   ownerId: number;
   branch: string;
+  releaseTag?: string | null;
+  contentSha256?: string | null;
+  ciVerdict?: string | null;
   commitSha: string;
   skillCount: number;
   skillIds: string[];
@@ -508,6 +511,9 @@ export interface EnrichedCatalogSkillDto {
   ownerId: number;
   repo: string;
   branch: string;
+  releaseTag?: string | null;
+  contentSha256?: string | null;
+  ciVerdict?: string | null;
   commitSha: string;
   title: string;
   description: string;
@@ -579,6 +585,8 @@ export interface RemoteSkillInspectionDto {
   repo: string;
   owner: string;
   branch: string;
+  releaseTag?: string | null;
+  ciVerdict?: string | null;
   commitSha: string;
   installMode: string;
   skills: RemoteSkillCandidateDto[];
@@ -625,6 +633,59 @@ export interface MarketplaceCommentsResponseDto {
   portalUrl: string;
   targetType: MarketplaceCommentTargetType;
   targetId: string;
+}
+
+export type SkillSyncMode = "manual" | "auto";
+
+export interface MizProjectUserDto {
+  userKey: string;
+  uidCode: string;
+  username: string;
+  handle: string;
+  displayName: string;
+  ao3Username: string;
+  emailVerified: boolean;
+  isDevSimulated: boolean;
+}
+
+export interface SyncedSkillRecordDto {
+  skillKey: string;
+  slug: string;
+  author: string;
+  ownerId: number | null;
+  repo: string;
+  branch: string;
+  releaseTag?: string | null;
+  contentSha256?: string | null;
+  ciVerdict?: string | null;
+  commitSha: string;
+  version: string;
+  sha256: string;
+  installSpec: string;
+  title: string;
+  deviceLabel: string;
+  downloadedAt: string;
+  updatedAt: string;
+}
+
+export interface MizProjectAccountStatusDto {
+  signedIn: boolean;
+  user: MizProjectUserDto | null;
+  portalUrl: string;
+  devOverrideActive: boolean;
+  skipRemoteScouring: boolean;
+  skillSyncMode: SkillSyncMode;
+  syncedSkills: SyncedSkillRecordDto[];
+  missingSkillsCount: number;
+  offlineWarning: string | null;
+}
+
+export interface AccountSkillSyncResultDto {
+  mode: SkillSyncMode;
+  autoInstalledSlugs: string[];
+  skippedMessages: string[];
+  stagedInspection: RemoteSkillInspectionDto | null;
+  status: MizProjectAccountStatusDto;
 }
 
 export interface LoreEntityDto {

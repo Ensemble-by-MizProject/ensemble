@@ -1,0 +1,24 @@
+[package]
+name = "ensemble-account"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Public OAuth 2.0 + PKCE client and downloaded-skills sync module for MizProject Account."
+
+[dependencies]
+ensemble-core.workspace = true
+ensemble-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+sha2.workspace = true
+base64.workspace = true
+rand.workspace = true
+subtle.workspace = true
+chrono.workspace = true
+url.workspace = true
+thiserror.workspace = true
+log.workspace = true

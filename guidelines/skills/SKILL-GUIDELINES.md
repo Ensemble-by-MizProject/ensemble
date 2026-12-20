@@ -100,7 +100,7 @@ To distribute custom skills through a public GitHub repository so Ensemble and `
 
 - **Repository URL Format:** Strictly `https://github.com/<owner>/<repo>` (public HTTPS only; no userinfo, custom port, query string, or fragment; trailing `/` or `.git` stripped; exact two path segments).
 - **Author Namespace Guard:** Normalize `<owner>` to lowercase, validate with `validate_skill_slug`, and reject reserved namespaces (`community`, `local`, `ensemble`, `bundled`, `system`, `official`).
-- **Redirect Allowlist:** HTTP clients must use a custom redirect policy allowing only HTTPS redirects to `github.com`, `codeload.github.com`, `raw.githubusercontent.com`, and `objects.githubusercontent.com` to prevent SSRF and open-redirect pivots.
+- **Redirect Allowlist:** HTTP clients must use a custom redirect policy allowing only HTTPS redirects to `github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com`, and `release-assets.githubusercontent.com` to prevent SSRF and open-redirect pivots.
 
 #### 6.2 Required Root Directory Layout & Strict SemVer
 
@@ -118,20 +118,20 @@ ROOT/
 - Every `SKILL.md` must declare a valid strict SemVer `version` and pass both static audit passes (`validate_skill_markdown` and `prompt_guard::detect_suspicious_directives`).
 - Extra non-Markdown files inside a skill folder are ignored and trigger a non-blocking warning in the review UI. Symlinks and scripts are rejected.
 
-#### 6.3 Zero-Quota Branch Discovery (`main` XOR `origin` Only)
+#### 6.3 Zero-Quota Sealed Release Tag Discovery (`ensemble-ci-checks` Truth Source)
 
-Ensemble avoids `api.github.com/repos/{owner}/{repo}/branches` (60 req/hr unauthenticated IP limit) and instead probes GitHub's Git Smart HTTP endpoint:
+Mutable branches (`main`, `origin`) can receive unexpected commits or payload drift after review. Ensemble avoids `api.github.com/repos/{owner}/{repo}/branches` (60 req/hr unauthenticated IP limit) and instead probes GitHub's Git Smart HTTP endpoint for immutable release tags sealed by `ensemble-ci-checks` (`Mizumo-prjkt/ensemble-skillchecks-ci`):
 
 ```text
 GET https://github.com/{owner}/{repo}.git/info/refs?service=git-upload-pack
 ```
 
 - Parses Git `pkt-line` framing (4-hex-digit lengths, `0000` flush packets, NUL-delimited capabilities) with zero `git` binary dependency.
-- Inspects only `refs/heads/main` and `refs/heads/origin` (all other branches such as `master`, `dev`, `beta`, or feature branches are ignored):
-  - **Both present:** Reject the entire repository immediately (`AMBIGUOUS_DUAL_BRANCH`).
-  - **Neither present:** Reject immediately (`NO_SUPPORTED_BRANCH`).
-  - **Exactly one present:** Capture `(branch_name, commit_sha)` (40-char hex SHA).
-- Conditional update checks compare the discovered `commit_sha` against the locally recorded `commitSha` before downloading any archive or file bytes.
+- Ignores branch refs (`refs/heads/*`) completely and reads only `refs/tags/v<MAJOR>.<MINOR>.<PATCH>-<YYYYMMDD>.<12-lowercase-hex>` (preferring peeled `^{}` commit SHAs for annotated tags):
+  - **No sealed tag present:** Reject the repository immediately (`NO_SEALED_RELEASE_TAG`).
+  - **Sealed tag found:** Select the latest valid `(major, minor, patch, YYYYMMDD, tag)` release (or resolve a requested exact tag or commit-matched sealed tag).
+- Before staging or installing any skill, Ensemble fetches `https://github.com/{owner}/{repo}/releases/download/{releaseTag}/bundle-manifest.json`, confirms `verdict` is `PASS` or `WARN`, verifies `versionId == releaseTag`, `commitSha`, `contentSha256`, and every `SKILL.md` SHA-256 digest against the manifest.
+- Conditional update checks compare the latest sealed `releaseTag` and `commit_sha` against the locally recorded provenance before downloading any archive or file bytes.
 
 #### 6.4 Single-Skill Breakdown Fast Path vs. Sealed In-Memory Pack Fetch
 

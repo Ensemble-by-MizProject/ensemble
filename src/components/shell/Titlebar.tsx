@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriRuntime } from "../../lib/tauri";
-import type { ThemePreference } from "../../types/ipc";
+import type { MizProjectAccountStatusDto, ThemePreference } from "../../types/ipc";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import type { PopoverMenuItem } from "../ui/PopoverMenu";
@@ -47,6 +47,12 @@ export interface TitlebarProps {
   onOpenSettings: () => void;
   onOpenHelp?: () => void;
   onReturnToWelcome?: () => void;
+  accountStatus?: MizProjectAccountStatusDto | null;
+  accountBusy?: boolean;
+  onAccountSignIn?: () => void;
+  onAccountSignOut?: () => void;
+  onAccountSyncSkills?: () => void;
+  onAccountOpenSettings?: () => void;
 }
 
 export function Titlebar({
@@ -85,6 +91,12 @@ export function Titlebar({
   onOpenSettings,
   onOpenHelp,
   onReturnToWelcome,
+  accountStatus,
+  accountBusy = false,
+  onAccountSignIn,
+  onAccountSignOut,
+  onAccountSyncSkills,
+  onAccountOpenSettings,
 }: TitlebarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
@@ -359,15 +371,22 @@ export function Titlebar({
         {rightExtra}
 
         <div className="titlebar__signin-anchor">
-          {/* TODO: Wire Ensemble account OAuth / GitHub sign-in when Marketplace backend launches */}
           <button
             ref={signInBtnRef}
             type="button"
             className={`titlebar__signin-btn${signInOpen ? " is-open" : ""}`}
-            aria-label="Sign in (Coming soon)"
+            aria-label={
+              accountStatus?.signedIn && accountStatus.user
+                ? `MizProject Account (${accountStatus.user.handle})`
+                : "Sign in to MizProject Account"
+            }
             aria-haspopup="dialog"
             aria-expanded={signInOpen}
-            title="Sign In (Coming soon)"
+            title={
+              accountStatus?.signedIn && accountStatus.user
+                ? `${accountStatus.user.displayName} (${accountStatus.user.handle})`
+                : "Sign in with MizProject Account"
+            }
             onClick={() => {
               setMenuOpen(false);
               setThemeOpen(false);
@@ -375,7 +394,11 @@ export function Titlebar({
             }}
           >
             <Icon name="account_circle" size={16} />
-            <span className="titlebar__signin-label">Sign In</span>
+            <span className="titlebar__signin-label">
+              {accountStatus?.signedIn && accountStatus.user
+                ? accountStatus.user.handle
+                : "Sign In"}
+            </span>
           </button>
 
           {signInOpen && (
@@ -383,45 +406,136 @@ export function Titlebar({
               ref={signInPopoverRef}
               className="titlebar-signin-popover"
               role="dialog"
-              aria-label="Ensemble Account"
+              aria-label="MizProject Account"
             >
               <div className="titlebar-signin-popover__header">
                 <div className="titlebar-signin-popover__title-group">
                   <Icon name="account_circle" size={18} />
-                  <span className="titlebar-signin-popover__title">Ensemble Account</span>
+                  <span className="titlebar-signin-popover__title">MizProject Account</span>
                 </div>
-                <span className="titlebar-signin-popover__badge">Coming soon</span>
-              </div>
-              <p className="titlebar-signin-popover__body">
-                Account sign-in is coming soon. Drafting, sandboxed plugins, and bundled offline
-                skills work locally without an account. Signing in will later enable Marketplace
-                reviews and replies.
-              </p>
-              <div className="titlebar-signin-popover__actions">
-                {onOpenMarketplace && (
-                  <Button
-                    variant="tonal"
-                    size="sm"
-                    icon="storefront"
-                    onClick={() => {
-                      setSignInOpen(false);
-                      onOpenMarketplace();
-                    }}
-                  >
-                    Open Marketplace
-                  </Button>
+                {accountStatus?.signedIn && accountStatus.user ? (
+                  <span className="titlebar-signin-popover__badge">
+                    {accountStatus.user.isDevSimulated ? "Dev Simulated" : "Connected"}
+                  </span>
+                ) : (
+                  <span className="titlebar-signin-popover__badge">OAuth + PKCE</span>
                 )}
-                <Button
-                  variant="text"
-                  size="sm"
-                  onClick={() => {
-                    setSignInOpen(false);
-                    signInBtnRef.current?.focus();
-                  }}
-                >
-                  Close
-                </Button>
               </div>
+
+              {accountStatus?.signedIn && accountStatus.user ? (
+                <>
+                  <div className="titlebar-signin-popover__body">
+                    <strong>{accountStatus.user.displayName}</strong>
+                    <br />
+                    <code>{accountStatus.user.handle}</code> · {accountStatus.user.uidCode}
+                    <br />
+                    Synced skills: {accountStatus.syncedSkills.length} (
+                    {accountStatus.skillSyncMode === "auto" ? "Auto re-download" : "Manual re-download"})
+                    {accountStatus.missingSkillsCount > 0 && (
+                      <>
+                        <br />
+                        {accountStatus.missingSkillsCount} saved skill(s) not installed locally.
+                      </>
+                    )}
+                    {accountStatus.offlineWarning && (
+                      <>
+                        <br />
+                        Offline mode: {accountStatus.offlineWarning}
+                      </>
+                    )}
+                  </div>
+                  <div className="titlebar-signin-popover__actions" style={{ flexWrap: "wrap" }}>
+                    {onAccountSyncSkills && (
+                      <Button
+                        variant="tonal"
+                        size="sm"
+                        icon="sync"
+                        disabled={accountBusy}
+                        onClick={() => {
+                          onAccountSyncSkills();
+                        }}
+                      >
+                        {accountStatus.missingSkillsCount > 0
+                          ? `Sync Missing (${accountStatus.missingSkillsCount})`
+                          : "Sync Skills"}
+                      </Button>
+                    )}
+                    {onAccountOpenSettings && (
+                      <Button
+                        variant="outlined"
+                        size="sm"
+                        icon="open_in_new"
+                        onClick={() => {
+                          setSignInOpen(false);
+                          onAccountOpenSettings();
+                        }}
+                      >
+                        Settings
+                      </Button>
+                    )}
+                    {onAccountSignOut && (
+                      <Button
+                        variant="text"
+                        size="sm"
+                        icon="logout"
+                        disabled={accountBusy}
+                        onClick={() => {
+                          setSignInOpen(false);
+                          onAccountSignOut();
+                        }}
+                      >
+                        Sign Out
+                      </Button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="titlebar-signin-popover__body">
+                    Sign in via browser OAuth 2.0 + PKCE to post attributed Marketplace comments and
+                    sync downloaded skills across sessions. Drafting, plugins, and offline skills
+                    still work locally without an account.
+                  </p>
+                  <div className="titlebar-signin-popover__actions" style={{ flexWrap: "wrap" }}>
+                    {onAccountSignIn && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon="login"
+                        disabled={accountBusy}
+                        onClick={() => {
+                          onAccountSignIn();
+                        }}
+                      >
+                        {accountBusy ? "Waiting for browser..." : "Sign in with MizProject"}
+                      </Button>
+                    )}
+                    {onOpenMarketplace && (
+                      <Button
+                        variant="tonal"
+                        size="sm"
+                        icon="storefront"
+                        onClick={() => {
+                          setSignInOpen(false);
+                          onOpenMarketplace();
+                        }}
+                      >
+                        Marketplace
+                      </Button>
+                    )}
+                    <Button
+                      variant="text"
+                      size="sm"
+                      onClick={() => {
+                        setSignInOpen(false);
+                        signInBtnRef.current?.focus();
+                      }}
+                    >
+                      Close
+                    </Button>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

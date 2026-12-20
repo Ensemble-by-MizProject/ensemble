@@ -6,6 +6,7 @@ import {
 } from "@tauri-apps/plugin-clipboard-manager";
 import type {
   AboutInfoDto,
+  AccountSkillSyncResultDto,
   AgentActivityDto,
   Ao3AuthStatusDto,
   Ao3HtmlPreviewDto,
@@ -27,6 +28,7 @@ import type {
   MarketplaceRuntimeInfoDto,
   McpStatusDto,
   McpTestResultDto,
+  MizProjectAccountStatusDto,
   PendingApprovalRequestDto,
   PluginExecutionResultDto,
   PluginInfoDto,
@@ -42,6 +44,7 @@ import type {
   SkillImportResultDto,
   SkillsMarketplaceCatalogDto,
   SkillSecurityReportDto,
+  SkillSyncMode,
   SnapshotDiffDto,
   SnapshotSummaryDto,
   TaskManagerTelemetryDto,
@@ -382,6 +385,22 @@ const browserFallbackState: {
 };
 
 const browserCommentsMap = new Map<string, MarketplaceCommentDto[]>();
+
+const browserAccountState: {
+  status: MizProjectAccountStatusDto;
+} = {
+  status: {
+    signedIn: false,
+    user: null,
+    portalUrl: "https://mizproject.org",
+    devOverrideActive: false,
+    skipRemoteScouring: false,
+    skillSyncMode: "manual",
+    syncedSkills: [],
+    missingSkillsCount: 0,
+    offlineWarning: null,
+  },
+};
 
 function countWordsHtml(html: string): number {
   const plain = html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").trim();
@@ -1880,6 +1899,76 @@ export const api = {
     window.open(`https://mizproject.org${path}`, "_blank", "noopener,noreferrer");
   },
 
+  async accountGetStatus(): Promise<MizProjectAccountStatusDto> {
+    if (isTauriRuntime()) return invoke("account_get_status");
+    return structuredClone(browserAccountState.status);
+  },
+
+  async accountBeginOAuthSignIn(): Promise<MizProjectAccountStatusDto> {
+    if (isTauriRuntime()) return invoke("account_begin_oauth_sign_in");
+    browserAccountState.status = {
+      ...browserAccountState.status,
+      signedIn: true,
+      user: {
+        userKey: "dev:preview_writer",
+        uidCode: "MIZ-DEV",
+        username: "preview_writer",
+        handle: "@preview_writer",
+        displayName: "Preview Writer",
+        ao3Username: "",
+        emailVerified: true,
+        isDevSimulated: true,
+      },
+    };
+    return structuredClone(browserAccountState.status);
+  },
+
+  async accountSignOut(): Promise<MizProjectAccountStatusDto> {
+    if (isTauriRuntime()) return invoke("account_sign_out");
+    browserAccountState.status = {
+      ...browserAccountState.status,
+      signedIn: false,
+      user: null,
+      syncedSkills: [],
+      missingSkillsCount: 0,
+    };
+    return structuredClone(browserAccountState.status);
+  },
+
+  async accountRefreshSync(): Promise<MizProjectAccountStatusDto> {
+    if (isTauriRuntime()) return invoke("account_refresh_sync");
+    return structuredClone(browserAccountState.status);
+  },
+
+  async accountUpdateSkillSyncMode(mode: SkillSyncMode): Promise<MizProjectAccountStatusDto> {
+    if (isTauriRuntime()) return invoke("account_update_skill_sync_mode", { mode });
+    browserAccountState.status = {
+      ...browserAccountState.status,
+      skillSyncMode: mode,
+    };
+    return structuredClone(browserAccountState.status);
+  },
+
+  async accountRemoveSyncedSkill(skillKey: string): Promise<MizProjectAccountStatusDto> {
+    if (isTauriRuntime()) return invoke("account_remove_synced_skill", { skillKey });
+    browserAccountState.status = {
+      ...browserAccountState.status,
+      syncedSkills: browserAccountState.status.syncedSkills.filter((s) => s.skillKey !== skillKey),
+    };
+    return structuredClone(browserAccountState.status);
+  },
+
+  async accountSyncMissingSkills(autoInstall: boolean): Promise<AccountSkillSyncResultDto> {
+    if (isTauriRuntime()) return invoke("account_sync_missing_skills", { autoInstall });
+    return {
+      mode: browserAccountState.status.skillSyncMode,
+      autoInstalledSlugs: [],
+      skippedMessages: [],
+      stagedInspection: null,
+      status: structuredClone(browserAccountState.status),
+    };
+  },
+
   async listAgentActivity(): Promise<AgentActivityDto[]> {
     if (isTauriRuntime()) return invoke("list_agent_activity");
     return [];
@@ -2307,6 +2396,15 @@ export const api = {
 
   async onMcpApprovalResolved(cb: (requestId: string) => void): Promise<UnlistenFn> {
     if (isTauriRuntime()) return listen<string>("mcp-approval-resolved", (e) => cb(e.payload));
+    return () => {};
+  },
+
+  async onAccountStatusChanged(
+    cb: (status: MizProjectAccountStatusDto) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<MizProjectAccountStatusDto>("account-status-changed", (e) => cb(e.payload));
+    }
     return () => {};
   },
 };

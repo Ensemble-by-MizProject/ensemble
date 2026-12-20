@@ -71,7 +71,7 @@ export function RemoteSkillReviewModal({
       title="Review Community Skills Before Install"
       subtitle={
         inspection
-          ? `${inspection.repo} (${inspection.branch} @ ${inspection.commitSha.slice(0, 7)})`
+          ? `${inspection.repo} (${inspection.releaseTag || inspection.branch} @ ${inspection.commitSha.slice(0, 7)})`
           : "Inspecting fetched Markdown skills in memory"
       }
       icon="verified_user"
@@ -114,8 +114,8 @@ export function RemoteSkillReviewModal({
               <span>{inspection.repo}</span>
             </span>
             <span className="plugin-telemetry-chip">
-              <Icon name="account_tree" size={14} />
-              <span>{inspection.branch}</span>
+              <Icon name="verified" size={14} />
+              <span>{inspection.releaseTag || inspection.branch}</span>
             </span>
             <span className="plugin-telemetry-chip">
               <Icon name="commit" size={14} />

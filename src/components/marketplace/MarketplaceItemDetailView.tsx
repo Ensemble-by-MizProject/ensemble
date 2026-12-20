@@ -3,7 +3,6 @@ import {
   COMMENT_AUTHOR_MAX_LENGTH,
   COMMENT_AUTHOR_MIN_LENGTH,
   COMMENT_MAX_LENGTH,
-  COMMENT_TAG_MAX_LENGTH,
   sanitizeSingleLineText,
   tokenizeSafeCommentLines,
   validateAndSanitizeComment,
@@ -14,6 +13,7 @@ import type {
   EnrichedCatalogSkillDto,
   MarketplaceCommentDto,
   MarketplaceCommentTargetType,
+  MizProjectAccountStatusDto,
   RevocationAdvisoryDto,
   SamplePluginCatalogItemDto,
 } from "../../types/ipc";
@@ -53,6 +53,7 @@ export interface MarketplaceItemDetailViewProps {
   onInspectPack: (repo: string, ownerId: number) => void;
   onManagePlugins: () => void;
   onNotify: (message: string, tone?: "info" | "success" | "warning" | "danger") => void;
+  accountStatus?: MizProjectAccountStatusDto | null;
 }
 
 function formatByteSize(bytes: number): string {
@@ -134,9 +135,9 @@ export function MarketplaceItemDetailView({
   onInspectPack,
   onManagePlugins,
   onNotify,
+  accountStatus,
 }: MarketplaceItemDetailViewProps) {
   const authorInputId = useId();
-  const tagInputId = useId();
   const bodyInputId = useId();
 
   const { targetType, targetId, portalPath } = buildCommentTarget(target);
@@ -147,10 +148,15 @@ export function MarketplaceItemDetailView({
   const [effectivePortalUrl, setEffectivePortalUrl] = useState(portalUrl);
 
   const [author, setAuthor] = useState("");
-  const [tag, setTag] = useState("");
   const [body, setBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const isSignedIn = Boolean(accountStatus?.signedIn && accountStatus.user);
+  const lockedAuthor =
+    isSignedIn && accountStatus?.user
+      ? accountStatus.user.displayName || accountStatus.user.username
+      : "";
 
   const advisoryId =
     target.kind === "skill"
@@ -222,14 +228,8 @@ export function MarketplaceItemDetailView({
     setFormError(null);
 
     const checked = validateAndSanitizeComment({
-      author,
-      tag:
-        tag.trim() ||
-        (target.kind === "skill"
-          ? `v${target.skill.version}`
-          : target.kind === "plugin"
-            ? `v${target.plugin.version}`
-            : target.pack.branch),
+      author: isSignedIn ? lockedAuthor : author,
+      tag: "",
       markdown: body,
       maxLength: COMMENT_MAX_LENGTH,
     });
@@ -245,7 +245,7 @@ export function MarketplaceItemDetailView({
         targetType,
         targetId,
         checked.author,
-        checked.tag,
+        "",
         checked.markdown,
       );
       setComments(res.comments);
@@ -339,7 +339,7 @@ export function MarketplaceItemDetailView({
               <code className="plugin-card__version">v{target.plugin.version}</code>
             )}
             {target.kind === "pack" && (
-              <code className="plugin-card__version">{target.pack.branch}</code>
+              <code className="plugin-card__version">{target.pack.releaseTag || target.pack.branch}</code>
             )}
             {isRevoked ? (
               <span className="plugin-status-pill is-danger">
@@ -367,7 +367,7 @@ export function MarketplaceItemDetailView({
             {target.kind === "skill"
               ? target.skill.description
               : target.kind === "pack"
-                ? `GitHub skill repository containing ${target.pack.skillCount} indexed skill(s) on branch ${target.pack.branch}.`
+                ? `GitHub skill repository containing ${target.pack.skillCount} indexed skill(s) sealed at ${target.pack.releaseTag || target.pack.branch}.`
                 : target.plugin.description}
           </p>
         </div>
@@ -458,7 +458,7 @@ export function MarketplaceItemDetailView({
             <article className="marketplace-detail__card">
               <div className="marketplace-detail__card-head">
                 <h3 className="marketplace-detail__card-title">Provenance &amp; Verification</h3>
-                <code className="plugin-card__version">{target.skill.branch}</code>
+                <code className="plugin-card__version">{target.skill.releaseTag || target.skill.branch}</code>
               </div>
 
               <dl className="marketplace-detail__spec-list">
@@ -553,9 +553,9 @@ export function MarketplaceItemDetailView({
                     </dd>
                   </div>
                   <div>
-                    <dt>Branch</dt>
+                    <dt>Sealed Release Tag</dt>
                     <dd>
-                      <code>{target.pack.branch}</code>
+                      <code>{target.pack.releaseTag || target.pack.branch}</code>
                     </dd>
                   </div>
                   <div>
@@ -722,7 +722,11 @@ export function MarketplaceItemDetailView({
               </div>
             ) : (
               <form className="marketplace-comment-form" onSubmit={(e) => void handleSubmit(e)}>
-                <div className="marketplace-comment-form__row">
+                {isSignedIn && accountStatus?.user ? (
+                  <p className="marketplace-detail__muted" role="status">
+                    Signed in as <strong>{lockedAuthor}</strong> (<code>{accountStatus.user.handle}</code>, MizProject Account)
+                  </p>
+                ) : (
                   <div className="marketplace-comment-field">
                     <label htmlFor={authorInputId}>Handle / Display Name</label>
                     <input
@@ -737,25 +741,7 @@ export function MarketplaceItemDetailView({
                       onChange={(e) => setAuthor(e.target.value)}
                     />
                   </div>
-                  <div className="marketplace-comment-field">
-                    <label htmlFor={tagInputId}>Version / Context Tag (optional)</label>
-                    <input
-                      id={tagInputId}
-                      type="text"
-                      className="marketplace-comment-input"
-                      placeholder={
-                        target.kind === "skill"
-                          ? `e.g. v${target.skill.version}`
-                          : target.kind === "plugin"
-                            ? `e.g. v${target.plugin.version}`
-                            : "e.g. Ensemble Desktop"
-                      }
-                      value={tag}
-                      maxLength={COMMENT_TAG_MAX_LENGTH}
-                      onChange={(e) => setTag(e.target.value)}
-                    />
-                  </div>
-                </div>
+                )}
 
                 <div className="marketplace-comment-field">
                   <label htmlFor={bodyInputId}>Comment</label>
@@ -827,7 +813,6 @@ export function MarketplaceItemDetailView({
               ) : (
                 comments.map((comment) => {
                   const safeAuthor = sanitizeSingleLineText(comment.author, COMMENT_AUTHOR_MAX_LENGTH) || "Reader";
-                  const safeTag = sanitizeSingleLineText(comment.tag, COMMENT_TAG_MAX_LENGTH);
                   return (
                     <article key={comment.id} className="marketplace-comment-item">
                       <header className="marketplace-comment-item__head">
@@ -836,7 +821,6 @@ export function MarketplaceItemDetailView({
                             {safeAuthor.slice(0, 1).toUpperCase()}
                           </span>
                           <span className="marketplace-comment-item__author">{safeAuthor}</span>
-                          {safeTag && <span className="plugin-scope-chip is-ui">{safeTag}</span>}
                         </div>
                         <time className="marketplace-comment-item__time">
                           {formatUtcTimestamp(comment.createdAt)}

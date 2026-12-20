@@ -6,6 +6,7 @@ members = [
     "crates/ensemble-theme",
     "crates/ensemble-plugin-engine",
     "crates/ensemble-net",
+    "crates/ensemble-account",
     "crates/ensemble-mcp",
     "crates/ensemble-tauri",
 ]
@@ -62,6 +63,7 @@ ensemble-html = { path = "crates/ensemble-html" }
 ensemble-theme = { path = "crates/ensemble-theme" }
 ensemble-plugin-engine = { path = "crates/ensemble-plugin-engine" }
 ensemble-net = { path = "crates/ensemble-net" }
+ensemble-account = { path = "crates/ensemble-account" }
 ensemble-mcp = { path = "crates/ensemble-mcp" }
 
 [profile.dev.package.pbkdf2]

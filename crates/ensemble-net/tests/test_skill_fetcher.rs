@@ -1,7 +1,11 @@
 use ensemble_net::{
-    extract_skills_from_zip_bytes, parse_github_repo_url, parse_info_refs_main_xor_origin,
-    parse_skill_source_input, validate_loopback_dev_url, MarketplaceEndpointsConfig,
-    SkillSourceTarget,
+    compute_pack_content_sha256, compute_sha256_hex, extract_skills_from_zip_bytes,
+    parse_github_repo_url, parse_info_refs_sealed_release_tags,
+    parse_info_refs_sealed_tag_for_commit, parse_info_refs_specific_sealed_tag,
+    parse_sealed_release_tag, parse_skill_source_input, validate_loopback_dev_url,
+    validate_sealed_bundle_manifest, verify_pack_against_sealed_manifest,
+    verify_single_skill_against_sealed_manifest, FetchedSingleSkill, MarketplaceEndpointsConfig,
+    SealedBundleManifest, SealedBundleSkillEntry, SkillSourceTarget,
 };
 use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
@@ -80,65 +84,147 @@ fn github_repo_url_and_source_spec_validation() {
             repo,
             slug,
             commit_sha,
+            release_tag,
             version_hint,
         } => {
             assert_eq!(repo.owner, "alice-writes");
             assert_eq!(slug, "pacing");
             assert_eq!(commit_sha.as_deref(), Some(sha));
+            assert_eq!(release_tag, None);
             assert_eq!(version_hint.as_deref(), Some("1.2.3"));
+        }
+        _ => panic!("expected SingleSkill"),
+    }
+
+    let sealed_tag = "v1.2.3-20261220.a1b2c3d4e5f6";
+    match parse_skill_source_input(&format!("alice-writes/slow-burn-skills@{}#pacing", sealed_tag))
+        .expect("valid sealed tag installSpec")
+    {
+        SkillSourceTarget::SingleSkill {
+            repo,
+            slug,
+            commit_sha,
+            release_tag,
+            ..
+        } => {
+            assert_eq!(repo.full_repo, "alice-writes/slow-burn-skills");
+            assert_eq!(slug, "pacing");
+            assert_eq!(commit_sha, None);
+            assert_eq!(release_tag.as_deref(), Some(sealed_tag));
+        }
+        _ => panic!("expected SingleSkill"),
+    }
+
+    match parse_skill_source_input(&format!(
+        "ensemble://install-skill?repo=alice-writes/slow-burn-skills&skill=pacing&tag={}&version=1.2.3",
+        sealed_tag
+    ))
+    .expect("valid deep link with sealed tag")
+    {
+        SkillSourceTarget::SingleSkill {
+            release_tag,
+            slug,
+            ..
+        } => {
+            assert_eq!(slug, "pacing");
+            assert_eq!(release_tag.as_deref(), Some(sealed_tag));
         }
         _ => panic!("expected SingleSkill"),
     }
 }
 
 #[test]
-fn info_refs_enforces_main_xor_origin() {
+fn sealed_release_tag_discovery_and_manifest_verification() {
+    assert!(parse_sealed_release_tag("v1.0.0-20261220.a1b2c3d4e5f6").is_some());
+    assert!(parse_sealed_release_tag("v1.0.0").is_none());
+    assert!(parse_sealed_release_tag("main").is_none());
+    assert!(parse_sealed_release_tag("latest").is_none());
+    assert!(parse_sealed_release_tag("v1.0.0-20261220.ABCDEF123456").is_none());
+
+    let tag_obj_sha = "0000000000000000000000000000000000000001";
     let sha_a = "1111111111111111111111111111111111111111";
     let sha_b = "2222222222222222222222222222222222222222";
     let header = format!("{}0000", build_pkt_line("# service=git-upload-pack\n"));
 
-    let only_main = format!(
+    let old_tag = "v1.0.0-20261219.111111111111";
+    let new_tag = "v1.1.0-20261220.222222222222";
+    let refs = format!(
+        "{}{}{}{}{}{}0000",
+        header,
+        build_pkt_line(&format!("{} refs/heads/main\0multi_ack\n", sha_a)),
+        build_pkt_line(&format!("{} refs/heads/origin\n", sha_a)),
+        build_pkt_line(&format!("{} refs/tags/{}\n", sha_a, old_tag)),
+        build_pkt_line(&format!("{} refs/tags/{}\n", tag_obj_sha, new_tag)),
+        build_pkt_line(&format!("{} refs/tags/{}^{{}}\n", sha_b, new_tag)),
+    );
+
+    let latest = parse_info_refs_sealed_release_tags(&refs).expect("latest sealed tag");
+    assert_eq!(latest.tag, new_tag);
+    assert_eq!(latest.commit_sha, sha_b);
+
+    let exact = parse_info_refs_specific_sealed_tag(&refs, old_tag).expect("specific sealed tag");
+    assert_eq!(exact.commit_sha, sha_a);
+
+    let by_commit = parse_info_refs_sealed_tag_for_commit(&refs, sha_b).expect("tag by commit");
+    assert_eq!(by_commit.tag, new_tag);
+
+    let only_branches = format!(
         "{}{}0000",
         header,
-        build_pkt_line(&format!("{} refs/heads/main\0multi_ack\n", sha_a))
-    );
-    let r = parse_info_refs_main_xor_origin(&only_main).expect("main should resolve");
-    assert_eq!(r.branch, "main");
-    assert_eq!(r.commit_sha, sha_a);
-
-    let only_origin = format!(
-        "{}{}0000",
-        header,
-        build_pkt_line(&format!("{} refs/heads/origin\n", sha_b))
-    );
-    let r = parse_info_refs_main_xor_origin(&only_origin).expect("origin should resolve");
-    assert_eq!(r.branch, "origin");
-    assert_eq!(r.commit_sha, sha_b);
-
-    let dual = format!(
-        "{}{}{}0000",
-        header,
-        build_pkt_line(&format!("{} refs/heads/main\n", sha_a)),
-        build_pkt_line(&format!("{} refs/heads/origin\n", sha_b))
+        build_pkt_line(&format!("{} refs/heads/main\n", sha_a))
     );
     assert_eq!(
-        parse_info_refs_main_xor_origin(&dual)
-            .expect_err("dual branch must fail")
+        parse_info_refs_sealed_release_tags(&only_branches)
+            .expect_err("branches alone must fail")
             .code,
-        "AMBIGUOUS_DUAL_BRANCH"
+        "NO_SEALED_RELEASE_TAG"
     );
 
-    let neither = format!(
-        "{}{}0000",
-        header,
-        build_pkt_line(&format!("{} refs/heads/develop\n", sha_a))
-    );
-    assert_eq!(
-        parse_info_refs_main_xor_origin(&neither)
-            .expect_err("missing main/origin must fail")
-            .code,
-        "NO_SUPPORTED_BRANCH"
-    );
+    let skill_md = "---\nname: pacing\nversion: 1.0.0\n---\nClean skill.\n";
+    let skill_sha = compute_sha256_hex(skill_md.as_bytes());
+    let fetched = FetchedSingleSkill {
+        slug: "pacing".to_string(),
+        markdown: skill_md.to_string(),
+        byte_size: skill_md.len(),
+        sha256: skill_sha.clone(),
+        extra_non_md_files: Vec::new(),
+    };
+    let pack_sha = compute_pack_content_sha256(std::slice::from_ref(&fetched));
+    let manifest_tag = format!("v1.0.0-20261220.{}", &pack_sha[..12]);
+    let manifest = SealedBundleManifest {
+        schema_version: "1.0.0".to_string(),
+        version_id: manifest_tag.clone(),
+        tag_name: Some(manifest_tag.clone()),
+        commit_sha: Some(sha_b.to_string()),
+        generated_at: "2026-12-20T00:00:00Z".to_string(),
+        repository: "alice-writes/slow-burn-skills".to_string(),
+        verdict: "PASS".to_string(),
+        content_sha256: pack_sha,
+        skills: vec![SealedBundleSkillEntry {
+            slug: "pacing".to_string(),
+            author: "alice-writes".to_string(),
+            uri: "ensemble://skills/community/alice-writes/pacing".to_string(),
+            path: "pacing/SKILL.md".to_string(),
+            sha256: skill_sha,
+            verdict: "PASS".to_string(),
+            declared_version: Some("1.0.0".to_string()),
+        }],
+    };
+    validate_sealed_bundle_manifest(&manifest, &manifest_tag, Some(sha_b))
+        .expect("manifest should validate");
+    verify_pack_against_sealed_manifest(&manifest, std::slice::from_ref(&fetched))
+        .expect("pack should verify");
+    verify_single_skill_against_sealed_manifest(&manifest, &fetched)
+        .expect("single skill should verify");
+
+    let mut tampered = fetched.clone();
+    tampered.sha256 = compute_sha256_hex(b"tampered payload");
+    assert!(verify_single_skill_against_sealed_manifest(&manifest, &tampered).is_err());
+    assert!(verify_pack_against_sealed_manifest(&manifest, &[tampered]).is_err());
+
+    let mut blocked_manifest = manifest.clone();
+    blocked_manifest.skills[0].verdict = "BLOCK".to_string();
+    assert!(verify_single_skill_against_sealed_manifest(&blocked_manifest, &fetched).is_err());
 }
 
 #[test]

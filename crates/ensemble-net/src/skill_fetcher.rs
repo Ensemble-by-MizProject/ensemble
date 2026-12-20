@@ -25,6 +25,7 @@ pub const ENV_WEB_URL: &str = "ENSEMBLE_MARKETPLACE_WEB_URL";
 
 pub const MAX_FEED_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_INFO_REFS_BYTES: usize = 1024 * 1024;
+pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 pub const MAX_COMPRESSED_ZIP_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_UNCOMPRESSED_ZIP_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_SKILL_MARKDOWN_BYTES: usize = 256 * 1024;
@@ -47,6 +48,7 @@ const GITHUB_ALLOWED_REDIRECT_HOSTS: &[&str] = &[
     "codeload.github.com",
     "raw.githubusercontent.com",
     "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
 ];
 
 const FEED_ALLOWED_REDIRECT_HOSTS: &[&str] = &["raw.githubusercontent.com", "cdn.jsdelivr.net"];
@@ -205,6 +207,7 @@ pub enum SkillSourceTarget {
         repo: GithubRepoTarget,
         slug: String,
         commit_sha: Option<String>,
+        release_tag: Option<String>,
         version_hint: Option<String>,
     },
 }
@@ -321,8 +324,8 @@ pub fn parse_github_repo_url(raw: &str) -> Result<GithubRepoTarget, String> {
     build_github_repo_target(segments[0], segments[1])
 }
 
-/// Parses a GitHub repo URL, `owner/repo@<sha>#<slug>` installSpec, `owner/repo#<slug>`,
-/// or `ensemble://install-skill?repo=...&skill=...&sha=...&version=...` deep link.
+/// Parses a GitHub repo URL, `owner/repo@<commitSha|sealedTag>#<slug>`, `owner/repo#<slug>`,
+/// or `ensemble://install-skill?repo=...&skill=...&sha=...&tag=...&version=...` deep link.
 pub fn parse_skill_source_input(raw: &str) -> Result<SkillSourceTarget, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -338,12 +341,14 @@ pub fn parse_skill_source_input(raw: &str) -> Result<SkillSourceTarget, String> 
         let mut repo_param: Option<String> = None;
         let mut skill_param: Option<String> = None;
         let mut sha_param: Option<String> = None;
+        let mut tag_param: Option<String> = None;
         let mut ver_param: Option<String> = None;
         for (k, v) in parsed.query_pairs() {
             match k.as_ref() {
                 "repo" => repo_param = Some(v.into_owned()),
                 "skill" => skill_param = Some(v.into_owned()),
                 "sha" => sha_param = Some(v.into_owned()),
+                "tag" => tag_param = Some(v.into_owned()),
                 "version" => ver_param = Some(v.into_owned()),
                 _ => {}
             }
@@ -367,10 +372,21 @@ pub fn parse_skill_source_input(raw: &str) -> Result<SkillSourceTarget, String> 
             .filter(|s| !s.trim().is_empty())
             .map(|s| validate_commit_sha(&s))
             .transpose()?;
+        let release_tag = tag_param
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| {
+                parse_sealed_release_tag(&t)
+                    .map(|parsed_tag| parsed_tag.raw)
+                    .ok_or_else(|| {
+                        "Deep link 'tag' must be a valid ensemble-ci-checks sealed release tag (vMAJOR.MINOR.PATCH-YYYYMMDD.<12hex>).".to_string()
+                    })
+            })
+            .transpose()?;
         return Ok(SkillSourceTarget::SingleSkill {
             repo: target_repo,
             slug,
             commit_sha,
+            release_tag,
             version_hint: ver_param.filter(|v| !v.trim().is_empty()),
         });
     }
@@ -381,14 +397,20 @@ pub fn parse_skill_source_input(raw: &str) -> Result<SkillSourceTarget, String> 
 
     if let Some((left, slug_raw)) = trimmed.split_once('#') {
         let slug = validate_slug_chars(slug_raw, "Skill slug")?;
-        let (repo_part, commit_sha) = if let Some((r, sha_raw)) = left.split_once('@') {
-            (r, Some(validate_commit_sha(sha_raw)?))
+        let (repo_part, commit_sha, release_tag) = if let Some((r, ref_raw)) = left.split_once('@')
+        {
+            let clean_ref = ref_raw.trim();
+            if let Some(parsed_tag) = parse_sealed_release_tag(clean_ref) {
+                (r, None, Some(parsed_tag.raw))
+            } else {
+                (r, Some(validate_commit_sha(clean_ref)?), None)
+            }
         } else {
-            (left, None)
+            (left, None, None)
         };
         let (owner, repo) = repo_part
             .split_once('/')
-            .ok_or_else(|| "Install spec must use <owner>/<repo>@<sha>#<slug>.".to_string())?;
+            .ok_or_else(|| "Install spec must use <owner>/<repo>@<commitSha|sealedTag>#<slug>.".to_string())?;
         if repo.contains('/') {
             return Err("Install spec repository must be <owner>/<repo>.".to_string());
         }
@@ -396,41 +418,133 @@ pub fn parse_skill_source_input(raw: &str) -> Result<SkillSourceTarget, String> 
             repo: build_github_repo_target(owner, repo)?,
             slug,
             commit_sha,
+            release_tag,
             version_hint: None,
         });
     }
 
     Err(
-        "Use https://github.com/<owner>/<repo>, <owner>/<repo>@<commitSha>#<slug>, or an ensemble://install-skill link."
+        "Use https://github.com/<owner>/<repo>, <owner>/<repo>@<commitSha|sealedTag>#<slug>, or an ensemble://install-skill link."
             .to_string(),
     )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedGitBranch {
-    pub branch: String,
-    pub commit_sha: String,
+pub struct SealedReleaseTag {
+    pub raw: String,
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+    pub date_yyyymmdd: u32,
+    pub content_sha_prefix: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BranchDiscoveryError {
+pub struct ResolvedSealedRelease {
+    pub tag: String,
+    pub commit_sha: String,
+    pub parsed: SealedReleaseTag,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedReleaseDiscoveryError {
     pub code: String,
     pub message: String,
 }
 
-impl std::fmt::Display for BranchDiscoveryError {
+impl std::fmt::Display for SealedReleaseDiscoveryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.code, self.message)
     }
 }
 
-/// Parses Git Smart HTTP `info/refs?service=git-upload-pack` output and strictly enforces
-/// `refs/heads/main` XOR `refs/heads/origin`.
-pub fn parse_info_refs_main_xor_origin(
-    body: &str,
-) -> Result<ResolvedGitBranch, BranchDiscoveryError> {
-    let mut main_sha: Option<String> = None;
-    let mut origin_sha: Option<String> = None;
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SealedBundleSkillEntry {
+    pub slug: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub uri: String,
+    #[serde(default)]
+    pub path: String,
+    pub sha256: String,
+    pub verdict: String,
+    #[serde(default)]
+    pub declared_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SealedBundleManifest {
+    #[serde(default)]
+    pub schema_version: String,
+    pub version_id: String,
+    #[serde(default)]
+    pub tag_name: Option<String>,
+    #[serde(default)]
+    pub commit_sha: Option<String>,
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub repository: String,
+    pub verdict: String,
+    pub content_sha256: String,
+    #[serde(default)]
+    pub skills: Vec<SealedBundleSkillEntry>,
+}
+
+/// Strictly parses an `ensemble-ci-checks` sealed release tag:
+/// `v<MAJOR>.<MINOR>.<PATCH>-<YYYYMMDD>.<12-lowercase-hex>`.
+pub fn parse_sealed_release_tag(raw: &str) -> Option<SealedReleaseTag> {
+    let trimmed = raw.trim();
+    let without_v = trimmed.strip_prefix('v')?;
+    let (semver_part, suffix) = without_v.split_once('-')?;
+    let mut ver_parts = semver_part.split('.');
+    let major_s = ver_parts.next()?;
+    let minor_s = ver_parts.next()?;
+    let patch_s = ver_parts.next()?;
+    if ver_parts.next().is_some() {
+        return None;
+    }
+    let valid_num = |s: &str| {
+        !s.is_empty()
+            && s.chars().all(|c| c.is_ascii_digit())
+            && (s == "0" || !s.starts_with('0'))
+    };
+    if !valid_num(major_s) || !valid_num(minor_s) || !valid_num(patch_s) {
+        return None;
+    }
+    let major = major_s.parse::<u64>().ok()?;
+    let minor = minor_s.parse::<u64>().ok()?;
+    let patch = patch_s.parse::<u64>().ok()?;
+
+    let (date_s, sha_prefix) = suffix.split_once('.')?;
+    if date_s.len() != 8 || !date_s.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let date_yyyymmdd = date_s.parse::<u32>().ok()?;
+    if sha_prefix.len() != 12
+        || !sha_prefix
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+    {
+        return None;
+    }
+
+    Some(SealedReleaseTag {
+        raw: trimmed.to_string(),
+        major,
+        minor,
+        patch,
+        date_yyyymmdd,
+        content_sha_prefix: sha_prefix.to_string(),
+    })
+}
+
+fn collect_info_refs_tag_shas(body: &str) -> BTreeMap<String, String> {
+    let mut direct_tags: BTreeMap<String, String> = BTreeMap::new();
+    let mut peeled_tags: BTreeMap<String, String> = BTreeMap::new();
 
     let bytes = body.as_bytes();
     let mut idx = 0usize;
@@ -460,7 +574,6 @@ pub fn parse_info_refs_main_xor_origin(
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        // Strip capabilities suffix after NUL on the first ref line.
         let before_nul = line.split('\0').next().unwrap_or(line);
         let Some((sha_raw, ref_name)) = before_nul.split_once(' ') else {
             continue;
@@ -468,33 +581,273 @@ pub fn parse_info_refs_main_xor_origin(
         let Ok(sha) = validate_commit_sha(sha_raw) else {
             continue;
         };
-        match ref_name.trim() {
-            "refs/heads/main" => main_sha = Some(sha),
-            "refs/heads/origin" => origin_sha = Some(sha),
-            _ => {}
+        let trimmed_ref = ref_name.trim();
+        if let Some(tag_rest) = trimmed_ref.strip_prefix("refs/tags/") {
+            if let Some(base_tag) = tag_rest.strip_suffix("^{}") {
+                peeled_tags.insert(base_tag.to_string(), sha);
+            } else {
+                direct_tags.insert(tag_rest.to_string(), sha);
+            }
         }
     }
 
-    match (main_sha, origin_sha) {
-        (Some(_), Some(_)) => Err(BranchDiscoveryError {
-            code: "AMBIGUOUS_DUAL_BRANCH".to_string(),
-            message:
-                "Repository exposes both 'main' and 'origin' branches. Keep exactly one of them."
-                    .to_string(),
-        }),
-        (None, None) => Err(BranchDiscoveryError {
-            code: "NO_SUPPORTED_BRANCH".to_string(),
-            message: "Repository does not expose a 'main' or 'origin' branch.".to_string(),
-        }),
-        (Some(commit_sha), None) => Ok(ResolvedGitBranch {
-            branch: "main".to_string(),
-            commit_sha,
-        }),
-        (None, Some(commit_sha)) => Ok(ResolvedGitBranch {
-            branch: "origin".to_string(),
-            commit_sha,
-        }),
+    // Prefer peeled commit SHAs for annotated tags so downloads always target the commit tree.
+    for (tag, sha) in peeled_tags {
+        direct_tags.insert(tag, sha);
     }
+    direct_tags
+}
+
+/// Parses Git Smart HTTP `info/refs?service=git-upload-pack` output and selects the latest
+/// valid `ensemble-ci-checks` sealed release tag (`refs/tags/vX.Y.Z-YYYYMMDD.<12hex>`).
+/// Branches (`refs/heads/*`) are ignored completely.
+pub fn parse_info_refs_sealed_release_tags(
+    body: &str,
+) -> Result<ResolvedSealedRelease, SealedReleaseDiscoveryError> {
+    let tags = collect_info_refs_tag_shas(body);
+    let mut best: Option<ResolvedSealedRelease> = None;
+
+    for (tag_name, commit_sha) in tags {
+        let Some(parsed) = parse_sealed_release_tag(&tag_name) else {
+            continue;
+        };
+        let candidate = ResolvedSealedRelease {
+            tag: parsed.raw.clone(),
+            commit_sha,
+            parsed,
+        };
+        let replace = match &best {
+            None => true,
+            Some(curr) => {
+                (
+                    candidate.parsed.major,
+                    candidate.parsed.minor,
+                    candidate.parsed.patch,
+                    candidate.parsed.date_yyyymmdd,
+                    &candidate.parsed.raw,
+                ) > (
+                    curr.parsed.major,
+                    curr.parsed.minor,
+                    curr.parsed.patch,
+                    curr.parsed.date_yyyymmdd,
+                    &curr.parsed.raw,
+                )
+            }
+        };
+        if replace {
+            best = Some(candidate);
+        }
+    }
+
+    best.ok_or_else(|| SealedReleaseDiscoveryError {
+        code: "NO_SEALED_RELEASE_TAG".to_string(),
+        message: "Repository has no sealed ensemble-ci-checks release tag (vMAJOR.MINOR.PATCH-YYYYMMDD.<12hex>).".to_string(),
+    })
+}
+
+/// Resolves a specific sealed release tag from Git Smart HTTP `info/refs` output.
+pub fn parse_info_refs_specific_sealed_tag(
+    body: &str,
+    wanted_tag: &str,
+) -> Result<ResolvedSealedRelease, SealedReleaseDiscoveryError> {
+    let Some(parsed) = parse_sealed_release_tag(wanted_tag) else {
+        return Err(SealedReleaseDiscoveryError {
+            code: "INVALID_SEALED_TAG".to_string(),
+            message: format!(
+                "Tag '{}' does not match the ensemble-ci-checks format (vMAJOR.MINOR.PATCH-YYYYMMDD.<12hex>).",
+                wanted_tag.trim()
+            ),
+        });
+    };
+    let tags = collect_info_refs_tag_shas(body);
+    let Some(commit_sha) = tags.get(&parsed.raw).cloned() else {
+        return Err(SealedReleaseDiscoveryError {
+            code: "TAG_NOT_FOUND".to_string(),
+            message: format!("Sealed release tag '{}' was not found in repository refs.", parsed.raw),
+        });
+    };
+    Ok(ResolvedSealedRelease {
+        tag: parsed.raw.clone(),
+        commit_sha,
+        parsed,
+    })
+}
+
+/// Finds the latest sealed release tag in `info/refs` pointing to a specific 40-char commit SHA.
+pub fn parse_info_refs_sealed_tag_for_commit(
+    body: &str,
+    wanted_commit_sha: &str,
+) -> Result<ResolvedSealedRelease, SealedReleaseDiscoveryError> {
+    let target_sha = validate_commit_sha(wanted_commit_sha).map_err(|msg| SealedReleaseDiscoveryError {
+        code: "INVALID_COMMIT_SHA".to_string(),
+        message: msg,
+    })?;
+    let tags = collect_info_refs_tag_shas(body);
+    let mut best: Option<ResolvedSealedRelease> = None;
+
+    for (tag_name, commit_sha) in tags {
+        if !commit_sha.eq_ignore_ascii_case(&target_sha) {
+            continue;
+        }
+        let Some(parsed) = parse_sealed_release_tag(&tag_name) else {
+            continue;
+        };
+        let candidate = ResolvedSealedRelease {
+            tag: parsed.raw.clone(),
+            commit_sha,
+            parsed,
+        };
+        let replace = match &best {
+            None => true,
+            Some(curr) => {
+                (
+                    candidate.parsed.major,
+                    candidate.parsed.minor,
+                    candidate.parsed.patch,
+                    candidate.parsed.date_yyyymmdd,
+                    &candidate.parsed.raw,
+                ) > (
+                    curr.parsed.major,
+                    curr.parsed.minor,
+                    curr.parsed.patch,
+                    curr.parsed.date_yyyymmdd,
+                    &curr.parsed.raw,
+                )
+            }
+        };
+        if replace {
+            best = Some(candidate);
+        }
+    }
+
+    best.ok_or_else(|| SealedReleaseDiscoveryError {
+        code: "NO_SEALED_RELEASE_TAG".to_string(),
+        message: format!(
+            "No sealed ensemble-ci-checks release tag points to commit {}.",
+            target_sha
+        ),
+    })
+}
+
+/// Computes deterministic SHA-256 over sorted `(slug, sha256)` pairs, matching `ensemble-ci-checks`.
+pub fn compute_pack_content_sha256(skills: &[FetchedSingleSkill]) -> String {
+    let mut pairs: Vec<(&str, String)> = skills
+        .iter()
+        .map(|s| (s.slug.as_str(), s.sha256.to_ascii_lowercase()))
+        .collect();
+    pairs.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut input = String::new();
+    for (slug, sha) in pairs {
+        input.push_str(slug);
+        input.push('\t');
+        input.push_str(&sha);
+        input.push('\n');
+    }
+    compute_sha256_hex(input.as_bytes())
+}
+
+/// Validates a `bundle-manifest.json` structure against its sealed release tag and expected commit SHA.
+pub fn validate_sealed_bundle_manifest(
+    manifest: &SealedBundleManifest,
+    release_tag: &str,
+    expected_commit_sha: Option<&str>,
+) -> Result<(), String> {
+    let parsed_tag = parse_sealed_release_tag(release_tag).ok_or_else(|| {
+        format!(
+            "Release tag '{}' is not a valid ensemble-ci-checks sealed tag.",
+            release_tag
+        )
+    })?;
+    if !matches!(manifest.verdict.as_str(), "PASS" | "WARN") {
+        return Err(format!(
+            "Sealed release manifest verdict is '{}' (must be PASS or WARN).",
+            manifest.verdict
+        ));
+    }
+    if manifest.version_id != parsed_tag.raw {
+        return Err(format!(
+            "Manifest versionId '{}' does not match sealed release tag '{}'.",
+            manifest.version_id, parsed_tag.raw
+        ));
+    }
+    if let Some(tag_name) = manifest.tag_name.as_deref().filter(|t| !t.trim().is_empty()) {
+        if tag_name != parsed_tag.raw {
+            return Err(format!(
+                "Manifest tagName '{}' does not match sealed release tag '{}'.",
+                tag_name, parsed_tag.raw
+            ));
+        }
+    }
+    let clean_content_sha = manifest.content_sha256.trim().to_ascii_lowercase();
+    if clean_content_sha.len() != 64 || !clean_content_sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Manifest contentSha256 is not a valid 64-character hex digest.".to_string());
+    }
+    if !clean_content_sha.starts_with(&parsed_tag.content_sha_prefix) {
+        return Err(format!(
+            "Manifest contentSha256 prefix does not match sealed tag suffix '{}'.",
+            parsed_tag.content_sha_prefix
+        ));
+    }
+    if let (Some(manifest_sha), Some(expected_sha)) = (
+        manifest.commit_sha.as_deref().filter(|s| !s.trim().is_empty()),
+        expected_commit_sha.filter(|s| !s.trim().is_empty()),
+    ) {
+        if !manifest_sha.eq_ignore_ascii_case(expected_sha) {
+            return Err(format!(
+                "Manifest commitSha '{}' does not match sealed tag commit '{}'.",
+                manifest_sha, expected_sha
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Verifies every skill in an extracted pack archive against the sealed `bundle-manifest.json`.
+pub fn verify_pack_against_sealed_manifest(
+    manifest: &SealedBundleManifest,
+    skills: &[FetchedSingleSkill],
+) -> Result<(), String> {
+    let computed_pack_sha = compute_pack_content_sha256(skills);
+    if !computed_pack_sha.eq_ignore_ascii_case(&manifest.content_sha256) {
+        return Err(format!(
+            "Pack contentSha256 mismatch (expected {}, got {}).",
+            manifest.content_sha256, computed_pack_sha
+        ));
+    }
+    for skill in skills {
+        verify_single_skill_against_sealed_manifest(manifest, skill)?;
+    }
+    Ok(())
+}
+
+/// Verifies a single downloaded `SKILL.md` against its entry in `bundle-manifest.json`.
+pub fn verify_single_skill_against_sealed_manifest(
+    manifest: &SealedBundleManifest,
+    skill: &FetchedSingleSkill,
+) -> Result<(), String> {
+    let entry = manifest
+        .skills
+        .iter()
+        .find(|s| s.slug.eq_ignore_ascii_case(&skill.slug))
+        .ok_or_else(|| {
+            format!(
+                "Skill '{}' is missing from sealed bundle-manifest.json ({}).",
+                skill.slug, manifest.version_id
+            )
+        })?;
+    if !matches!(entry.verdict.as_str(), "PASS" | "WARN") {
+        return Err(format!(
+            "Skill '{}' has non-passing verdict '{}' in sealed bundle-manifest.json.",
+            skill.slug, entry.verdict
+        ));
+    }
+    if !entry.sha256.eq_ignore_ascii_case(&skill.sha256) {
+        return Err(format!(
+            "Skill '{}' SHA-256 mismatch against sealed bundle-manifest.json (expected {}, got {}).",
+            skill.slug, entry.sha256, skill.sha256
+        ));
+    }
+    Ok(())
 }
 
 pub fn compute_sha256_hex(bytes: &[u8]) -> String {
@@ -846,8 +1199,7 @@ pub async fn check_portal_health(web_base_url: &str, allow_loopback: bool) -> Po
     }
 }
 
-/// Zero-quota Git Smart HTTP branch discovery (`main` XOR `origin`).
-pub async fn probe_github_branch(owner: &str, repo: &str) -> Result<ResolvedGitBranch, String> {
+async fn fetch_info_refs_text(owner: &str, repo: &str) -> Result<(GithubRepoTarget, String), String> {
     let target = build_github_repo_target(owner, repo)?;
     let url = format!(
         "https://github.com/{}.git/info/refs?service=git-upload-pack",
@@ -861,7 +1213,7 @@ pub async fn probe_github_branch(owner: &str, repo: &str) -> Result<ResolvedGitB
         .map_err(|e| format!("Failed contacting GitHub info/refs for {}: {}", target.full_repo, e))?;
     if !resp.status().is_success() {
         return Err(format!(
-            "GitHub branch discovery for {} returned HTTP {}.",
+            "GitHub release tag discovery for {} returned HTTP {}.",
             target.full_repo,
             resp.status().as_u16()
         ));
@@ -869,7 +1221,76 @@ pub async fn probe_github_branch(owner: &str, repo: &str) -> Result<ResolvedGitB
     let bytes = read_bounded_bytes(resp, MAX_INFO_REFS_BYTES, "Git info/refs response").await?;
     let text = String::from_utf8(bytes)
         .map_err(|_| "GitHub info/refs response was not valid UTF-8.".to_string())?;
-    parse_info_refs_main_xor_origin(&text).map_err(|e| e.to_string())
+    Ok((target, text))
+}
+
+/// Zero-quota Git Smart HTTP discovery for the latest `ensemble-ci-checks` sealed release tag.
+pub async fn probe_github_sealed_release(
+    owner: &str,
+    repo: &str,
+) -> Result<ResolvedSealedRelease, String> {
+    let (_, text) = fetch_info_refs_text(owner, repo).await?;
+    parse_info_refs_sealed_release_tags(&text).map_err(|e| e.to_string())
+}
+
+/// Resolves a specific `ensemble-ci-checks` sealed release tag to its exact (peeled) commit SHA.
+pub async fn probe_github_specific_sealed_tag(
+    owner: &str,
+    repo: &str,
+    tag: &str,
+) -> Result<ResolvedSealedRelease, String> {
+    let (_, text) = fetch_info_refs_text(owner, repo).await?;
+    parse_info_refs_specific_sealed_tag(&text, tag).map_err(|e| e.to_string())
+}
+
+/// Resolves the sealed release tag pointing to an exact 40-char commit SHA.
+pub async fn probe_github_sealed_tag_for_commit(
+    owner: &str,
+    repo: &str,
+    commit_sha: &str,
+) -> Result<ResolvedSealedRelease, String> {
+    let (_, text) = fetch_info_refs_text(owner, repo).await?;
+    parse_info_refs_sealed_tag_for_commit(&text, commit_sha).map_err(|e| e.to_string())
+}
+
+/// Downloads and validates `bundle-manifest.json` from a sealed GitHub Release.
+pub async fn fetch_sealed_bundle_manifest(
+    owner: &str,
+    repo: &str,
+    release_tag: &str,
+    expected_commit_sha: Option<&str>,
+) -> Result<SealedBundleManifest, String> {
+    let target = build_github_repo_target(owner, repo)?;
+    let parsed_tag = parse_sealed_release_tag(release_tag).ok_or_else(|| {
+        format!(
+            "Tag '{}' is not a valid ensemble-ci-checks sealed release tag.",
+            release_tag
+        )
+    })?;
+    let url = format!(
+        "https://github.com/{}/releases/download/{}/bundle-manifest.json",
+        target.full_repo, parsed_tag.raw
+    );
+    let client = build_github_client()?;
+    let resp = client.get(&url).send().await.map_err(|e| {
+        format!(
+            "Failed downloading sealed bundle-manifest.json for {}@{}: {}",
+            target.full_repo, parsed_tag.raw, e
+        )
+    })?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Sealed release manifest {}@{} returned HTTP {}. Ensure ensemble-ci-checks attached bundle-manifest.json to the GitHub Release.",
+            target.full_repo,
+            parsed_tag.raw,
+            resp.status().as_u16()
+        ));
+    }
+    let bytes = read_bounded_bytes(resp, MAX_MANIFEST_BYTES, "bundle-manifest.json").await?;
+    let manifest: SealedBundleManifest = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("Invalid sealed bundle-manifest.json: {}", e))?;
+    validate_sealed_bundle_manifest(&manifest, &parsed_tag.raw, expected_commit_sha)?;
+    Ok(manifest)
 }
 
 #[derive(Debug, Clone)]

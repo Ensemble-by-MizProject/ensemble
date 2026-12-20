@@ -16,10 +16,12 @@ import type {
   EditorMode,
   McpStatusDto,
   McpTestResultDto,
+  MizProjectAccountStatusDto,
   PendingApprovalRequestDto,
   PluginInfoDto,
   PluginWindowDescriptorDto,
   ProjectMetadataDto,
+  RemoteSkillInspectionDto,
   ThemePreference,
   ThemeStateDto,
   WorkspaceStateDto,
@@ -52,6 +54,7 @@ import {
 import { Ao3ImportModal } from "./components/modals/Ao3ImportModal";
 import { HelpAboutModal } from "./components/modals/HelpAboutModal";
 import { PluginWindowsLayer, type PluginFloatingSession } from "./components/plugins/PluginWindowModal";
+import { RemoteSkillReviewModal } from "./components/skills/RemoteSkillReviewModal";
 import { applyDocumentTheme, derivePreferenceFromTheme } from "./lib/themeDom";
 import { UndoToast } from "./components/ui/UndoToast";
 import { ContextMenu, type ContextMenuItem } from "./components/ui/ContextMenu";
@@ -183,6 +186,11 @@ export function App() {
   const [themeState, setThemeState] = useState<ThemeStateDto>(DEFAULT_THEME_STATE);
   const [themePref, setThemePref] = useState<ThemePreference>("reversi");
   const [mcpStatus, setMcpStatus] = useState<McpStatusDto>(DEFAULT_MCP_STATUS);
+  const [accountStatus, setAccountStatus] = useState<MizProjectAccountStatusDto | null>(null);
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [syncedSkillReview, setSyncedSkillReview] = useState<RemoteSkillInspectionDto | null>(null);
+  const [installingSyncedSkills, setInstallingSyncedSkills] = useState(false);
+  const autoSyncedSessionRef = useRef<string | null>(null);
   const [reviewingApprovalId, setReviewingApprovalId] = useState<string | null>(null);
   const [approvalSubmitting, setApprovalSubmitting] = useState(false);
   const [showMcpWarningModal, setShowMcpWarningModal] = useState(false);
@@ -331,11 +339,12 @@ export function App() {
     setWorkspaceLoading(true);
     setWorkspaceError(null);
     try {
-      const [ws, theme, mcp, plugList] = await Promise.all([
+      const [ws, theme, mcp, plugList, acct] = await Promise.all([
         api.getWorkspaceState(),
         api.getThemeState(),
         api.getMcpStatus(),
         api.listInstalledPlugins(),
+        api.accountGetStatus().catch(() => null),
       ]);
       setWorkspace(ws);
       setThemeState(theme);
@@ -344,6 +353,9 @@ export function App() {
       applyDocumentTheme(theme, initialPref);
       setMcpStatus(mcp);
       setPlugins(plugList);
+      if (acct) {
+        setAccountStatus(acct);
+      }
       setSaveStatus(ws.metadata?.dirty ? "dirty" : "saved");
       if (ws.hasProject) {
         setView("editor");
@@ -370,6 +382,13 @@ export function App() {
     let unlistenMcpStatus: (() => void) | null = null;
     let unlistenApprovalReq: (() => void) | null = null;
     let unlistenApprovalRes: (() => void) | null = null;
+    let unlistenAccount: (() => void) | null = null;
+
+    void api.onAccountStatusChanged((status) => {
+      setAccountStatus(status);
+    }).then((fn) => {
+      unlistenAccount = fn;
+    });
 
     void api.onWorkspaceUpdated(async () => {
       try {
@@ -482,8 +501,84 @@ export function App() {
       unlistenMcpStatus?.();
       unlistenApprovalReq?.();
       unlistenApprovalRes?.();
+      unlistenAccount?.();
     };
   }, [applyWorkspace, refreshAuxiliaryState, showToast]);
+
+  const handleAccountSignIn = useCallback(async () => {
+    setAccountBusy(true);
+    try {
+      const next = await api.accountBeginOAuthSignIn();
+      setAccountStatus(next);
+      showToast(
+        next.user
+          ? `Signed in as ${next.user.displayName} (${next.user.handle}).`
+          : "MizProject Account connected.",
+        "success",
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "warning");
+    } finally {
+      setAccountBusy(false);
+    }
+  }, [showToast]);
+
+  const handleAccountSignOut = useCallback(async () => {
+    setAccountBusy(true);
+    try {
+      const next = await api.accountSignOut();
+      setAccountStatus(next);
+      autoSyncedSessionRef.current = null;
+      showToast("Signed out of MizProject Account.", "info");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "warning");
+    } finally {
+      setAccountBusy(false);
+    }
+  }, [showToast]);
+
+  const handleAccountSyncSkills = useCallback(
+    async (allowAutoInstall: boolean) => {
+      setAccountBusy(true);
+      try {
+        const res = await api.accountSyncMissingSkills(allowAutoInstall);
+        setAccountStatus(res.status);
+        if (res.autoInstalledSlugs.length > 0) {
+          showToast(
+            `Auto-synced ${res.autoInstalledSlugs.length} skill(s): ${res.autoInstalledSlugs.join(", ")}.`,
+            "success",
+          );
+        } else if (res.stagedInspection) {
+          setSyncedSkillReview(res.stagedInspection);
+        } else if (res.skippedMessages.length > 0) {
+          showToast(res.skippedMessages[0], "warning");
+        } else {
+          showToast("All synced skills are already installed locally.", "success");
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), "warning");
+      } finally {
+        setAccountBusy(false);
+      }
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    if (
+      !accountStatus?.signedIn ||
+      !accountStatus.user ||
+      accountStatus.skillSyncMode !== "auto" ||
+      accountStatus.missingSkillsCount === 0 ||
+      accountStatus.skipRemoteScouring
+    ) {
+      return;
+    }
+    const key = `${accountStatus.user.userKey}:${accountStatus.missingSkillsCount}`;
+    if (autoSyncedSessionRef.current === key) return;
+    autoSyncedSessionRef.current = key;
+    void handleAccountSyncSkills(true);
+  }, [accountStatus, handleAccountSyncSkills]);
 
   // Track window focus for titlebar 0.65 opacity when unfocused
   useEffect(() => {
@@ -1570,6 +1665,18 @@ export function App() {
         onOpenSettings={() => setView("settings")}
         onOpenHelp={() => setActiveModal("help")}
         onReturnToWelcome={() => void handleReturnToWelcome()}
+        accountStatus={accountStatus}
+        accountBusy={accountBusy}
+        onAccountSignIn={() => void handleAccountSignIn()}
+        onAccountSignOut={() => void handleAccountSignOut()}
+        onAccountSyncSkills={() =>
+          void handleAccountSyncSkills(accountStatus?.skillSyncMode === "auto")
+        }
+        onAccountOpenSettings={() => {
+          void api.openMarketplacePortalUrl("/settings").catch((err) => {
+            showToast(err instanceof Error ? err.message : String(err), "warning");
+          });
+        }}
       />
 
       <main className="app-main">
@@ -1799,6 +1906,7 @@ export function App() {
               setView("settings");
             }}
             onNotify={(msg, tone) => showToast(msg, tone ?? "info")}
+            accountStatus={accountStatus}
           />
         )}
 
@@ -1956,6 +2064,35 @@ export function App() {
         onDiscardAndContinue={() => void handleUnsavedDiscardAndContinue()}
         onCancel={() => {
           if (!unsavedActionBusy) setPendingUnsavedAction(null);
+        }}
+      />
+
+      <RemoteSkillReviewModal
+        open={syncedSkillReview !== null}
+        inspection={syncedSkillReview}
+        submitting={installingSyncedSkills}
+        onClose={() => {
+          if (!installingSyncedSkills) setSyncedSkillReview(null);
+        }}
+        onConfirm={(id, slugs, overwrite) => {
+          setInstallingSyncedSkills(true);
+          void api
+            .installStagedCommunitySkills(id, slugs, overwrite)
+            .then((res) => {
+              if (res.installedSlugs.length > 0) {
+                showToast(`Re-downloaded ${res.installedSlugs.join(", ")}.`, "success");
+                setSyncedSkillReview(null);
+                void api.accountRefreshSync().then(setAccountStatus).catch(() => {});
+              } else if (res.skippedMessages.length > 0) {
+                showToast(res.skippedMessages[0], "warning");
+              }
+            })
+            .catch((err) => {
+              showToast(err instanceof Error ? err.message : String(err), "danger");
+            })
+            .finally(() => {
+              setInstallingSyncedSkills(false);
+            });
         }}
       />
 

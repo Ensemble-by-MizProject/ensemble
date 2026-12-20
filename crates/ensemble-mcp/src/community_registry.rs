@@ -22,7 +22,14 @@ pub struct CatalogPackDto {
     pub repo: String,
     pub owner: String,
     pub owner_id: u64,
+    #[serde(default)]
     pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci_verdict: Option<String>,
     pub commit_sha: String,
     pub skill_count: usize,
     pub skill_ids: Vec<String>,
@@ -37,7 +44,14 @@ pub struct CatalogSkillDto {
     pub author: String,
     pub owner_id: u64,
     pub repo: String,
+    #[serde(default)]
     pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci_verdict: Option<String>,
     pub commit_sha: String,
     pub title: String,
     pub description: String,
@@ -138,7 +152,10 @@ pub struct CommunitySkillProvenance {
     pub repo: String,
     #[serde(default)]
     pub owner_id: Option<u64>,
+    #[serde(default)]
     pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_tag: Option<String>,
     pub commit_sha: String,
     pub version: String,
     pub sha256: String,
@@ -190,6 +207,7 @@ pub struct RemoteSkillInstallCandidate {
     pub repo: String,
     pub owner_id: Option<u64>,
     pub branch: String,
+    pub release_tag: Option<String>,
     pub commit_sha: String,
     pub version: String,
     pub install_mode: String,
@@ -510,6 +528,7 @@ pub fn install_remote_skill_bytes(
             repo: candidate.repo.to_ascii_lowercase(),
             owner_id: candidate.owner_id,
             branch: candidate.branch.clone(),
+            release_tag: candidate.release_tag.clone(),
             commit_sha: candidate.commit_sha.to_ascii_lowercase(),
             version,
             sha256: report.sha256_hex.clone(),

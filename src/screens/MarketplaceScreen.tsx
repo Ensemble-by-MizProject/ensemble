@@ -10,6 +10,7 @@ import { api, copyToClipboard } from "../lib/tauri";
 import type {
   AppSettingsDto,
   EnrichedCatalogSkillDto,
+  MizProjectAccountStatusDto,
   RemoteSkillInspectionDto,
   SamplePluginCatalogItemDto,
   SkillsMarketplaceCatalogDto,
@@ -40,6 +41,7 @@ export interface MarketplaceScreenProps {
   onOpenSkills: (tab?: SkillsScreenTab) => void;
   onOpenSettingsFlags: () => void;
   onNotify?: (message: string, tone?: "info" | "success" | "warning" | "danger") => void;
+  accountStatus?: MizProjectAccountStatusDto | null;
 }
 
 function formatByteSize(bytes: number): string {
@@ -77,6 +79,7 @@ export function MarketplaceScreen({
   onOpenSkills,
   onOpenSettingsFlags,
   onNotify,
+  accountStatus,
 }: MarketplaceScreenProps) {
   const tablistId = useId();
   const searchInputId = useId();
@@ -236,7 +239,7 @@ export function MarketplaceScreen({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return list;
     return list.filter((p) => {
-      const hay = `${p.repo} ${p.owner} ${p.branch} ${p.skillIds.join(" ")}`.toLowerCase();
+      const hay = `${p.repo} ${p.owner} ${p.releaseTag || p.branch} ${p.skillIds.join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
   }, [catalogData, searchQuery]);
@@ -443,6 +446,7 @@ export function MarketplaceScreen({
               onInspectPack={(repo, ownerId) => void handleInspectPack(repo, ownerId)}
               onManagePlugins={() => onOpenPlugins("installed")}
               onNotify={notify}
+              accountStatus={accountStatus}
             />
           ) : (
             <>
@@ -1006,7 +1010,7 @@ export function MarketplaceScreen({
                               </button>
                             </h2>
                             <div className="plugin-card__meta">
-                              <code className="plugin-card__version">{pack.branch}</code>
+                              <code className="plugin-card__version">{pack.releaseTag || pack.branch}</code>
                               <span className="plugin-card__dot" aria-hidden="true">
                                 ·
                               </span>

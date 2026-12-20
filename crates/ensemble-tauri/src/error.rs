@@ -24,6 +24,9 @@ pub enum AppError {
     #[error("Network error: {0}")]
     Network(String),
 
+    #[error("Account error: {0}")]
+    Auth(String),
+
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 
