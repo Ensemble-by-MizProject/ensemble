@@ -961,4 +961,6 @@ export interface WranglingSuggestionDto {
   fandoms: string[];
   matchedAlias: string | null;
   fandomMatched: boolean;
+  synthesized?: boolean;
+  completionPrefix?: string | null;
 }

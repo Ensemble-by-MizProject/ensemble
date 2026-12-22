@@ -19,6 +19,7 @@ export interface TagAutocompleteInputProps {
   values: string[];
   onChange: (next: string[]) => void;
   fandomContext?: string[];
+  characterContext?: string[];
   autocompleteEnabled?: boolean;
   placeholder?: string;
   hint?: string;
@@ -54,6 +55,7 @@ export function TagAutocompleteInput({
   values,
   onChange,
   fandomContext = [],
+  characterContext = [],
   autocompleteEnabled = true,
   placeholder = "Type to search or add...",
   hint,
@@ -67,6 +69,7 @@ export function TagAutocompleteInput({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const selectingPrefixRef = useRef(false);
 
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -76,6 +79,7 @@ export function TagAutocompleteInput({
   const [coords, setCoords] = useState<MenuCoords | null>(null);
 
   const fandomKey = fandomContext.join("\u001f");
+  const characterKey = characterContext.join("\u001f");
 
   const updateCoords = useCallback(() => {
     const el = containerRef.current;
@@ -120,11 +124,15 @@ export function TagAutocompleteInput({
     const timer = window.setTimeout(() => {
       setLoading(true);
       void api
-        .searchWranglingTags(kind, query, fandomContext, 12)
+        .searchWranglingTags(kind, query, fandomContext, 12, characterContext)
         .then((items) => {
           if (cancelled) return;
           const lowerSelected = new Set(values.map((v) => v.trim().toLowerCase()));
-          setSuggestions(items.filter((item) => !lowerSelected.has(item.name.toLowerCase())));
+          setSuggestions(
+            items.filter(
+              (item) => item.completionPrefix || !lowerSelected.has(item.name.toLowerCase()),
+            ),
+          );
           setActiveIndex(0);
         })
         .catch(() => {
@@ -139,7 +147,7 @@ export function TagAutocompleteInput({
       window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, autocompleteEnabled, kind, query, fandomKey, values]);
+  }, [open, autocompleteEnabled, kind, query, fandomKey, characterKey, values]);
 
   useEffect(() => {
     if (!open) return;
@@ -166,6 +174,26 @@ export function TagAutocompleteInput({
     }
   };
 
+  const selectSuggestion = (item: WranglingSuggestionDto) => {
+    if (item.completionPrefix) {
+      selectingPrefixRef.current = true;
+      setQuery(item.completionPrefix);
+      setOpen(true);
+      setActiveIndex(0);
+      window.requestAnimationFrame(() => {
+        const input = inputRef.current;
+        if (input) {
+          input.focus();
+          const len = item.completionPrefix?.length ?? input.value.length;
+          input.setSelectionRange(len, len);
+        }
+        selectingPrefixRef.current = false;
+      });
+      return;
+    }
+    addTag(item.name);
+  };
+
   const removeTag = (target: string) => {
     onChange(values.filter((v) => v !== target));
     inputRef.current?.focus();
@@ -177,7 +205,9 @@ export function TagAutocompleteInput({
     values.some((v) => v.trim().toLowerCase() === trimmedQuery.toLowerCase());
   const exactSuggestionMatch =
     trimmedQuery.length > 0 &&
-    suggestions.some((s) => s.name.toLowerCase() === trimmedQuery.toLowerCase());
+    suggestions.some(
+      (s) => !s.completionPrefix && s.name.toLowerCase() === trimmedQuery.toLowerCase(),
+    );
   const showAddCustomOption =
     trimmedQuery.length > 0 && !alreadySelected && !exactSuggestionMatch;
   const totalOptions = suggestions.length + (showAddCustomOption ? 1 : 0);
@@ -217,7 +247,7 @@ export function TagAutocompleteInput({
       if (trimmedQuery) {
         event.preventDefault();
         if (open && suggestions.length > 0 && activeIndex < suggestions.length) {
-          addTag(suggestions[activeIndex].name);
+          selectSuggestion(suggestions[activeIndex]);
         } else if (alreadySelected) {
           setQuery("");
           setActiveIndex(0);
@@ -226,7 +256,7 @@ export function TagAutocompleteInput({
         }
       } else if (open && suggestions.length > 0 && activeIndex < suggestions.length) {
         event.preventDefault();
-        addTag(suggestions[activeIndex].name);
+        selectSuggestion(suggestions[activeIndex]);
       }
     } else if (event.key === "Backspace" && !query && values.length > 0) {
       onChange(values.slice(0, -1));
@@ -298,7 +328,10 @@ export function TagAutocompleteInput({
                       onMouseEnter={() => setActiveIndex(idx)}
                       onMouseDown={(e) => {
                         e.preventDefault();
-                        addTag(item.name);
+                        if (item.completionPrefix) {
+                          selectingPrefixRef.current = true;
+                        }
+                        selectSuggestion(item);
                       }}
                     >
                       <span className="tag-ac__option-main">
@@ -312,6 +345,13 @@ export function TagAutocompleteInput({
                         )}
                       </span>
                       <span className="tag-ac__option-badges">
+                        {item.synthesized && (
+                          <span
+                            className={`tag-ac__synth-badge${item.completionPrefix ? " is-prefix" : ""}`}
+                          >
+                            {item.completionPrefix ? "Pick 2nd character" : "From characters"}
+                          </span>
+                        )}
                         {item.fandoms.length > 0 && (
                           <span
                             className={`tag-ac__fandom-pill${item.fandomMatched ? " is-matched" : ""}`}
@@ -319,7 +359,7 @@ export function TagAutocompleteInput({
                             {item.fandoms[0]}
                           </span>
                         )}
-                        {isExact && (
+                        {isExact && !item.completionPrefix && (
                           <span className="tag-ac__add-badge">+ Add</span>
                         )}
                       </span>
@@ -399,6 +439,9 @@ export function TagAutocompleteInput({
             if (autocompleteEnabled) setOpen(true);
           }}
           onBlur={(e) => {
+            if (selectingPrefixRef.current) {
+              return;
+            }
             const next = e.relatedTarget as Node | null;
             if (next && (menuRef.current?.contains(next) || containerRef.current?.contains(next))) {
               return;

@@ -123,12 +123,14 @@ pub fn search_wrangling_tags(
     query: String,
     fandoms: Option<Vec<String>>,
     limit: Option<usize>,
+    characters: Option<Vec<String>>,
     state: State<'_, AppState>,
 ) -> AppResult<Vec<WranglingSuggestion>> {
     let parsed_kind = WranglingTagKind::from_category(&kind)
         .ok_or_else(|| AppError::Validation(format!("Invalid wrangling tag kind '{}'.", kind)))?;
     let ctx = fandoms.unwrap_or_default();
+    let char_ctx = characters.unwrap_or_default();
     let max_items = limit.unwrap_or(15).clamp(1, 40);
     let idx = state.wrangling_index.lock();
-    Ok(idx.search(parsed_kind, &query, &ctx, max_items))
+    Ok(idx.search_with_context(parsed_kind, &query, &ctx, &char_ctx, max_items))
 }

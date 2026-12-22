@@ -5,7 +5,7 @@ use reqwest::header::{CONTENT_TYPE, USER_AGENT};
 use reqwest::{redirect, Client};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -161,6 +161,10 @@ pub struct WranglingSuggestion {
     pub fandoms: Vec<String>,
     pub matched_alias: Option<String>,
     pub fandom_matched: bool,
+    #[serde(default)]
+    pub synthesized: bool,
+    #[serde(default)]
+    pub completion_prefix: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -236,6 +240,17 @@ impl LoadedWranglingIndex {
         fandom_context: &[String],
         limit: usize,
     ) -> Vec<WranglingSuggestion> {
+        self.search_with_context(kind, query, fandom_context, &[], limit)
+    }
+
+    pub fn search_with_context(
+        &self,
+        kind: WranglingTagKind,
+        query: &str,
+        fandom_context: &[String],
+        character_context: &[String],
+        limit: usize,
+    ) -> Vec<WranglingSuggestion> {
         let max_results = limit.clamp(1, 40);
         let q = query.trim().to_ascii_lowercase();
         let active_fandoms: Vec<String> = fandom_context
@@ -250,7 +265,6 @@ impl LoadedWranglingIndex {
 
         let mut scored: Vec<(i32, usize, WranglingSuggestion)> = Vec::new();
         for (idx, entry) in entries.iter().enumerate() {
-            let name_lower = entry.name.to_ascii_lowercase();
             let fandom_matched = use_fandom_boost
                 && entry
                     .fandoms
@@ -271,42 +285,14 @@ impl LoadedWranglingIndex {
                         fandoms: entry.fandoms.clone(),
                         matched_alias: None,
                         fandom_matched,
+                        synthesized: false,
+                        completion_prefix: None,
                     },
                 ));
                 continue;
             }
 
-            let mut matched_alias: Option<String> = None;
-            let text_score = if name_lower == q {
-                Some(0)
-            } else if name_lower.starts_with(&q) {
-                Some(10)
-            } else if name_lower
-                .split(|c: char| !c.is_alphanumeric())
-                .any(|word| word.starts_with(&q))
-            {
-                Some(20)
-            } else if let Some(alias) = entry
-                .aliases
-                .iter()
-                .find(|a| a.to_ascii_lowercase().starts_with(&q))
-            {
-                matched_alias = Some(alias.clone());
-                Some(30)
-            } else if name_lower.contains(&q) {
-                Some(40)
-            } else if let Some(alias) = entry
-                .aliases
-                .iter()
-                .find(|a| a.to_ascii_lowercase().contains(&q))
-            {
-                matched_alias = Some(alias.clone());
-                Some(50)
-            } else {
-                None
-            };
-
-            if let Some(ts) = text_score {
+            if let Some((ts, matched_alias)) = score_entry_text(entry, &q) {
                 let fandom_bonus = if fandom_matched { -100 } else { 0 };
                 scored.push((
                     fandom_bonus + ts,
@@ -317,14 +303,392 @@ impl LoadedWranglingIndex {
                         fandoms: entry.fandoms.clone(),
                         matched_alias,
                         fandom_matched,
+                        synthesized: false,
+                        completion_prefix: None,
                     },
                 ));
             }
         }
 
         scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        scored.into_iter().take(max_results).map(|(_, _, s)| s).collect()
+        let mut results: Vec<WranglingSuggestion> = scored
+            .into_iter()
+            .take(max_results)
+            .map(|(_, _, s)| s)
+            .collect();
+
+        if kind != WranglingTagKind::Relationship {
+            return results;
+        }
+        let has_empty_query_ctx_pairs =
+            q.is_empty() && !query.contains(['/', '&']) && character_context.len() >= 2;
+        if results.len() >= max_results && !(has_empty_query_ctx_pairs && active_fandoms.is_empty()) {
+            return results;
+        }
+
+        let mut seen_names: HashSet<String> = results
+            .iter()
+            .map(|s| s.name.to_ascii_lowercase())
+            .collect();
+
+        // Build augmented character pool preserving custom context characters first.
+        let mut pool: Vec<(WranglingEntry, bool)> = Vec::new();
+        let mut seen_chars: HashSet<String> = HashSet::new();
+        for raw in character_context {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let raw_lower = trimmed.to_ascii_lowercase();
+            if seen_chars.contains(&raw_lower) {
+                continue;
+            }
+            if let Some(existing) = self.characters.iter().find(|c| {
+                c.name.eq_ignore_ascii_case(trimmed)
+                    || c.aliases.iter().any(|a| a.eq_ignore_ascii_case(trimmed))
+            }) {
+                let canon_lower = existing.name.to_ascii_lowercase();
+                if seen_chars.insert(canon_lower) {
+                    seen_chars.insert(raw_lower);
+                    pool.push((existing.clone(), true));
+                }
+            } else {
+                seen_chars.insert(raw_lower);
+                pool.push((
+                    WranglingEntry {
+                        name: trimmed.to_string(),
+                        aliases: Vec::new(),
+                        fandoms: Vec::new(),
+                    },
+                    true,
+                ));
+            }
+        }
+        for c in &self.characters {
+            let key = c.name.trim().to_ascii_lowercase();
+            if seen_chars.insert(key) {
+                pool.push((c.clone(), false));
+            }
+        }
+
+        // Branch A: Explicit pair separator ('/' or '&') at the last occurrence.
+        if let Some(sep_idx) = query.rfind(['/', '&']) {
+            let sep = query[sep_idx..].chars().next().unwrap_or('/');
+            let left_raw = query[..sep_idx].trim();
+            let right_raw = query[sep_idx + sep.len_utf8()..].trim();
+            if !left_raw.is_empty() {
+                let (left_name, left_fandoms): (String, Vec<String>) = pool
+                    .iter()
+                    .find(|(c, _)| c.name.eq_ignore_ascii_case(left_raw))
+                    .or_else(|| {
+                        pool.iter().find(|(c, _)| {
+                            c.aliases.iter().any(|a| a.eq_ignore_ascii_case(left_raw))
+                        })
+                    })
+                    .map(|(c, _)| (c.name.clone(), c.fandoms.clone()))
+                    .unwrap_or_else(|| (left_raw.to_string(), Vec::new()));
+
+                let left_lower = left_name.to_ascii_lowercase();
+                let left_fandoms_lower: HashSet<String> = left_fandoms
+                    .iter()
+                    .map(|f| f.trim().to_ascii_lowercase())
+                    .filter(|f| !f.is_empty())
+                    .collect();
+                let right_lower = right_raw.to_ascii_lowercase();
+
+                let mut candidates: Vec<(i32, usize, WranglingSuggestion)> = Vec::new();
+                for (idx, (partner, in_ctx)) in pool.iter().enumerate() {
+                    if partner.name.to_ascii_lowercase() == left_lower {
+                        continue;
+                    }
+                    let text_score = if right_lower.is_empty() {
+                        0
+                    } else {
+                        match score_entry_text(partner, &right_lower) {
+                            Some((ts, _)) => ts,
+                            None => continue,
+                        }
+                    };
+                    let matches_fandom = partner.fandoms.iter().any(|f| {
+                        let fl = f.trim().to_ascii_lowercase();
+                        active_fandoms.contains(&fl) || left_fandoms_lower.contains(&fl)
+                    });
+                    let priority = (if *in_ctx { -200 } else { 0 })
+                        + (if matches_fandom { -100 } else { 0 })
+                        + text_score;
+
+                    let pair_name = if sep == '/' {
+                        format!("{}/{}", left_name, partner.name)
+                    } else {
+                        format!("{} & {}", left_name, partner.name)
+                    };
+                    if seen_names.contains(&pair_name.to_ascii_lowercase()) {
+                        continue;
+                    }
+                    let merged_fandoms = union_fandoms(&left_fandoms, &partner.fandoms);
+                    let fandom_matched = !active_fandoms.is_empty()
+                        && merged_fandoms
+                            .iter()
+                            .any(|f| active_fandoms.contains(&f.to_ascii_lowercase()));
+
+                    candidates.push((
+                        priority,
+                        idx,
+                        WranglingSuggestion {
+                            name: pair_name,
+                            kind: WranglingTagKind::Relationship,
+                            fandoms: merged_fandoms,
+                            matched_alias: None,
+                            fandom_matched,
+                            synthesized: true,
+                            completion_prefix: None,
+                        },
+                    ));
+                }
+
+                candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                for (_, _, cand) in candidates {
+                    if results.len() >= max_results {
+                        break;
+                    }
+                    if seen_names.insert(cand.name.to_ascii_lowercase()) {
+                        results.push(cand);
+                    }
+                }
+            }
+            return results;
+        }
+
+        // Branch B: No separator present.
+        let ctx_chars: Vec<&WranglingEntry> = pool
+            .iter()
+            .filter_map(|(entry, in_ctx)| if *in_ctx { Some(entry) } else { None })
+            .collect();
+
+        if q.is_empty() {
+            if ctx_chars.len() >= 2 {
+                let mut ctx_pairs: Vec<WranglingSuggestion> = Vec::new();
+                for i in 0..ctx_chars.len() {
+                    for j in (i + 1)..ctx_chars.len() {
+                        let a = ctx_chars[i];
+                        let b = ctx_chars[j];
+                        let merged_fandoms = union_fandoms(&a.fandoms, &b.fandoms);
+                        let fandom_matched = !active_fandoms.is_empty()
+                            && merged_fandoms
+                                .iter()
+                                .any(|f| active_fandoms.contains(&f.to_ascii_lowercase()));
+                        for pair_name in [
+                            format!("{}/{}", a.name, b.name),
+                            format!("{} & {}", a.name, b.name),
+                        ] {
+                            if seen_names.insert(pair_name.to_ascii_lowercase()) {
+                                ctx_pairs.push(WranglingSuggestion {
+                                    name: pair_name,
+                                    kind: WranglingTagKind::Relationship,
+                                    fandoms: merged_fandoms.clone(),
+                                    matched_alias: None,
+                                    fandom_matched,
+                                    synthesized: true,
+                                    completion_prefix: None,
+                                });
+                            }
+                        }
+                    }
+                }
+                if !ctx_pairs.is_empty() {
+                    if results.len() >= max_results && active_fandoms.is_empty() {
+                        let reserve = ctx_pairs.len().min(4).min(max_results);
+                        results.truncate(max_results - reserve);
+                    }
+                    for pair in ctx_pairs {
+                        if results.len() >= max_results {
+                            break;
+                        }
+                        results.push(pair);
+                    }
+                }
+            }
+            return results;
+        }
+
+        if results.len() >= 6 {
+            return results;
+        }
+
+        let mut matching_chars: Vec<(i32, usize, &WranglingEntry)> = Vec::new();
+        for (idx, (c, in_ctx)) in pool.iter().enumerate() {
+            if let Some((ts, _)) = score_entry_text(c, &q) {
+                let matches_active = !active_fandoms.is_empty()
+                    && c.fandoms
+                        .iter()
+                        .any(|f| active_fandoms.contains(&f.trim().to_ascii_lowercase()));
+                let priority = (if *in_ctx { -200 } else { 0 })
+                    + (if matches_active { -100 } else { 0 })
+                    + ts;
+                matching_chars.push((priority, idx, c));
+            }
+        }
+        matching_chars.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+        if let Some((_, _, top_char)) = matching_chars.first() {
+            let top_lower = top_char.name.to_ascii_lowercase();
+            let top_fandom_matched = !active_fandoms.is_empty()
+                && top_char
+                    .fandoms
+                    .iter()
+                    .any(|f| active_fandoms.contains(&f.trim().to_ascii_lowercase()));
+
+            // 1. Pair top character with other characters already in character_context.
+            let mut has_ctx_partner = false;
+            for other in &ctx_chars {
+                if other.name.to_ascii_lowercase() == top_lower {
+                    continue;
+                }
+                has_ctx_partner = true;
+                let merged_fandoms = union_fandoms(&top_char.fandoms, &other.fandoms);
+                let fandom_matched = !active_fandoms.is_empty()
+                    && merged_fandoms
+                        .iter()
+                        .any(|f| active_fandoms.contains(&f.to_ascii_lowercase()));
+                for pair_name in [
+                    format!("{}/{}", top_char.name, other.name),
+                    format!("{} & {}", top_char.name, other.name),
+                ] {
+                    if results.len() >= max_results {
+                        return results;
+                    }
+                    if seen_names.insert(pair_name.to_ascii_lowercase()) {
+                        results.push(WranglingSuggestion {
+                            name: pair_name,
+                            kind: WranglingTagKind::Relationship,
+                            fandoms: merged_fandoms.clone(),
+                            matched_alias: None,
+                            fandom_matched,
+                            synthesized: true,
+                            completion_prefix: None,
+                        });
+                    }
+                }
+            }
+
+            // 2. Emit two interactive pair starters for the top matching character.
+            let starters = [
+                (
+                    format!("{}/...", top_char.name),
+                    format!("{}/", top_char.name),
+                ),
+                (
+                    format!("{} & ...", top_char.name),
+                    format!("{} & ", top_char.name),
+                ),
+            ];
+            for (label, prefix) in starters {
+                if results.len() >= max_results {
+                    return results;
+                }
+                if seen_names.insert(label.to_ascii_lowercase()) {
+                    results.push(WranglingSuggestion {
+                        name: label,
+                        kind: WranglingTagKind::Relationship,
+                        fandoms: top_char.fandoms.clone(),
+                        matched_alias: None,
+                        fandom_matched: top_fandom_matched,
+                        synthesized: true,
+                        completion_prefix: Some(prefix),
+                    });
+                }
+            }
+
+            // 3. Fallback: up to 2 same-fandom partners if no character_context partners exist.
+            if !has_ctx_partner && results.len() < max_results && !top_char.fandoms.is_empty() {
+                let top_fandoms_lower: HashSet<String> = top_char
+                    .fandoms
+                    .iter()
+                    .map(|f| f.trim().to_ascii_lowercase())
+                    .filter(|f| !f.is_empty())
+                    .collect();
+                let mut added_co = 0usize;
+                for co in &self.characters {
+                    if results.len() >= max_results || added_co >= 2 {
+                        break;
+                    }
+                    if co.name.to_ascii_lowercase() == top_lower {
+                        continue;
+                    }
+                    let shares_fandom = co
+                        .fandoms
+                        .iter()
+                        .any(|f| top_fandoms_lower.contains(&f.trim().to_ascii_lowercase()));
+                    if !shares_fandom {
+                        continue;
+                    }
+                    let pair_name = format!("{}/{}", top_char.name, co.name);
+                    if seen_names.insert(pair_name.to_ascii_lowercase()) {
+                        let merged_fandoms = union_fandoms(&top_char.fandoms, &co.fandoms);
+                        let fandom_matched = !active_fandoms.is_empty()
+                            && merged_fandoms
+                                .iter()
+                                .any(|f| active_fandoms.contains(&f.to_ascii_lowercase()));
+                        results.push(WranglingSuggestion {
+                            name: pair_name,
+                            kind: WranglingTagKind::Relationship,
+                            fandoms: merged_fandoms,
+                            matched_alias: None,
+                            fandom_matched,
+                            synthesized: true,
+                            completion_prefix: None,
+                        });
+                        added_co += 1;
+                    }
+                }
+            }
+        }
+
+        results
     }
+}
+
+fn score_entry_text(entry: &WranglingEntry, q_lower: &str) -> Option<(i32, Option<String>)> {
+    let name_lower = entry.name.to_ascii_lowercase();
+    if name_lower == q_lower {
+        Some((0, None))
+    } else if name_lower.starts_with(q_lower) {
+        Some((10, None))
+    } else if name_lower
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| word.starts_with(q_lower))
+    {
+        Some((20, None))
+    } else if let Some(alias) = entry
+        .aliases
+        .iter()
+        .find(|a| a.to_ascii_lowercase().starts_with(q_lower))
+    {
+        Some((30, Some(alias.clone())))
+    } else if name_lower.contains(q_lower) {
+        Some((40, None))
+    } else {
+        entry
+            .aliases
+            .iter()
+            .find(|a| a.to_ascii_lowercase().contains(q_lower))
+            .map(|alias| (50, Some(alias.clone())))
+    }
+}
+
+fn union_fandoms(a: &[String], b: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for f in a.iter().chain(b.iter()) {
+        let trimmed = f.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen.insert(trimmed.to_ascii_lowercase()) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
 }
 
 pub fn compute_sha256_hex(bytes: &[u8]) -> String {
@@ -936,6 +1300,117 @@ ffffffffffffffffffffffffffffffffffffffff refs/tags/not-semver
         let alias_ship = idx.search(WranglingTagKind::Relationship, "mizuena", &[], 5);
         assert_eq!(alias_ship[0].name, "Akiyama Mizuki/Shinonome Ena");
         assert_eq!(alias_ship[0].matched_alias.as_deref(), Some("Mizuena"));
+        assert!(!alias_ship[0].synthesized);
+        assert!(alias_ship[0].completion_prefix.is_none());
+    }
+
+    #[test]
+    fn dynamic_relationship_synthesis_handles_separators_and_character_context() {
+        let idx = LoadedWranglingIndex::load_bundled_starter();
+
+        // Predefined ship still ranks #1 with synthesized == false.
+        let alias_ship = idx.search_with_context(
+            WranglingTagKind::Relationship,
+            "mizuena",
+            &[],
+            &[],
+            5,
+        );
+        assert_eq!(alias_ship[0].name, "Akiyama Mizuki/Shinonome Ena");
+        assert!(!alias_ship[0].synthesized);
+
+        // Typing "Caelus/" with Furina in character_context ranks crossover pair first.
+        let caelus_slash = idx.search_with_context(
+            WranglingTagKind::Relationship,
+            "Caelus/",
+            &[],
+            &["Furina".to_string()],
+            12,
+        );
+        assert_eq!(
+            caelus_slash[0].name,
+            "Caelus (Honkai: Star Rail)/Furina (Genshin Impact)"
+        );
+        assert!(caelus_slash[0].synthesized);
+        assert!(caelus_slash[0].completion_prefix.is_none());
+
+        // Typing "Caelus/Fur" synthesizes crossover pair even with empty character_context.
+        let caelus_fur = idx.search_with_context(
+            WranglingTagKind::Relationship,
+            "Caelus/Fur",
+            &[],
+            &[],
+            12,
+        );
+        let found_fur = caelus_fur
+            .iter()
+            .find(|s| s.name == "Caelus (Honkai: Star Rail)/Furina (Genshin Impact)")
+            .expect("expected synthesized crossover pair");
+        assert!(found_fur.synthesized);
+
+        // Typing "Caelus & Dan" synthesizes platonic pair with canonical names.
+        let caelus_dan = idx.search_with_context(
+            WranglingTagKind::Relationship,
+            "Caelus & Dan",
+            &[],
+            &[],
+            12,
+        );
+        let found_dan = caelus_dan
+            .iter()
+            .find(|s| s.name == "Caelus (Honkai: Star Rail) & Dan Heng (Honkai: Star Rail)")
+            .expect("expected synthesized platonic pair");
+        assert!(found_dan.synthesized);
+
+        // Searching "Furina" without separator supplements predefined ships with pair builders.
+        let furina_no_ctx = idx.search_with_context(
+            WranglingTagKind::Relationship,
+            "Furina",
+            &[],
+            &[],
+            12,
+        );
+        assert!(furina_no_ctx
+            .iter()
+            .any(|s| s.name == "Furina/Neuvillette (Genshin Impact)" && !s.synthesized));
+        assert!(furina_no_ctx
+            .iter()
+            .any(|s| s.completion_prefix.as_deref() == Some("Furina (Genshin Impact)/")
+                && s.synthesized));
+        assert!(furina_no_ctx
+            .iter()
+            .any(|s| s.completion_prefix.as_deref() == Some("Furina (Genshin Impact) & ")
+                && s.synthesized));
+
+        // Searching "Furina" with character_context includes crossover pairs from context.
+        let furina_with_ctx = idx.search_with_context(
+            WranglingTagKind::Relationship,
+            "Furina",
+            &[],
+            &["Caelus".to_string()],
+            12,
+        );
+        assert!(furina_with_ctx.iter().any(|s| {
+            s.name == "Furina (Genshin Impact)/Caelus (Honkai: Star Rail)" && s.synthesized
+        }));
+        assert!(furina_with_ctx.iter().any(|s| {
+            s.name == "Furina (Genshin Impact) & Caelus (Honkai: Star Rail)" && s.synthesized
+        }));
+
+        // Empty query with 2+ custom characters synthesizes romantic and platonic pairs.
+        let custom_empty = idx.search_with_context(
+            WranglingTagKind::Relationship,
+            "",
+            &[],
+            &["Maren".to_string(), "Rowan".to_string()],
+            12,
+        );
+        assert!(custom_empty
+            .iter()
+            .any(|s| s.name == "Maren/Rowan" && s.synthesized));
+        assert!(custom_empty
+            .iter()
+            .any(|s| s.name == "Maren & Rowan" && s.synthesized));
     }
 
     #[test]

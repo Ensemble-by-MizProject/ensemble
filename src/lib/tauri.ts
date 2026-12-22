@@ -2748,6 +2748,7 @@ export const api = {
     query: string,
     fandoms?: string[],
     limit = 15,
+    characters?: string[],
   ): Promise<WranglingSuggestionDto[]> {
     if (isTauriRuntime()) {
       return invoke("search_wrangling_tags", {
@@ -2755,6 +2756,7 @@ export const api = {
         query,
         fandoms: fandoms ?? [],
         limit,
+        characters: characters ?? [],
       });
     }
     const starter = (await import("../../crates/ensemble-net/resources/wrangling_starter.json")).default;
@@ -2766,13 +2768,46 @@ export const api = {
           : kind === "relationship"
             ? starter.relationships
             : starter.freeforms;
+    const maxResults = Math.min(40, Math.max(1, limit));
     const q = query.trim().toLowerCase();
     const ctx = (fandoms ?? []).map((f) => f.trim().toLowerCase()).filter(Boolean);
     const boostFandom = ctx.length > 0 && (kind === "character" || kind === "relationship");
 
+    const scoreEntryText = (
+      entry: { name: string; aliases: string[] },
+      qLower: string,
+    ): { score: number; matchedAlias: string | null } | null => {
+      const nameLower = entry.name.toLowerCase();
+      if (nameLower === qLower) return { score: 0, matchedAlias: null };
+      if (nameLower.startsWith(qLower)) return { score: 10, matchedAlias: null };
+      if (nameLower.split(/[^a-z0-9]+/i).some((w) => w.startsWith(qLower))) {
+        return { score: 20, matchedAlias: null };
+      }
+      const prefixAlias = entry.aliases.find((a) => a.toLowerCase().startsWith(qLower));
+      if (prefixAlias) return { score: 30, matchedAlias: prefixAlias };
+      if (nameLower.includes(qLower)) return { score: 40, matchedAlias: null };
+      const subAlias = entry.aliases.find((a) => a.toLowerCase().includes(qLower));
+      if (subAlias) return { score: 50, matchedAlias: subAlias };
+      return null;
+    };
+
+    const unionFandoms = (a: string[], b: string[]): string[] => {
+      const out: string[] = [];
+      const seen = new Set<string>();
+      for (const f of [...a, ...b]) {
+        const t = f.trim();
+        if (!t) continue;
+        const k = t.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          out.push(t);
+        }
+      }
+      return out;
+    };
+
     const scored: { score: number; idx: number; item: WranglingSuggestionDto }[] = [];
     pool.forEach((entry, idx) => {
-      const nameLower = entry.name.toLowerCase();
       const fandomMatched =
         boostFandom && entry.fandoms.some((f) => ctx.includes(f.trim().toLowerCase()));
       if (!q) {
@@ -2786,45 +2821,301 @@ export const api = {
             fandoms: entry.fandoms,
             matchedAlias: null,
             fandomMatched,
+            synthesized: false,
+            completionPrefix: null,
           },
         });
         return;
       }
-      let matchedAlias: string | null = null;
-      let textScore: number | null = null;
-      if (nameLower === q) textScore = 0;
-      else if (nameLower.startsWith(q)) textScore = 10;
-      else if (nameLower.split(/[^a-z0-9]+/i).some((w) => w.startsWith(q))) textScore = 20;
-      else {
-        const prefixAlias = entry.aliases.find((a) => a.toLowerCase().startsWith(q));
-        if (prefixAlias) {
-          matchedAlias = prefixAlias;
-          textScore = 30;
-        } else if (nameLower.includes(q)) {
-          textScore = 40;
-        } else {
-          const subAlias = entry.aliases.find((a) => a.toLowerCase().includes(q));
-          if (subAlias) {
-            matchedAlias = subAlias;
-            textScore = 50;
-          }
-        }
-      }
-      if (textScore !== null) {
+      const match = scoreEntryText(entry, q);
+      if (match) {
         scored.push({
-          score: (fandomMatched ? -100 : 0) + textScore,
+          score: (fandomMatched ? -100 : 0) + match.score,
           idx,
           item: {
             name: entry.name,
             kind,
             fandoms: entry.fandoms,
-            matchedAlias,
+            matchedAlias: match.matchedAlias,
             fandomMatched,
+            synthesized: false,
+            completionPrefix: null,
           },
         });
       }
     });
     scored.sort((a, b) => a.score - b.score || a.idx - b.idx);
-    return scored.slice(0, Math.min(40, Math.max(1, limit))).map((s) => s.item);
+    const results = scored.slice(0, maxResults).map((s) => s.item);
+
+    if (kind !== "relationship") {
+      return results;
+    }
+    const hasEmptyQueryCtxPairs =
+      !q && !query.includes("/") && !query.includes("&") && (characters?.length ?? 0) >= 2;
+    if (results.length >= maxResults && !(hasEmptyQueryCtxPairs && ctx.length === 0)) {
+      return results;
+    }
+
+    const seenNames = new Set(results.map((r) => r.name.toLowerCase()));
+
+    type CharPoolEntry = {
+      name: string;
+      aliases: string[];
+      fandoms: string[];
+      inCtx: boolean;
+    };
+    const charPool: CharPoolEntry[] = [];
+    const seenChars = new Set<string>();
+    for (const raw of characters ?? []) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const rawLower = trimmed.toLowerCase();
+      if (seenChars.has(rawLower)) continue;
+      const existing = starter.characters.find(
+        (c) =>
+          c.name.toLowerCase() === rawLower ||
+          c.aliases.some((a) => a.toLowerCase() === rawLower),
+      );
+      if (existing) {
+        const canonLower = existing.name.toLowerCase();
+        if (!seenChars.has(canonLower)) {
+          seenChars.add(canonLower);
+          seenChars.add(rawLower);
+          charPool.push({
+            name: existing.name,
+            aliases: existing.aliases,
+            fandoms: existing.fandoms,
+            inCtx: true,
+          });
+        }
+      } else {
+        seenChars.add(rawLower);
+        charPool.push({ name: trimmed, aliases: [], fandoms: [], inCtx: true });
+      }
+    }
+    for (const c of starter.characters) {
+      const key = c.name.trim().toLowerCase();
+      if (!seenChars.has(key)) {
+        seenChars.add(key);
+        charPool.push({
+          name: c.name,
+          aliases: c.aliases,
+          fandoms: c.fandoms,
+          inCtx: false,
+        });
+      }
+    }
+
+    const lastSlash = query.lastIndexOf("/");
+    const lastAmp = query.lastIndexOf("&");
+    const sepIdx = Math.max(lastSlash, lastAmp);
+    if (sepIdx !== -1) {
+      const sep = query[sepIdx];
+      const leftRaw = query.slice(0, sepIdx).trim();
+      const rightRaw = query.slice(sepIdx + 1).trim();
+      if (leftRaw) {
+        const leftLowerRaw = leftRaw.toLowerCase();
+        const leftMatch =
+          charPool.find((c) => c.name.toLowerCase() === leftLowerRaw) ??
+          charPool.find((c) => c.aliases.some((a) => a.toLowerCase() === leftLowerRaw));
+        const leftName = leftMatch ? leftMatch.name : leftRaw;
+        const leftFandoms = leftMatch ? leftMatch.fandoms : [];
+        const leftLower = leftName.toLowerCase();
+        const leftFandomSet = new Set(leftFandoms.map((f) => f.trim().toLowerCase()).filter(Boolean));
+        const rightLower = rightRaw.toLowerCase();
+
+        const candidates: { score: number; idx: number; item: WranglingSuggestionDto }[] = [];
+        charPool.forEach((partner, idx) => {
+          if (partner.name.toLowerCase() === leftLower) return;
+          let textScore = 0;
+          if (rightLower) {
+            const m = scoreEntryText(partner, rightLower);
+            if (!m) return;
+            textScore = m.score;
+          }
+          const matchesFandom = partner.fandoms.some((f) => {
+            const fl = f.trim().toLowerCase();
+            return ctx.includes(fl) || leftFandomSet.has(fl);
+          });
+          const priority =
+            (partner.inCtx ? -200 : 0) + (matchesFandom ? -100 : 0) + textScore;
+          const pairName =
+            sep === "/" ? `${leftName}/${partner.name}` : `${leftName} & ${partner.name}`;
+          if (seenNames.has(pairName.toLowerCase())) return;
+          const mergedFandoms = unionFandoms(leftFandoms, partner.fandoms);
+          const fandomMatched =
+            ctx.length > 0 && mergedFandoms.some((f) => ctx.includes(f.toLowerCase()));
+          candidates.push({
+            score: priority,
+            idx,
+            item: {
+              name: pairName,
+              kind: "relationship",
+              fandoms: mergedFandoms,
+              matchedAlias: null,
+              fandomMatched,
+              synthesized: true,
+              completionPrefix: null,
+            },
+          });
+        });
+        candidates.sort((a, b) => a.score - b.score || a.idx - b.idx);
+        for (const cand of candidates) {
+          if (results.length >= maxResults) break;
+          const key = cand.item.name.toLowerCase();
+          if (!seenNames.has(key)) {
+            seenNames.add(key);
+            results.push(cand.item);
+          }
+        }
+      }
+      return results;
+    }
+
+    const ctxChars = charPool.filter((c) => c.inCtx);
+    if (!q) {
+      if (ctxChars.length >= 2) {
+        const ctxPairs: WranglingSuggestionDto[] = [];
+        for (let i = 0; i < ctxChars.length; i += 1) {
+          for (let j = i + 1; j < ctxChars.length; j += 1) {
+            const a = ctxChars[i];
+            const b = ctxChars[j];
+            const mergedFandoms = unionFandoms(a.fandoms, b.fandoms);
+            const fandomMatched =
+              ctx.length > 0 && mergedFandoms.some((f) => ctx.includes(f.toLowerCase()));
+            for (const pairName of [`${a.name}/${b.name}`, `${a.name} & ${b.name}`]) {
+              const key = pairName.toLowerCase();
+              if (!seenNames.has(key)) {
+                seenNames.add(key);
+                ctxPairs.push({
+                  name: pairName,
+                  kind: "relationship",
+                  fandoms: mergedFandoms,
+                  matchedAlias: null,
+                  fandomMatched,
+                  synthesized: true,
+                  completionPrefix: null,
+                });
+              }
+            }
+          }
+        }
+        if (ctxPairs.length > 0) {
+          if (results.length >= maxResults && ctx.length === 0) {
+            const reserve = Math.min(ctxPairs.length, 4, maxResults);
+            results.splice(maxResults - reserve);
+          }
+          for (const pair of ctxPairs) {
+            if (results.length >= maxResults) break;
+            results.push(pair);
+          }
+        }
+      }
+      return results;
+    }
+
+    if (results.length >= 6) return results;
+
+    const matchingChars: { score: number; idx: number; entry: CharPoolEntry }[] = [];
+    charPool.forEach((c, idx) => {
+      const m = scoreEntryText(c, q);
+      if (!m) return;
+      const matchesActive =
+        ctx.length > 0 && c.fandoms.some((f) => ctx.includes(f.trim().toLowerCase()));
+      matchingChars.push({
+        score: (c.inCtx ? -200 : 0) + (matchesActive ? -100 : 0) + m.score,
+        idx,
+        entry: c,
+      });
+    });
+    matchingChars.sort((a, b) => a.score - b.score || a.idx - b.idx);
+
+    const topChar = matchingChars[0]?.entry;
+    if (topChar) {
+      const topLower = topChar.name.toLowerCase();
+      const topFandomMatched =
+        ctx.length > 0 && topChar.fandoms.some((f) => ctx.includes(f.trim().toLowerCase()));
+
+      let hasCtxPartner = false;
+      for (const other of ctxChars) {
+        if (other.name.toLowerCase() === topLower) continue;
+        hasCtxPartner = true;
+        const mergedFandoms = unionFandoms(topChar.fandoms, other.fandoms);
+        const fandomMatched =
+          ctx.length > 0 && mergedFandoms.some((f) => ctx.includes(f.toLowerCase()));
+        for (const pairName of [
+          `${topChar.name}/${other.name}`,
+          `${topChar.name} & ${other.name}`,
+        ]) {
+          if (results.length >= maxResults) return results;
+          const key = pairName.toLowerCase();
+          if (!seenNames.has(key)) {
+            seenNames.add(key);
+            results.push({
+              name: pairName,
+              kind: "relationship",
+              fandoms: mergedFandoms,
+              matchedAlias: null,
+              fandomMatched,
+              synthesized: true,
+              completionPrefix: null,
+            });
+          }
+        }
+      }
+
+      const starters: [string, string][] = [
+        [`${topChar.name}/...`, `${topChar.name}/`],
+        [`${topChar.name} & ...`, `${topChar.name} & `],
+      ];
+      for (const [label, prefix] of starters) {
+        if (results.length >= maxResults) return results;
+        const key = label.toLowerCase();
+        if (!seenNames.has(key)) {
+          seenNames.add(key);
+          results.push({
+            name: label,
+            kind: "relationship",
+            fandoms: topChar.fandoms,
+            matchedAlias: null,
+            fandomMatched: topFandomMatched,
+            synthesized: true,
+            completionPrefix: prefix,
+          });
+        }
+      }
+
+      if (!hasCtxPartner && results.length < maxResults && topChar.fandoms.length > 0) {
+        const topFandomSet = new Set(
+          topChar.fandoms.map((f) => f.trim().toLowerCase()).filter(Boolean),
+        );
+        let addedCo = 0;
+        for (const co of starter.characters) {
+          if (results.length >= maxResults || addedCo >= 2) break;
+          if (co.name.toLowerCase() === topLower) continue;
+          if (!co.fandoms.some((f) => topFandomSet.has(f.trim().toLowerCase()))) continue;
+          const pairName = `${topChar.name}/${co.name}`;
+          const key = pairName.toLowerCase();
+          if (!seenNames.has(key)) {
+            seenNames.add(key);
+            const mergedFandoms = unionFandoms(topChar.fandoms, co.fandoms);
+            const fandomMatched =
+              ctx.length > 0 && mergedFandoms.some((f) => ctx.includes(f.toLowerCase()));
+            results.push({
+              name: pairName,
+              kind: "relationship",
+              fandoms: mergedFandoms,
+              matchedAlias: null,
+              fandomMatched,
+              synthesized: true,
+              completionPrefix: null,
+            });
+            addedCo += 1;
+          }
+        }
+      }
+    }
+
+    return results;
   },
 };

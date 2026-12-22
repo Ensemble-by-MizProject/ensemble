@@ -1538,6 +1538,35 @@
   color: var(--color-accent-text);
 }
 
+.tag-ac__synth-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background-color: var(--color-surface-base);
+  border: 1px solid var(--color-border-outline);
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.tag-ac__synth-badge.is-prefix {
+  border-color: var(--color-accent-text);
+  color: var(--color-accent-text);
+}
+
+.tag-ac__option.is-active .tag-ac__synth-badge {
+  background-color: var(--color-surface-base);
+  color: var(--color-text-primary);
+  border-color: var(--color-border-outline);
+}
+
+.tag-ac__option.is-active .tag-ac__synth-badge.is-prefix {
+  color: var(--color-accent-text);
+  border-color: var(--color-accent-text);
+}
+
 .tag-ac__empty {
   padding: 10px;
   font-size: 12px;

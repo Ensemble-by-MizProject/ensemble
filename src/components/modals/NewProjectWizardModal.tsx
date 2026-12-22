@@ -399,9 +399,10 @@ export function NewProjectWizardModal({
                 values={relationships}
                 onChange={setRelationships}
                 fandomContext={fandoms}
+                characterContext={characters}
                 autocompleteEnabled={autocompleteEnabled}
                 placeholder="Use / for romantic ships and & for platonic relationships..."
-                hint="AO3 convention: Character A/Character B (romantic) or Character A & Character B (platonic)."
+                hint="AO3 convention: A/B (romantic) or A & B (platonic). Typing / or & suggests any character from the wrangling index."
               />
             </div>
           )}

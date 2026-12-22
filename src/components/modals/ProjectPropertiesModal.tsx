@@ -310,9 +310,10 @@ export function ProjectPropertiesModal({
               values={relationships}
               onChange={setRelationships}
               fandomContext={fandoms}
+              characterContext={characters}
               autocompleteEnabled={autocompleteEnabled}
               placeholder="Character A/Character B, Character C & Character D"
-              hint="Use / for romantic and & for platonic relationships."
+              hint="Use / for romantic and & for platonic. Typing / or & suggests any character from the wrangling index."
             />
           </div>
 
