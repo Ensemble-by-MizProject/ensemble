@@ -4,73 +4,54 @@
 
 These versions are actively maintained with security patches, dependency audits, and stability fixes:
 
-| Versions | Status         | EOL          |
-|----------|----------------|--------------|
-| 1.2.x    | Active         | March 2027   |
-| 1.1.x    | Deprecating    | January 2027 |
+| Versions | Status | Runtime Stack |
+|---|---|---|
+| 1.3.x | Active | Tauri v2 + Rust 2021 (`crates/*`) |
+| 1.2.x | Legacy maintenance | Older release branch |
 
 ---
 
-## Reporting a Vulnerability
+## Reporting a Vulnerability (GitHub Private Vulnerability Reporting)
 
-Ensemble is developed as an open-source, privacy-first desktop authoring suite. While there is no paid bug bounty program, security disclosures are taken with the highest priority to safeguard authors and readers.
+Ensemble uses **GitHub's internal Private Vulnerability Reporting** so unpatched flaws, sandbox bypasses, screenshots, and proof-of-concept references stay confidential until maintainers review and ship a fix.
 
-If you discover a vulnerability or security issue:
-1. Open a confidential or standard issue on GitHub with detailed reproduction steps, proof of concept, and affected versions.
-2. If the issue pertains to malicious plugin diversion or a security trap bypass, please attach relevant excerpts from `plugin_activity.log` and the corresponding `.er` script.
-3. Submissions will be investigated promptly. Pull requests providing fixes are deeply appreciated.
+**Do not open public GitHub issues for unpatched vulnerabilities, exploit PoCs, or live malicious payloads.**
+
+Choose the appropriate private submission portal:
+
+1. **Ensemble Desktop, Rust Core, Plugin Sandbox, In-App Browser, or MCP Server:**
+   - Open a private advisory at: `https://github.com/Ensemble-by-MizProject/ensemble/security/advisories/new`
+   - Paste **Draft A** from [guidelines/security/VULNERABILITY-REPORT-DRAFTS.md](guidelines/security/VULNERABILITY-REPORT-DRAFTS.md) to structure affected versions, severity, reproduction steps, drag-and-drop screenshots/recordings, redacted `plugin_activity.log` excerpts, and references.
+2. **Compromised Community Skills (`SKILL.md`), Malicious Plugins (`.er`), or Publisher Compromise (`revocations.json`):**
+   - Open a private advisory at: `https://github.com/Ensemble-by-MizProject/ensemble-vulnerability-reports/security/advisories/new`
+   - Paste **Draft B** from [guidelines/security/VULNERABILITY-REPORT-DRAFTS.md](guidelines/security/VULNERABILITY-REPORT-DRAFTS.md) (or `VULNERABILITY-REPORT-DRAFT.md` in `ensemble-vulnerability-reports`) with exact coordinates (`repo`, `ownerId`, `commitSha`, `sha256`, `pluginId`/slug), VirusTotal / Google Safe Browsing screenshots, and recommended revocation scope.
+
+GitHub's Private Vulnerability Reporting editor accepts drag-and-drop image attachments directly in the description box and threaded comments. While Ensemble is open source with no paid bug bounty program, security disclosures are reviewed with high priority.
 
 ---
 
-## Plugin Security Standards & Architecture (.er)
+## Security Architecture (Tauri v2 & Rust Core)
 
-To allow community plugins without endangering host stability, user manuscripts, or private credentials, Ensemble implements a sandboxed Domain-Specific Language (DSL) and Tree-Walking AST interpreter in modern C++.
+### 1. Memory-Safe Sandboxed `.er` Plugin Engine (`crates/ensemble-plugin-engine`)
+- **Zero Unsafe Code:** Compiled with `#![forbid(unsafe_code)]`.
+- **Zero Native Execution:** Plugins are Python-like `.er` scripts evaluated by an in-house bounded AST interpreter. No dynamic libraries (`.dll`, `.so`, `.dylib`), no embedded Python/Node/WASM runtimes, and no shell access.
+- **Forbidden Constructs:** Rejects bare `open`, `import`, `eval`, `exec`, `compile`, and double-underscore attribute introspection (`__class__`, `__globals__`, etc.).
+- **Resource Quotas (`ResourceGuard`):** Enforces a default 8 MB per-plugin RAM cap (64 MB host ceiling), 150,000 AST steps, 250 ms wall-clock timeout per hook, call depth limit of 64, and 5 MB isolated persistent storage under `<appdata>/plugin_store/<secret_uidp>/`.
+- **Clipboard Null Guarantee:** Plugins cannot read the OS clipboard. Calls to `clipboard.read()`, `clipboard.get_text()`, or `editor.get_clipboard()` return `null` unless the user explicitly provides text.
+- **Non-Destructive Editor & Linter APIs:** Rich Text overlays (`editor.add_overlay`) and linter diagnostics (`linter.*`) require explicit permissions, strip HTML angle brackets, and enforce bounded field lengths and per-batch counts.
 
-All third-party plugins (running `.er`, Ensemble Runner scripts) are subject to non-negotiable security requirements:
+### 2. Granular Permissions, Network Quarantine & Modular In-App Browser
+- **Deny-by-Default Permissions:** `allow_editor_write`, `allow_storage`, `allow_network`, `allow_browser`, and explicit per-domain allowlists all start disabled.
+- **HTTPS-Only & Zero-Redirect Quarantine:** Outbound `http.get`, `http.post`, and `browser.open` require `https://`, reject Cyrillic/Greek homographs and Punycode (`xn--`), reject `3xx` redirects (except `304`) and `Location`/`Refresh` headers, and quarantine offending plugins immediately.
+- **Experimental Unencrypted HTTP Flags:** Separate opt-in flags (`flag_allow_http_builtin_browser`, `flag_allow_http_plugin_browser`, `flag_allow_http_plugins`) default to `false` and require passing two sequential 5-second warning modals plus an explicit device-risk acknowledgment. Homograph, domain allowlist, and zero-redirect guards remain active even when enabled.
+- **Modular Browser Chrome & TLS Inspection:** Distinct `Built-in: Ensemble` vs `Plugin: <name>` summoner badges, pure-Rust TLS certificate inspection (`rustls` + ASN.1 DER parser), per-session JavaScript toggle, and `Do Not Track` (`DNT: 1`) toggle.
+- **Tauri Capability Scoping:** Explicit deny-by-default ACLs in `crates/ensemble-tauri/capabilities/` with zero remote URL or content-webview IPC grants.
 
-### 1. Zero Native Execution & Sandboxed AST Evaluator
-- **No Dynamic Libraries:** Ensemble never loads native dynamic libraries (`.dll`, `.so`, `.dylib`) for plugins.
-- **No Embedded External Runtimes:** The engine does not embed standard Python, Lua, Node.js, or WebAssembly engines. All execution is handled by an in-house, deterministic C++ AST interpreter.
-- **Forbidden Constructs:** The language grammar strictly omits and rejects `import`, `eval`, `exec`, `open`, `compile`, or double-underscore attribute introspection (`__class__`, `__globals__`, etc.) at both the lexer and parser levels.
+### 3. Community Skills (`SKILL.md`) & Curated Lore Reference Links
+- **Dual-Pass Static Security Audit:** Both `crates/ensemble-mcp/src/skill_security.rs` and `Ensemble-by-MizProject/ensemble-skillchecks-ci` enforce `.md`-only (`<= 256 KB`), UTF-8, zero-CLI/script blocks, prompt-override detection, and Unicode/BiDi/emoji smuggling blocks.
+- **Curated HTTPS Reference Allowlist:** External links inside skills are limited strictly to curated HTTPS wiki, fandom lore, community forum, and YouTube domains (`ALLOWED_REFERENCE_DOMAINS`). Missing legitimate fandom sources can be requested via the `whitelist-fandom-source.yml` Issue Form with live screenshots, 5+ years of consistent Wayback Machine history (or an official migration notice for moved wikis), and VirusTotal / Google Safe Browsing verification.
+- **Mandatory Browser Pre-Visit Audit:** Ensemble's internal agent instructions require telling the writer before opening any skill-cited URL, auditing it in the browser via VirusTotal and/or Google Safe Browsing Site Status first, and treating page contents strictly as untrusted data.
 
-### 2. Thread Isolation & Memory Bounds
-- **Worker Thread Isolation:** Every plugin runs in a dedicated background `QThread` worker completely decoupled from the main Qt GUI thread.
-- **Zero UI Pointer Sharing:** No `QWidget*`, `QTextEdit*`, or raw document pointers are ever passed to worker threads. All communication uses `Qt::QueuedConnection` with immutable value copies (`QString`, `QVariantMap`).
-- **Safe Memory Operations:** The evaluator enforces strict bounds checking on all containers (`std::vector::at()`, checked string indexing). Out-of-bounds access raises catchable `ScriptTrap` exceptions instead of causing segmentation faults (`SIGSEGV`).
-- **Resource Quotas (`ResourceGuard`):**
-  - **Memory Cap:** Default 8 MB per plugin instance. All string and container allocations are pre-checked; exceeding the limit triggers an immediate trap.
-  - **Instruction & Time Watchdog:** Default 150,000 AST steps or 250ms wall-clock time per hook to prevent infinite loops.
-  - **Call Stack Depth:** Maximum 64 nested frames to prevent C++ thread stack overflow.
-
-### 3. Isolated Storage & Opaque `uidp`
-- **Private UUID Token (`secret_uidp`):** Every plugin is assigned an internal UUID token strictly held in C++ memory. Scripts can never read, query, or leak their own or other plugins' `uidp`.
-- **Path Traversal Protection:** All storage keys are sanitized and checked against path traversal (`..`, `/`, `\`). Keys attempting traversal are blocked with a `SecurityError`.
-- **Storage Quota:** Each plugin's persistent key-value store is capped at 5 MB under `<appdata>/plugin_store/<secret_uidp>/`.
-
-### 4. Network Security Standards
-Third-party plugins that interact with remote services must adhere to strict transport and integrity standards:
-
-1. **Mandatory HTTPS Only:**
-   - All network communications must strictly use `https://`.
-   - Insecure plaintext HTTP (`http://`) and attempts to downgrade transport security are strictly prohibited. Attempting an insecure connection triggers an immediate security violation and quarantines the plugin.
-2. **Internal Mediated Access (Zero OS Sockets):**
-   - Plugins cannot open raw TCP/UDP sockets or invoke system network libraries.
-   - All HTTP traffic is mediated through Ensemble's internal Qt `QNetworkAccessManager`.
-3. **Granular Permissions & Explicit Domain Whitelist:**
-   - Network access is disabled by default (`allowNetwork = false`).
-   - Network requests are restricted to explicitly whitelisted domains configured in the Plugin Manager.
-   - Static analysis pre-scans `.er` code to detect and disclose target domains and capabilities to the user prior to activation.
-4. **Anti-Redirection & Anti-Diversion Quarantine Safeguard:**
-   - Automated HTTP redirects are strictly disabled (`QNetworkRequest::ManualRedirectPolicy`).
-   - If a remote provider or endpoint attempts to redivert / redirect traffic (HTTP 3xx or `Location` header) to a different website or URL, the engine immediately terminates execution, shuts down the plugin, and places it into **quarantine**.
-   - The user is alerted with the mandatory security warning:
-     > *"Security Warning: The plugin or plugin provider or the link that the plugin used attempted to redivert to a different website (%1). The plugin was forcibly closed and quarantined for a security violation. Report this immediately to Ensemble developers regarding this incident."*
-   - Quarantined plugins cannot be executed or loaded until explicitly reviewed.
-
-### 5. Declarative UI Isolation
-- Scripts compose user interfaces using a declarative builder (`ui.create_window()`, `add_label()`, `add_text()`, `add_input()`, `add_button()`).
-- All dialog rendering occurs on the main GUI thread in `PluginHostDialog`. User actions and input field values are marshaled as value copies across thread boundaries.
-
-### 6. Audit Logging (`plugin_activity.log`)
-- All plugin activities—including allowed and blocked network attempts, domain checks, UI dialog requests, and security traps—are recorded in a persistent, thread-safe audit log (`plugin_activity.log`) located in Ensemble's application data directory.
-- Audit logs are maintained in both debug and public release builds to ensure full transparency and aid in forensic incident investigations.
+### 4. Global Revocations & Audit Logging
+- **Offline-Cached Revocations (`revocations.json`):** Maintainer-verified advisories from `Ensemble-by-MizProject/ensemble-vulnerability-reports` disable compromised skills by `sha256`, `commit`, `repo`, or numeric GitHub `owner_id`.
+- **Audit Log (`plugin_activity.log`):** Records allowed and blocked plugin network requests, clipboard-read denials, domain checks, UI requests, and security traps to assist incident triage.

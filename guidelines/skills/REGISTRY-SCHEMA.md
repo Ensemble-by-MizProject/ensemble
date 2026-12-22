@@ -155,8 +155,8 @@ Maintainer-approved kill switch disabling compromised skills globally across `mi
 ### Severity Values
 - `"critical"` | `"high"` | `"medium"` | `"low"`
 
-### Governance Rule
-Never allow automated merges into `revocations.json`. All advisories require maintainer verification and approval on `main` to prevent malicious takedown abuse against legitimate authors.
+### Governance Rule & Private Reporting
+Never allow automated merges into `revocations.json`. All advisories require maintainer verification and approval on `main` to prevent malicious takedown abuse against legitimate authors. Reporters submit findings privately via GitHub Private Vulnerability Reporting (`https://github.com/Ensemble-by-MizProject/ensemble-vulnerability-reports/security/advisories/new`) using `VULNERABILITY-REPORT-DRAFT.md` (supports drag-and-drop screenshots and structured references).
 
 ---
 

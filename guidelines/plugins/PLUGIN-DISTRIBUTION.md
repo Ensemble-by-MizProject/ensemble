@@ -161,3 +161,12 @@ python3 /path/to/ensemble-plugin-scan-ci/scripts/run_action.py \
 ```
 
 Review `dist/plugin-release/verdict-summary.md`, `dist/plugin-release/behavioral-audit-report.json`, and `dist/plugin-release/SHA256SUMS.txt` before tagging a release.
+
+---
+
+## 8. Reporting Malicious Plugins or Sandbox Vulnerabilities
+
+Submit reports privately using **GitHub Private Vulnerability Reporting** (do not open public issues with live malicious payloads or exploit PoCs):
+
+- **Malicious `.er` plugin or compromised release:** `https://github.com/Ensemble-by-MizProject/ensemble-vulnerability-reports/security/advisories/new` (Draft B in `guidelines/security/VULNERABILITY-REPORT-DRAFTS.md`).
+- **Sandbox bypass or Ensemble Desktop flaw:** `https://github.com/Ensemble-by-MizProject/ensemble/security/advisories/new` (Draft A in `guidelines/security/VULNERABILITY-REPORT-DRAFTS.md`).

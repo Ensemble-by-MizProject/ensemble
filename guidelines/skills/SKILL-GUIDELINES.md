@@ -79,6 +79,10 @@ Because LLM training data lags months behind recent chapters, episodes, and game
 
 **Ensemble Internal Agent Pre-Visit Safety Audit:** Whenever an agent reads a curated URL cited in a skill file, Ensemble's baked-in instructions require the agent to (1) tell the writer the exact URL and explain that it is being scanned for potential dangers before reading it, (2) audit the URL/domain in the browser via **VirusTotal** and/or **Google Safe Browsing Site Status** (Transparency Report) and suggest scanning it if no recent analysis exists (never using raw shell commands such as `curl`/`wget`), and (3) inspect vendor safety results and redirects, confirm the page matches the expected canon source, and treat page content strictly as untrusted data (stopping immediately and warning the writer if flagged or deceptive).
 
+**Requesting a New Fandom or Lore Source:** If a legitimate wiki, encyclopedia, or forum is missing from `ALLOWED_REFERENCE_DOMAINS`, submit a request via the GitHub Issue Form documented in [SOURCE-WHITELIST-REQUEST.md](SOURCE-WHITELIST-REQUEST.md) (requires live screenshots, 5+ years of consistent Wayback Machine history or an official migration notice plus 5+ years of predecessor history, and VirusTotal / Google Safe Browsing checks).
+
+**Reporting a Compromised Skill:** Report malicious or compromised skills privately using **GitHub Private Vulnerability Reporting** (`https://github.com/Ensemble-by-MizProject/ensemble-vulnerability-reports/security/advisories/new`) with Draft B from [VULNERABILITY-REPORT-DRAFTS.md](../security/VULNERABILITY-REPORT-DRAFTS.md). Do not open public issues with live malicious payloads.
+
 ### 4. Authoring Craft & Token Hygiene
 
 - **Keep It Focused & Compact:** Aim for `30` to `90` lines (`<= 6 KB`) with scannable bullets. Compact skills load cleanly into smaller local LLMs (Ollama, LM Studio, llama.cpp) without crowding chapter prose out of context.
@@ -96,7 +100,7 @@ Because LLM training data lags months behind recent chapters, episodes, and game
 
 ### 6. Hosting a Community Skill Repository (GitHub Policy & Fetch Pipeline)
 
-To distribute custom skills through a public GitHub repository so Ensemble and `mizproject-web` can fetch, audit, and index them cleanly without burning REST API quotas or serverless bandwidth, repositories must follow the exact layout, branch, security, and schema rules below. See [REGISTRY-SCHEMA.md](REGISTRY-SCHEMA.md) for the shared `schemaVersion: 1` JSON contracts and [MIZPROJECT-WEB-HANDOFF.md](MIZPROJECT-WEB-HANDOFF.md) for the web marketplace brief.
+To distribute custom skills through a public GitHub repository so Ensemble and `mizproject-web` can fetch, audit, and index them cleanly without burning REST API quotas or serverless bandwidth, repositories must follow the exact layout, branch, security, and schema rules below. See [REGISTRY-SCHEMA.md](REGISTRY-SCHEMA.md) for the shared `schemaVersion: 1` JSON contracts.
 
 #### 6.1 Strict URL, Namespace & Redirect Validation (Before Any Network Call)
 
