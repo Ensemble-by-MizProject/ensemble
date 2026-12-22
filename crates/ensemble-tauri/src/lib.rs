@@ -3,6 +3,7 @@ pub mod error;
 pub mod path_guard;
 pub mod single_instance;
 pub mod state;
+pub mod tls_inspect;
 
 use clap::Parser;
 use ensemble_core::debug::init_debug_system;
@@ -165,7 +166,7 @@ pub fn run() {
         .manage(app_state)
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                commands::net::close_ao3_webview_if_open(window.app_handle());
+                commands::browser::close_all_browser_windows(window.app_handle());
             }
         })
         .setup(move |app| {
@@ -288,6 +289,10 @@ pub fn run() {
             commands::plugins::run_plugin_action,
             commands::plugins::trigger_plugin_widget_callback,
             commands::plugins::get_plugin_window,
+            commands::plugins::get_plugin_overlays,
+            commands::plugins::clear_plugin_overlays,
+            commands::plugins::get_plugin_diagnostics,
+            commands::plugins::clear_plugin_diagnostics,
             commands::plugins::get_marketplace_repo_url,
             commands::plugins::set_marketplace_repo_url,
             commands::plugins::trust_plugin_hash,
@@ -353,9 +358,20 @@ pub fn run() {
             commands::net::ao3_webview_capture_work,
             commands::net::ao3_webview_capture_skin,
             commands::net::ao3_webview_import_captured_download,
+            commands::browser::browser_session_status,
+            commands::browser::browser_open_plugin_url,
+            commands::browser::browser_navigate,
+            commands::browser::browser_history_back,
+            commands::browser::browser_history_forward,
+            commands::browser::browser_reload,
+            commands::browser::browser_close,
+            commands::browser::browser_update_session_settings,
+            commands::browser::browser_inspect_ssl,
+            commands::browser::browser_set_chrome_panel_height,
             commands::system::get_task_manager_telemetry,
             commands::system::get_help_topics,
             commands::system::get_about_info,
+            commands::system::open_external_reference_url,
         ])
         .run(tauri::generate_context!());
 

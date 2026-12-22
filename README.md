@@ -156,7 +156,7 @@ Stories are stored in a portable Zstandard-compressed (`.ao3proj`) archive:
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/Mizumo-prjkt/ensemble.git
+git clone https://github.com/Ensemble-by-MizProject/ensemble.git
 cd ensemble
 
 # 2. Install frontend dependencies (includes @tauri-apps/cli)
@@ -185,7 +185,7 @@ cargo test --workspace
 
 ## Repository, License & Legal Notice
 
-- **Repository:** [https://github.com/Mizumo-prjkt/ensemble](https://github.com/Mizumo-prjkt/ensemble)
+- **Repository:** [https://github.com/Ensemble-by-MizProject/ensemble](https://github.com/Ensemble-by-MizProject/ensemble)
 - **License:** MIT License ([LICENSE](LICENSE))
 - **Code of Conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - **Security Policy:** [SECURITY.md](SECURITY.md)

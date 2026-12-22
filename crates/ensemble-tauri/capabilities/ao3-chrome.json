@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "ao3-chrome",
-  "description": "Custom frameless titlebar capability scoped strictly to the internal ao3-chrome header webview",
-  "webviews": ["ao3-chrome"],
+  "description": "Custom frameless titlebar capability scoped strictly to internal browser chrome webviews",
+  "webviews": ["ao3-chrome", "plugin-browser-chrome-*"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

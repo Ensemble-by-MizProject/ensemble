@@ -35,6 +35,7 @@ fn test_plugin_engine_full_suite() {
             allow_ui: true,
             allow_network: false,
             allowed_domains: Default::default(),
+            ..Default::default()
         };
         assert!(
             pm.load_plugin_from_source_with_permissions(
@@ -496,6 +497,7 @@ fn test_plugin_engine_full_suite() {
             allow_ui: true,
             allow_network: false,
             allowed_domains: Default::default(),
+            ..Default::default()
         };
         assert!(
             pm.load_plugin_from_source_with_permissions(
@@ -622,6 +624,7 @@ fn test_static_security_audit_and_permission_override() {
             "insecure.example.com".to_string(),
             true,
         )]),
+        ..Default::default()
     };
     let load_res = pm.load_plugin_from_source_with_permissions(
         "top_writer",
@@ -696,6 +699,7 @@ fn test_http_post_rejects_oversized_request_body() {
             "notes.example.org".to_string(),
             true,
         )]),
+        ..Default::default()
     };
     pm.load_plugin_from_source_with_permissions(
         "oversized_post",

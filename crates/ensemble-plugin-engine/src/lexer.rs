@@ -228,7 +228,11 @@ impl ScriptLexer {
             }
 
             if c.is_ascii_alphabetic() || c == '_' {
-                tokens.push(self.read_identifier_or_keyword()?);
+                let is_member_access = tokens
+                    .last()
+                    .map(|t| t.token_type == TokenType::Dot)
+                    .unwrap_or(false);
+                tokens.push(self.read_identifier_or_keyword(is_member_access)?);
                 continue;
             }
 
@@ -444,7 +448,7 @@ impl ScriptLexer {
         ))
     }
 
-    fn read_identifier_or_keyword(&mut self) -> Result<Token, ScriptTrap> {
+    fn read_identifier_or_keyword(&mut self, is_member_access: bool) -> Result<Token, ScriptTrap> {
         let start_line = self.line;
         let start_col = self.column;
         let mut text = String::new();
@@ -469,7 +473,8 @@ impl ScriptLexer {
             ));
         }
 
-        // Security check: forbid dangerous Python keywords/builtins
+        // Security check: forbid dangerous Python keywords/builtins.
+        // Allow `open` only as a dot-qualified member name (such as `browser.open(...)`).
         if matches!(
             text.as_str(),
             "import"
@@ -477,13 +482,13 @@ impl ScriptLexer {
                 | "exec"
                 | "eval"
                 | "compile"
-                | "open"
                 | "globals"
                 | "locals"
                 | "getattr"
                 | "setattr"
                 | "delattr"
-        ) {
+        ) || (text == "open" && !is_member_access)
+        {
             return Err(ScriptTrap::new(
                 format!(
                     "SecurityError: '{}' is forbidden in sandboxed Ensemble plugins",

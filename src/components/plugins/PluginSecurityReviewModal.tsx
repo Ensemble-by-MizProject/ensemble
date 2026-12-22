@@ -51,6 +51,9 @@ function getInitialPermissions(
     allowStorage: base.allowStorage,
     allowUi: base.allowUi,
     allowNetwork: mode === "edit" ? base.allowNetwork : false,
+    allowEditorOverlays: base.allowEditorOverlays,
+    allowLinterDiagnostics: base.allowLinterDiagnostics,
+    allowBrowser: mode === "edit" ? base.allowBrowser : false,
     allowedDomains: domainMap,
   };
 }
@@ -90,6 +93,9 @@ export function PluginSecurityReviewModal({
     allowStorage: false,
     allowUi: false,
     allowNetwork: false,
+    allowEditorOverlays: false,
+    allowLinterDiagnostics: false,
+    allowBrowser: false,
     allowedDomains: {},
   });
   const [trustConfirmed, setTrustConfirmed] = useState(false);
@@ -117,7 +123,8 @@ export function PluginSecurityReviewModal({
     Boolean(review) &&
     (review?.sourceKind === "local" ||
       review?.riskLevel !== "standard" ||
-      draftPermissions.allowNetwork);
+      draftPermissions.allowNetwork ||
+      draftPermissions.allowBrowser);
 
   const violatingUrlFindings =
     review?.urlFindings.filter((f) => Boolean(f.violationSummary)) ?? [];
@@ -145,10 +152,18 @@ export function PluginSecurityReviewModal({
     >,
     checked: boolean,
   ) => {
-    setDraftPermissions((prev) => ({
-      ...prev,
-      [key]: checked,
-    }));
+    setDraftPermissions((prev) => {
+      if (key === "allowNetwork" && !checked) {
+        return { ...prev, allowNetwork: false, allowBrowser: false };
+      }
+      if (key === "allowBrowser" && checked) {
+        return { ...prev, allowNetwork: true, allowBrowser: true };
+      }
+      return {
+        ...prev,
+        [key]: checked,
+      };
+    });
   };
 
   const handleDomainToggle = (domain: string, checked: boolean) => {
@@ -303,6 +318,32 @@ export function PluginSecurityReviewModal({
                 Ensemble enforces a 64 MB memory cap, isolated plugin storage, and HTTPS domain
                 allowlists, but no sandbox can judge a developer&apos;s intent or how remote servers
                 handle data you allow a plugin to send.
+              </p>
+            </div>
+          </div>
+
+          <div
+            className={`security-review-clipboard${
+              review.usesClipboardRead ? " is-alert" : ""
+            }`}
+            role={review.usesClipboardRead ? "alert" : "note"}
+            aria-label="Clipboard protection guarantee"
+          >
+            <Icon
+              name={review.usesClipboardRead ? "gpp_maybe" : "content_paste_off"}
+              size={18}
+              className="security-review-clipboard__icon"
+            />
+            <div className="security-review-clipboard__body">
+              <strong className="security-review-clipboard__title">
+                {review.usesClipboardRead
+                  ? "Clipboard read attempt detected (Blocked)"
+                  : "Clipboard Protection Active"}
+              </strong>
+              <p className="security-review-clipboard__text">
+                {review.usesClipboardRead
+                  ? "This script references clipboard reading. Plugins cannot read your system clipboard and receive null unless you explicitly paste text yourself."
+                  : "Plugins cannot read your system clipboard and receive null unless you explicitly paste text yourself."}
               </p>
             </div>
           </div>
@@ -567,13 +608,14 @@ export function PluginSecurityReviewModal({
             <h3 className="security-review-section__title">Domains &amp; External Access</h3>
 
             {!review.usesNetwork &&
+            !review.usesBrowser &&
             allDomainKeys.length === 0 &&
             review.urlFindings.length === 0 ? (
               <div className="security-well is-success">
                 <Icon name="wifi_off" size={16} />
                 <span>
-                  Offline only. No network calls, URLs, or external domains were detected in this
-                  script.
+                  Offline only. No network calls, browser windows, URLs, or external domains were
+                  detected in this script.
                 </span>
               </div>
             ) : (
@@ -590,7 +632,26 @@ export function PluginSecurityReviewModal({
                     }
                     checked={draftPermissions.allowNetwork}
                     onChange={(next) =>
-                      setDraftPermissions((prev) => ({ ...prev, allowNetwork: next }))
+                      setDraftPermissions((prev) => ({
+                        ...prev,
+                        allowNetwork: next,
+                        allowBrowser: next ? prev.allowBrowser : false,
+                      }))
+                    }
+                  />
+                </div>
+
+                <div className="security-review-network-box__browser">
+                  <SwitchControl
+                    label="Allow in-app browser (HTTPS, no-redirect)"
+                    description="Lets this plugin open a dedicated HTTPS-only browser window locked to approved domains below. Redirects and non-HTTPS navigations are blocked."
+                    checked={draftPermissions.allowBrowser}
+                    disabled={!draftPermissions.allowNetwork}
+                    onChange={(next) =>
+                      setDraftPermissions((prev) => ({
+                        ...prev,
+                        allowBrowser: next,
+                      }))
                     }
                   />
                 </div>

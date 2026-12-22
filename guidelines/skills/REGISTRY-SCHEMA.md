@@ -3,8 +3,8 @@
 Shared data contract consumed by:
 - **Ensemble Desktop (`ensemble`)** (`SkillsScreen`, `MarketplaceScreen`, and MCP runtime skill firewall)
 - **`MizProject/mizproject_web`** (public web dashboard, individual skill breakdown pages, pack views, advisories, and uploader submission flow)
-- **`Mizumo-prjkt/ensemble-marketplace-repository`** (public curated registry repo and GitHub Actions scanner)
-- **`Mizumo-prjkt/ensemble-vulnerability-reports`** (public maintainer-audited revocation blacklist)
+- **`Ensemble-by-MizProject/ensemble-marketplace-repository`** (public curated registry repo and GitHub Actions scanner)
+- **`Ensemble-by-MizProject/ensemble-vulnerability-reports`** (public maintainer-audited revocation blacklist)
 
 All timestamps use RFC 3339 UTC strings (`YYYY-MM-DDTHH:MM:SSZ`). All checksums are lowercase 64-character SHA-256 hex strings. All Git commit SHAs are lowercase 40-character hex strings. All skill versions use strict SemVer (`MAJOR.MINOR.PATCH`).
 
@@ -14,8 +14,8 @@ All timestamps use RFC 3339 UTC strings (`YYYY-MM-DDTHH:MM:SSZ`). All checksums 
 
 | Component | Canonical Location | Notes |
 |---|---|---|
-| Marketplace Registry Repo | `https://github.com/Mizumo-prjkt/ensemble-marketplace-repository` | Public repo (unlimited free GitHub Actions minutes). Hosts `repos.json` and CI-built `catalog.json`. |
-| Vulnerability & Revocation Repo | `https://github.com/Mizumo-prjkt/ensemble-vulnerability-reports` | Public repo. Hosts maintainer-audited `revocations.json` global kill switch. |
+| Marketplace Registry Repo | `https://github.com/Ensemble-by-MizProject/ensemble-marketplace-repository` | Public repo (unlimited free GitHub Actions minutes). Hosts `repos.json` and CI-built `catalog.json`. |
+| Vulnerability & Revocation Repo | `https://github.com/Ensemble-by-MizProject/ensemble-vulnerability-reports` | Public repo. Hosts maintainer-audited `revocations.json` global kill switch. |
 | Private Backup Repo | Private mirror under `Mizumo-prjkt` | Updated via lightweight Actions mirror push after public scans finish (keeps private Actions minutes near zero). |
 | Primary Web Dashboard | **Cloudflare Pages** (`mizproject-web`) | Unlimited static bandwidth; hosts static app shell + lightweight uploader-only GitHub OAuth Pages Functions. |
 | Secondary Web Mirror | **Vercel** (`mizproject-web`) | Secondary static mirror; zero serverless scraping or file proxying. |
@@ -25,11 +25,11 @@ All timestamps use RFC 3339 UTC strings (`YYYY-MM-DDTHH:MM:SSZ`). All checksums 
 Neither Cloudflare Pages nor Vercel rebuilds when `catalog.json` or `revocations.json` changes. Both `mizproject-web` and Ensemble Desktop fetch the JSON files directly using conditional `If-None-Match` (`ETag`) requests so unchanged polls return `304 Not Modified` with minimal bandwidth:
 
 1. **Catalog (`catalog.json`):**
-   - Primary: `https://raw.githubusercontent.com/Mizumo-prjkt/ensemble-marketplace-repository/main/catalog.json`
-   - CDN Fallback: `https://cdn.jsdelivr.net/gh/Mizumo-prjkt/ensemble-marketplace-repository@main/catalog.json`
+   - Primary: `https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-marketplace-repository/main/catalog.json`
+   - CDN Fallback: `https://cdn.jsdelivr.net/gh/Ensemble-by-MizProject/ensemble-marketplace-repository@main/catalog.json`
 2. **Revocations (`revocations.json`):**
-   - Primary: `https://raw.githubusercontent.com/Mizumo-prjkt/ensemble-vulnerability-reports/main/revocations.json`
-   - CDN Fallback: `https://cdn.jsdelivr.net/gh/Mizumo-prjkt/ensemble-vulnerability-reports@main/revocations.json`
+   - Primary: `https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-vulnerability-reports/main/revocations.json`
+   - CDN Fallback: `https://cdn.jsdelivr.net/gh/Ensemble-by-MizProject/ensemble-vulnerability-reports@main/revocations.json`
 3. **Individual `SKILL.md` Downloads (Direct from GitHub, Never Proxied):**
    - `https://raw.githubusercontent.com/{owner}/{repo}/{commit_sha}/{slug}/SKILL.md`
 4. **Full Repo Pack Inspections (Direct from GitHub, Sealed In Memory):**
@@ -209,7 +209,7 @@ Both files are written atomically with `0600` permissions (Unix) or owner-only D
 1. **Triggers:** `pull_request`, `push` on `repos.json` or workflow files, `schedule` (every 6 to 12 hours), and `workflow_dispatch`.
 2. **Least Privilege & Action Pinning:** `permissions: contents: write` only on the build job that commits `catalog.json`; pin every GitHub Action to a 40-char commit SHA.
 3. **Validation Steps:**
-   - Fetch `revocations.json` from `Mizumo-prjkt/ensemble-vulnerability-reports`.
+   - Fetch `revocations.json` from `Ensemble-by-MizProject/ensemble-vulnerability-reports`.
    - For each approved entry in `repos.json`:
      - Verify numeric `ownerId` still matches the repository owner.
      - Probe `info/refs?service=git-upload-pack` for the latest sealed `ensemble-ci-checks` release tag (`refs/tags/vMAJOR.MINOR.PATCH-YYYYMMDD.<12hex>`), ignoring mutable branches.

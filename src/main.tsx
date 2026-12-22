@@ -9,18 +9,22 @@ import "./styles/screens.css";
 import "./styles/plugins.css";
 import "./styles/modals.css";
 import { App } from "./App";
-import { Ao3BrowserChrome } from "./components/shell/Ao3BrowserChrome";
+import { BrowserChrome } from "./components/shell/BrowserChrome";
 
-const windowParam =
-  typeof window !== "undefined"
-    ? new URLSearchParams(window.location.search).get("window")
-    : null;
+const searchParams =
+  typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+const windowParam = searchParams?.get("window") ?? null;
+const sessionParam = searchParams?.get("session") || "builtin-ao3";
 
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
     <StrictMode>
-      {windowParam === "ao3-browser" ? <Ao3BrowserChrome /> : <App />}
+      {windowParam === "browser" || windowParam === "ao3-browser" ? (
+        <BrowserChrome sessionId={windowParam === "ao3-browser" ? "builtin-ao3" : sessionParam} />
+      ) : (
+        <App />
+      )}
     </StrictMode>,
   );
 }

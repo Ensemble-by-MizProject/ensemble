@@ -140,6 +140,9 @@ export interface AppSettingsDto {
   flagCommunityGithubSkills: boolean;
   flagMarketplacePortalHandshake: boolean;
   flagDeepLinkSkillInstall: boolean;
+  flagAllowHttpBuiltinBrowser: boolean;
+  flagAllowHttpPluginBrowser: boolean;
+  flagAllowHttpPlugins: boolean;
   proseFont: string;
   codeFont: string;
   proseFontSize: number;
@@ -185,7 +188,75 @@ export interface PluginPermissionsDto {
   allowStorage: boolean;
   allowUi: boolean;
   allowNetwork: boolean;
+  allowEditorOverlays: boolean;
+  allowLinterDiagnostics: boolean;
+  allowBrowser: boolean;
   allowedDomains: Record<string, boolean>;
+}
+
+export interface PluginOverlayDescriptorDto {
+  id: string;
+  pluginId: string;
+  pluginName: string;
+  kind: "highlight" | "badge" | "callout";
+  tone: "info" | "warning" | "error" | "accent";
+  matchText: string;
+  paragraphIndex: number | null;
+  label: string;
+  detail: string;
+}
+
+export interface PluginDiagnosticDescriptorDto {
+  id: string;
+  pluginId: string;
+  pluginName: string;
+  target: "html" | "css" | "prose";
+  severity: "error" | "warning";
+  line: number;
+  col: number;
+  message: string;
+  fixHint: string;
+}
+
+export interface SslCertificateInfoDto {
+  host: string;
+  port: number;
+  verified: boolean;
+  tlsVersion: string;
+  cipherSuite: string;
+  subjectCn: string;
+  subjectOrg: string;
+  issuerCn: string;
+  issuerOrg: string;
+  validFrom: string;
+  validUntil: string;
+  sanDnsNames: string[];
+  sha256Fingerprint: string;
+  chainLength: number;
+  error: string | null;
+}
+
+export interface BrowserSessionStatusDto {
+  sessionId: string;
+  isOpen: boolean;
+  sourceKind: "builtin" | "plugin";
+  sourcePluginId: string | null;
+  sourcePluginName: string | null;
+  url: string;
+  title: string;
+  allowedHost: string | null;
+  noRedirect: boolean;
+  javascriptEnabled: boolean;
+  sendDoNotTrack: boolean;
+  lastBlockedNavigation: string | null;
+  sslInfo: SslCertificateInfoDto | null;
+  pageKind: "work" | "skin" | "works-list" | "login" | "other";
+  canImportWork: boolean;
+  canImportSkin: boolean;
+  suggestEntireWork: boolean;
+  hasCapturedDownload: boolean;
+  capturedDownloadFilename: string | null;
+  capturedDownloadPreview: Ao3HtmlPreviewDto | null;
 }
 
 export interface PluginUrlFindingDto {
@@ -211,6 +282,9 @@ export interface PluginCapabilityItemDto {
     | "allowStorage"
     | "allowUi"
     | "allowNetwork"
+    | "allowEditorOverlays"
+    | "allowLinterDiagnostics"
+    | "allowBrowser"
     | null;
   apis: string[];
 }
@@ -243,6 +317,10 @@ export interface PluginSecurityReviewDto {
   usesHttpPost: boolean;
   usesHttpInspect: boolean;
   usesDynamicUrls: boolean;
+  usesEditorOverlays: boolean;
+  usesLinterDiagnostics: boolean;
+  usesBrowser: boolean;
+  usesClipboardRead: boolean;
   detectedDomains: string[];
   urlFindings: PluginUrlFindingDto[];
   recommendedPermissions: PluginPermissionsDto;
@@ -304,6 +382,9 @@ export interface PluginExecutionResultDto {
   toastMessage: string | null;
   logs: string[];
   openWindow: PluginWindowDescriptorDto | null;
+  overlaysUpdated: boolean;
+  diagnosticsUpdated: boolean;
+  browserSessionOpened: string | null;
   quarantines: { pluginId: string; pluginName: string; reason: string; targetUrl: string }[];
   errors: string[];
 }

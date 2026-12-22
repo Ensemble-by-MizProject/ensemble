@@ -1194,6 +1194,57 @@
   cursor: pointer;
 }
 
+.flags-http-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: var(--space-sm);
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--color-status-danger) 48%, var(--color-border-subtle));
+  background-color: var(--color-surface-base);
+}
+
+.flags-http-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.flags-http-header__title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.flags-http-header__desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--color-text-secondary);
+}
+
+.flags-danger-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-status-danger);
+  background-color: color-mix(in srgb, var(--color-status-danger) 10%, var(--color-surface-base));
+  color: var(--color-text-primary);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.flags-danger-banner .material-symbols-rounded {
+  color: var(--color-status-danger);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
 .settings-shortcut-scope {
   display: inline-block;
   padding: 1px 7px;

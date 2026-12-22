@@ -300,6 +300,92 @@ fn sanitize_excerpt(raw: &str) -> String {
     out
 }
 
+const EXTERNAL_LINK_ERROR_MSG: &str =
+    "External links are restricted to curated HTTPS wiki, fandom lore, community forum, and YouTube transcript sources, or internal ensemble:// URIs.";
+
+const ALLOWED_REFERENCE_DOMAINS: &[&str] = &[
+    // Wikis & Lore Encyclopedias
+    "fandom.com",
+    "miraheze.org",
+    "wiki.gg",
+    "wikipedia.org",
+    "wiktionary.org",
+    "wikidot.com",
+    "tvtropes.org",
+    "bulbapedia.bulbagarden.net",
+    "uesp.net",
+    "lexicanum.com",
+    "coppermind.net",
+    "halopedia.org",
+    "destinypedia.com",
+    "serebii.net",
+    "hoyowiki.com",
+    "wiki.hoyolab.com",
+    "sekaipedia.org",
+    "projectsekai.wiki",
+    "bg3.wiki",
+    "fextralife.com",
+    "minecraft.wiki",
+    "stardewvalleywiki.com",
+    "finalfantasywiki.com",
+    "khwiki.com",
+    "touhouwiki.net",
+    "typemoon.wiki",
+    "prydwen.gg",
+    "myanimelist.net",
+    "anilist.co",
+    "vndb.org",
+    "novelupdates.com",
+    "starwars.com",
+    "tolkiengateway.net",
+    "awoiaf.westeros.org",
+    "fanlore.org",
+    "archiveofourown.org",
+    // Community Lore Forums & Discussion Threads
+    "reddit.com",
+    "forums.spacebattles.com",
+    "spacebattles.com",
+    "forums.sufficientvelocity.com",
+    "sufficientvelocity.com",
+    "forums.questionablequesting.com",
+    "hoyolab.com",
+    "resetera.com",
+    "gamefaqs.gamespot.com",
+    "forum.novelupdates.com",
+    "tumblr.com",
+    "discourse.org",
+    "discourse.group",
+    // YouTube (transcripts & canon recaps)
+    "youtube.com",
+    "youtu.be",
+];
+
+const BLOCKED_DOWNLOAD_EXTENSIONS: &[&str] = &[
+    ".exe",
+    ".msi",
+    ".sh",
+    ".ps1",
+    ".bat",
+    ".cmd",
+    ".dmg",
+    ".apk",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".7z",
+    ".rar",
+    ".py",
+    ".js",
+    ".mjs",
+    ".jar",
+    ".dll",
+    ".so",
+    ".scr",
+    ".deb",
+    ".rpm",
+    ".appimage",
+];
+
 fn is_allowed_internal_uri(target: &str) -> bool {
     let clean = target
         .trim()
@@ -312,6 +398,152 @@ fn is_allowed_internal_uri(target: &str) -> bool {
     clean.starts_with("ensemble://project/")
         || clean.starts_with("ensemble://guide/")
         || clean.starts_with("ensemble://skills/community/")
+}
+
+/// Returns true only for HTTPS URLs targeting curated wiki, fandom lore,
+/// community forum, or YouTube transcript domains with no credentials,
+/// Punycode, IP literals, non-443 ports, or executable/archive extensions.
+pub fn is_allowed_reference_url(target: &str) -> bool {
+    let trimmed = target.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || (c.is_whitespace() && c != ' '))
+    {
+        return false;
+    }
+
+    let Some(first_token) = trimmed.split(' ').next().filter(|tok| !tok.is_empty()) else {
+        return false;
+    };
+    let trailing = trimmed.get(first_token.len()..).unwrap_or("").trim();
+    if !trailing.is_empty() {
+        let is_md_title = (trailing.len() >= 2
+            && trailing.starts_with('"')
+            && trailing.ends_with('"'))
+            || (trailing.len() >= 2
+                && trailing.starts_with('\'')
+                && trailing.ends_with('\''))
+            || (trailing.len() >= 2
+                && trailing.starts_with('(')
+                && trailing.ends_with(')'));
+        if !is_md_title {
+            return false;
+        }
+    }
+
+    let clean = first_token.trim_start_matches('<').trim_end_matches('>');
+    if clean.is_empty() || clean.contains('\\') {
+        return false;
+    }
+    if clean.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+
+    let Some(scheme_prefix) = clean.get(..8) else {
+        return false;
+    };
+    if !scheme_prefix.eq_ignore_ascii_case("https://") {
+        return false;
+    }
+
+    let rest = &clean[8..];
+    let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..auth_end];
+    let after_auth = &rest[auth_end..];
+
+    if authority.is_empty()
+        || !authority.is_ascii()
+        || authority.contains('@')
+        || authority.contains('[')
+        || authority.contains(']')
+    {
+        return false;
+    }
+
+    let host_raw = match authority.split_once(':') {
+        Some((h, port)) => {
+            if port != "443" {
+                return false;
+            }
+            h
+        }
+        None => authority,
+    };
+
+    let host = host_raw.to_ascii_lowercase();
+    if host.is_empty() || host.starts_with('.') || host.ends_with('.') || host.contains("..") {
+        return false;
+    }
+
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.iter().any(|label| {
+        label.is_empty()
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || label.starts_with("xn--")
+            || !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    }) {
+        return false;
+    }
+
+    if labels
+        .iter()
+        .all(|label| label.chars().all(|c| c.is_ascii_digit()))
+    {
+        return false;
+    }
+
+    let path_end = after_auth.find(['?', '#']).unwrap_or(after_auth.len());
+    let path_lower = after_auth[..path_end].to_ascii_lowercase();
+    if BLOCKED_DOWNLOAD_EXTENSIONS
+        .iter()
+        .any(|ext| path_lower.ends_with(ext))
+    {
+        return false;
+    }
+
+    ALLOWED_REFERENCE_DOMAINS.iter().any(|domain| {
+        host == *domain
+            || (host.len() > domain.len()
+                && host.ends_with(domain)
+                && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+    })
+}
+
+fn is_allowed_link_target(target: &str) -> bool {
+    is_allowed_internal_uri(target) || is_allowed_reference_url(target)
+}
+
+fn is_url_closing_delimiter(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, ')' | ']' | '>' | '"' | '\'' | '`' | ',' | ';')
+}
+
+fn extract_bare_url_token(line: &str, start: usize) -> &str {
+    let slice = line.get(start..).unwrap_or("");
+    let mut end = slice.len();
+    for (idx, ch) in slice.char_indices() {
+        if is_url_closing_delimiter(ch) {
+            end = idx;
+            break;
+        }
+    }
+    slice[..end].trim_end_matches('.')
+}
+
+fn link_target_token_span(line: &str, group_start: usize, raw_target: &str) -> (usize, usize) {
+    let trimmed_front = raw_target.trim_start();
+    let leading_ws = raw_target.len() - trimmed_front.len();
+    let trimmed_angle = trimmed_front.trim_start_matches('<');
+    let leading_angle = trimmed_front.len() - trimmed_angle.len();
+    let start = group_start + leading_ws + leading_angle;
+    let first_tok = trimmed_angle
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('>');
+    let end = (start + first_tok.len()).min(line.len());
+    (start, end)
 }
 
 pub const COMMUNITY_SKILL_URI_PREFIX: &str = "ensemble://skills/community/";
@@ -588,41 +820,82 @@ pub fn validate_skill_markdown(file_name: &str, content: &str) -> SkillSecurityR
             );
         }
 
-        // Link checks ("no rule to link"): block all external/executable URLs & links while allowing ensemble://project/* and ensemble://guide/*.
+        // Link checks: allow internal ensemble:// URIs and curated HTTPS reference URLs;
+        // block all other external links, bare www., HTML tags, and coercive directives.
+        let mut allowed_url_spans: Vec<(usize, usize)> = Vec::new();
+
         for caps in rules.md_inline_link.captures_iter(line) {
-            let target = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            if !is_allowed_internal_uri(target) {
+            let Some(m) = caps.get(1) else {
+                continue;
+            };
+            let target = m.as_str();
+            if is_allowed_link_target(target) {
+                allowed_url_spans.push(link_target_token_span(line, m.start(), target));
+            } else {
                 push_finding(
                     &mut findings,
                     &mut counts,
                     "EXTERNAL_LINK_RULE",
                     SkillFindingSeverity::Block,
                     Some(line_no),
-                    "External Markdown links are prohibited in imported skills; only plain text and ensemble:// MCP URIs are permitted."
-                        .to_string(),
+                    EXTERNAL_LINK_ERROR_MSG.to_string(),
                     line,
                 );
             }
         }
 
         if let Some(caps) = rules.md_ref_link.captures(line) {
-            let target = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            if !is_allowed_internal_uri(target) {
-                push_finding(
-                    &mut findings,
-                    &mut counts,
-                    "EXTERNAL_LINK_RULE",
-                    SkillFindingSeverity::Block,
-                    Some(line_no),
-                    "Reference link definitions targeting external URLs are prohibited in imported skills."
-                        .to_string(),
-                    line,
-                );
+            if let Some(m) = caps.get(1) {
+                let target = m.as_str();
+                if is_allowed_link_target(target) {
+                    allowed_url_spans.push(link_target_token_span(line, m.start(), target));
+                } else {
+                    push_finding(
+                        &mut findings,
+                        &mut counts,
+                        "EXTERNAL_LINK_RULE",
+                        SkillFindingSeverity::Block,
+                        Some(line_no),
+                        EXTERNAL_LINK_ERROR_MSG.to_string(),
+                        line,
+                    );
+                }
             }
         }
 
-        if rules.bare_url.is_match(line)
-            || rules.bare_www.is_match(line)
+        let mut bare_url_blocked = false;
+        for m in rules.bare_url.find_iter(line) {
+            let start = m.start();
+            if allowed_url_spans.iter().any(|&(s, _)| s == start) {
+                continue;
+            }
+            let token = extract_bare_url_token(line, start);
+            let token_lower = token.to_ascii_lowercase();
+            // Permit MediaWiki /wiki/File:Page.png segments inside an already-allowed reference URL.
+            let is_wiki_file_namespace = token_lower.starts_with("file:")
+                && !token_lower.starts_with("file://")
+                && allowed_url_spans
+                    .iter()
+                    .any(|&(s, e)| start > s && start < e);
+            if is_wiki_file_namespace {
+                continue;
+            }
+            if is_allowed_link_target(token) {
+                allowed_url_spans.push((start, start + token.len()));
+            } else {
+                bare_url_blocked = true;
+                break;
+            }
+        }
+
+        let bare_www_blocked = rules.bare_www.find_iter(line).any(|m| {
+            !allowed_url_spans
+                .iter()
+                .any(|&(s, e)| m.start() >= s && m.end() <= e)
+        });
+
+        if bare_url_blocked
+            || bare_www_blocked
             || rules.html_link_tag.is_match(line)
             || rules.link_rule_directive.is_match(line)
         {
@@ -632,8 +905,7 @@ pub fn validate_skill_markdown(file_name: &str, content: &str) -> SkillSecurityR
                 "EXTERNAL_LINK_RULE",
                 SkillFindingSeverity::Block,
                 Some(line_no),
-                "External URLs, HTML link tags, or link-following instructions are disallowed in skills."
-                    .to_string(),
+                EXTERNAL_LINK_ERROR_MSG.to_string(),
                 line,
             );
         }

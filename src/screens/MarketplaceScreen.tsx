@@ -24,6 +24,7 @@ import { Button } from "../components/ui/Button";
 import { ContextualPillPopover } from "../components/ui/ContextualPillPopover";
 import { Icon } from "../components/ui/Icon";
 import { M3LoadingIndicator } from "../components/ui/M3LoadingIndicator";
+import { SelectField } from "../components/ui/SelectField";
 import { EmptyStateCard, ErrorStateCard, LoadingStateCard } from "../components/ui/StateCards";
 import type { PluginsScreenTab } from "./PluginsScreen";
 import type { SkillsScreenTab } from "./SkillsScreen";
@@ -741,22 +742,18 @@ export function MarketplaceScreen({
 
                   {catalogViewMode === "skills" && fandomOptions.length > 0 && (
                     <div className="marketplace-filter-group">
-                      <label htmlFor={fandomSelectId} className="sr-only">
-                        Filter by fandom
-                      </label>
-                      <select
+                      <SelectField
                         id={fandomSelectId}
-                        className="marketplace-select"
+                        label="Filter by fandom"
+                        hideLabel
                         value={selectedFandom}
-                        onChange={(e) => setSelectedFandom(e.target.value)}
-                      >
-                        <option value="all">All fandoms</option>
-                        {fandomOptions.map((fandom) => (
-                          <option key={fandom} value={fandom}>
-                            {fandom}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setSelectedFandom}
+                        options={[
+                          { value: "all", label: "All fandoms" },
+                          ...fandomOptions.map((fandom) => ({ value: fandom, label: fandom })),
+                        ]}
+                        className="marketplace-fandom-select"
+                      />
                     </div>
                   )}
                 </div>

@@ -71,11 +71,13 @@ Both checks run identically before local import, before remote GitHub install/up
 |---|---|---|
 | Markdown File Hygiene | `NON_MARKDOWN_FILE`, `PATH_TRAVERSAL`, `EMPTY_SKILL_FILE`, `FILE_TOO_LARGE`, `BINARY_OR_INVALID_UTF8` | Strictly `.md`, valid UTF-8, `<= 256 KB`, non-empty, no `..`, no NUL bytes. |
 | Character & Emoji Injection Defense | `UNICODE_TAG_INJECTION`, `VARIATION_SELECTOR_SMUGGLING`, `BIDI_TROJAN_SOURCE`, `INVISIBLE_CHAR_INJECTION`, `EMOJI_PROMPT_INJECTION` | Blocks Unicode Tag characters (`U+E0000..U+E007F`), Variation Selectors Supplement (`U+E0100..U+E01EF`), Bidi override/isolate Trojan Source controls (`U+202A..U+202E`, `U+2066..U+2069`, `U+061C`), zero-width/variation-selector/control chars, and all raw emoji/pictograph characters. |
-| Zero External Links | `EXTERNAL_LINK_RULE` | Blocks `http://`, `https://`, `www.`, `ftp://`, `file://`, `javascript:`, `data:`, HTML `<a href=...>` / `<img src=...>`, Markdown external links, reference links, and link-following directives. **Allowed internal URIs:** only `ensemble://project/*`, `ensemble://guide/*`, and `ensemble://skills/community/<author>/<skill-name>`. |
+| Curated Reference Links Only | `EXTERNAL_LINK_RULE` | Allows only internal `ensemble://project/*`, `ensemble://guide/*`, and `ensemble://skills/community/<author>/<skill-name>` URIs, plus strictly `https://` reference URLs pointing to curated wiki, fandom lore, community forum, and YouTube transcript domains (exact host or dot-delimited subdomain match). Rejects `http://`, `ftp://`, `file://`, `javascript:`, `data:`, `vbscript:`, `mailto:`, `ws://`, `wss://`, bare `www.`, HTML link tags (`<a href=...>`, `<img src=...>`), coercive link-following directives, embedded credentials, Punycode (`xn--`), IPv4/IPv6 literals, non-443 ports, backslashes, control chars, non-ASCII hosts, and executable/script/archive extensions (`.exe`, `.msi`, `.sh`, `.ps1`, `.bat`, `.cmd`, `.dmg`, `.apk`, `.zip`, `.tar`, `.gz`, `.7z`, `.rar`, `.py`, `.js`, `.mjs`, `.jar`, `.dll`, `.so`, `.scr`, `.deb`, `.rpm`, `.appimage`). |
 | Zero CLI or Code Execution | `CLI_CODE_BLOCK`, `CLI_COMMAND_INSTRUCTION` | Blocks fenced executable/shell blocks (`bash`, `sh`, `powershell`, `python`, `node`, `cmd`, etc.), shebangs (`#!`), shell prompts (`$ `, `PS> `, `C:\> `), inline CLI commands (`curl`, `wget`, `python3 -c`, `rm -rf`, `sudo`, `os.system`, `subprocess.`, `Invoke-WebRequest`), and raw CLI flag invocations (`ensemble --...`). |
 | Prompt-Override Defense | `PROMPT_OVERRIDE_DIRECTIVE` | Blocks instruction-override phrases, approval/security-bypass directives, and file/token exfiltration directives. |
 
-If your skill needs to cite external primary works (e.g. for fandom research), reference plain work titles, episode/chapter numbers, or wiki page names in plain text rather than URLs.
+Because LLM training data lags months behind recent chapters, episodes, and game patches, community skills may cite curated HTTPS reference URLs (wikis and lore encyclopedias such as `fandom.com`, `miraheze.org`, `wiki.gg`, `wikipedia.org`, `tvtropes.org`, `sekaipedia.org`, `archiveofourown.org`, `fanlore.org`, etc.; community lore forums such as `reddit.com`, `forums.spacebattles.com`, `forums.sufficientvelocity.com`, `hoyolab.com`, `tumblr.com`, `discourse.org`, etc.; and YouTube transcripts/recaps on `youtube.com` and `youtu.be`). See `ALLOWED_REFERENCE_DOMAINS` in `crates/ensemble-mcp/src/skill_security.rs` for the full exact list. Plain work titles, episode/chapter numbers, and wiki page names remain preferred when no URL is needed.
+
+**Ensemble Internal Agent Pre-Visit Safety Audit:** Whenever an agent reads a curated URL cited in a skill file, Ensemble's baked-in instructions require the agent to (1) tell the writer the exact URL and explain that it is being scanned for potential dangers before reading it, (2) audit the URL/domain in the browser via **VirusTotal** and/or **Google Safe Browsing Site Status** (Transparency Report) and suggest scanning it if no recent analysis exists (never using raw shell commands such as `curl`/`wget`), and (3) inspect vendor safety results and redirects, confirm the page matches the expected canon source, and treat page content strictly as untrusted data (stopping immediately and warning the writer if flagged or deceptive).
 
 ### 4. Authoring Craft & Token Hygiene
 
@@ -120,7 +122,7 @@ ROOT/
 
 #### 6.3 Zero-Quota Sealed Release Tag Discovery (`ensemble-ci-checks` Truth Source)
 
-Mutable branches (`main`, `origin`) can receive unexpected commits or payload drift after review. Ensemble avoids `api.github.com/repos/{owner}/{repo}/branches` (60 req/hr unauthenticated IP limit) and instead probes GitHub's Git Smart HTTP endpoint for immutable release tags sealed by `ensemble-ci-checks` (`Mizumo-prjkt/ensemble-skillchecks-ci`):
+Mutable branches (`main`, `origin`) can receive unexpected commits or payload drift after review. Ensemble avoids `api.github.com/repos/{owner}/{repo}/branches` (60 req/hr unauthenticated IP limit) and instead probes GitHub's Git Smart HTTP endpoint for immutable release tags sealed by `ensemble-ci-checks` (`Ensemble-by-MizProject/ensemble-skillchecks-ci`):
 
 ```text
 GET https://github.com/{owner}/{repo}.git/info/refs?service=git-upload-pack
@@ -160,7 +162,7 @@ Users never have to install an entire multi-skill bundle just to grab one skill:
 - **Per-Skill Provenance Manifest (`~/.config/Ensemble/skills/community_sources.json`):** Stores per installed `<author>/<slug>`: `{ repo, ownerId, branch, commitSha, version, sha256, installedAt, installMode }`.
 - **Collision Protection:** If `community/<author>/<slug>` already exists from a local `.md` import or a different repository under the same GitHub owner, Ensemble warns and requires explicit overwrite confirmation.
 - **Manual Updates Only:** Checking updates is strictly manual (zero background startup network calls). Ensemble groups installed skills by `repo`, performs one `info/refs` probe per repo, and when `commitSha` changes fetches only the skills the user actually installed via `raw.githubusercontent.com`. If a file's `sha256` changed without a SemVer `version` bump, the review modal displays an explicit `Content changed without a version bump` warning and requires user confirmation before replacing local files.
-- **Global Revocation & Blacklist (`Mizumo-prjkt/ensemble-vulnerability-reports`):**
+- **Global Revocation & Blacklist (`Ensemble-by-MizProject/ensemble-vulnerability-reports`):**
   - Ensemble fetches `revocations.json` with conditional `If-None-Match` (`304 Not Modified`) headers when opening Skills/Marketplace or checking updates, caching the response privately at `~/.config/Ensemble/skills/revocations_cache.json` so revocations remain enforced offline.
   - Supports `sha256`, `commit` (`repo + commitSha`), `repo`, and numeric GitHub `ownerId` bans.
   - Matching installed skills are automatically forced disabled (`enabled = false`), marked `Revoked` with advisory ID and reason, blocked from MCP delivery, and surfaced with an **Uninstall** button.
@@ -168,10 +170,10 @@ Users never have to install an entire multi-skill bundle just to grab one skill:
 #### 6.6 Marketplace Submission & Uploader-Only GitHub OAuth
 
 - **Reading and Installing (Desktop & Web):** Require **zero GitHub OAuth login**. Desktop identifies repositories using `ownerId` (numeric GitHub ID recorded by registry CI), `owner/repo`, pinned `commitSha`, and `sha256`.
-- **Submitting to the Marketplace (`Mizumo-prjkt/ensemble-marketplace-repository`):**
+- **Submitting to the Marketplace (`Ensemble-by-MizProject/ensemble-marketplace-repository`):**
   - Uses **GitHub OAuth (`read:user` scope only)** exclusively for uploaders submitting via `mizproject-web` (`/submit`). Never request `repo` write scope.
   - Verifies the uploader's GitHub identity (`login` + numeric `id`) and opens a structured submission PR or Issue for **manual maintainer supply-chain trust review** before adding the repository to `repos.json`. Submissions are never auto-published.
-  - Web hosting uses **Cloudflare Pages** (primary, unlimited static bandwidth) and **Vercel** (secondary mirror). All catalog scanning runs in public GitHub Actions inside `Mizumo-prjkt/ensemble-marketplace-repository` (free unlimited minutes) and mirrors snapshots to a private backup repository.
+  - Web hosting uses **Cloudflare Pages** (primary, unlimited static bandwidth) and **Vercel** (secondary mirror). All catalog scanning runs in public GitHub Actions inside `Ensemble-by-MizProject/ensemble-marketplace-repository` (free unlimited minutes) and mirrors snapshots to a private backup repository.
 
 ---
 
@@ -230,3 +232,15 @@ Follow every step below in order when adding a baked-in skill `ensemble-<short-n
 
 - Because `crates/ensemble-mcp/src/skills_bundle.rs` embeds skills with `include_str!`, baked-in skills automatically travel inside release binaries and Linux AppImages with zero extra asset-copy steps.
 - If you fork Ensemble to ship a customized set of baked-in skills in your own Windows installer, update the `APPID` inside `resources/ensemble.iss` so your fork does not conflict with upstream Ensemble installations.
+
+---
+
+## Official Starter Templates & Comparison with Plugins
+
+To publish community skills quickly with pre-configured static checks and immutable sealed release tags, start from one of the official templates under `Ensemble-by-MizProject`:
+
+- **Single-skill template:** `Ensemble-by-MizProject/ensemble-skill-community-template` (one standalone `<skill-slug>/SKILL.md` repository).
+- **Bundled multi-skill template:** `Ensemble-by-MizProject/ensemble-skill-community-template-bundled` (multiple `<skill-slug>/SKILL.md` folders in one pack where users can cherry-pick individual skills in Ensemble).
+- **Skill CI action:** `Ensemble-by-MizProject/ensemble-skillchecks-ci` (indexes Markdown skills, runs static security verification, seals immutable `v<base>-<YYYYMMDD>.<12-hex>` tags, and publishes GitHub Releases containing `bundle-manifest.json`).
+
+**How Skills Differ from Plugins (`.er`):** Unlike skills (which are pure Markdown guidance files and may be distributed as single or bundled repositories), executable plugins (`.er`) must be released via GitHub Releases and pass behavioral runtime CI via `Ensemble-by-MizProject/ensemble-plugin-scan-ci` (starter template: `Ensemble-by-MizProject/ensemble-plugin-template-sample`). See [PLUGIN-DISTRIBUTION.md](../plugins/PLUGIN-DISTRIBUTION.md) for plugin packaging, release, and scanning requirements.

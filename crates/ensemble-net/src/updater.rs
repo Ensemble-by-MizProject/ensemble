@@ -30,7 +30,7 @@ impl UpdateChecker {
     pub fn new(current_version: impl Into<String>) -> Self {
         Self {
             current_version: current_version.into(),
-            api_url: "https://api.github.com/repos/Mizumo-prjkt/ensemble/releases/latest"
+            api_url: "https://api.github.com/repos/Ensemble-by-MizProject/ensemble/releases/latest"
                 .to_string(),
         }
     }
@@ -50,7 +50,7 @@ impl UpdateChecker {
 
         let status = resp.status().as_u16();
         if status == 404 {
-            return Err("No GitHub releases found for Mizumo-prjkt/ensemble.".to_string());
+            return Err("No GitHub releases found for Ensemble-by-MizProject/ensemble.".to_string());
         }
         if status == 403 {
             return Err(
@@ -146,11 +146,11 @@ impl UpdateChecker {
 
         if info.html_url.is_empty() && !info.tag_name.is_empty() {
             info.html_url = format!(
-                "https://github.com/Mizumo-prjkt/ensemble/releases/tag/{}",
+                "https://github.com/Ensemble-by-MizProject/ensemble/releases/tag/{}",
                 info.tag_name
             );
         } else if info.html_url.is_empty() {
-            info.html_url = "https://github.com/Mizumo-prjkt/ensemble/releases/latest".to_string();
+            info.html_url = "https://github.com/Ensemble-by-MizProject/ensemble/releases/latest".to_string();
         }
 
         info.version = info

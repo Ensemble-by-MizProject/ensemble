@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod behavioral;
 pub mod evaluator;
 pub mod guard;
 pub mod lexer;
@@ -10,6 +11,9 @@ pub mod permissions;
 pub mod sandbox;
 pub mod value;
 
+pub use behavioral::{
+    run_plugin_behavioral_audit, PluginBehavioralAuditReport, PluginBehavioralCheckResult,
+};
 pub use evaluator::{Environment, ScriptEvaluator};
 pub use guard::{ResourceGuard, ResourceLimits, ScriptTrap};
 pub use lexer::{ScriptLexer, Token, TokenType};
@@ -24,6 +28,7 @@ pub use permissions::{
     PluginScanner, PluginStaticSecurityAudit, SuspiciousCharInfo, UrlSecurityAnalysis,
 };
 pub use sandbox::{
-    ChapterSummary, PluginActionType, PluginHostContext, PluginPendingAction, PluginSandbox,
+    ChapterSummary, PluginActionType, PluginDiagnosticDescriptor, PluginHostContext,
+    PluginOverlayDescriptor, PluginPendingAction, PluginSandbox,
 };
 pub use value::ScriptValue;

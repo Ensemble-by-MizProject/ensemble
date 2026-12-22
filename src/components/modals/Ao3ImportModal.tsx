@@ -52,6 +52,19 @@ const EMPTY_WEBVIEW_STATUS: Ao3WebviewStatusDto = {
   capturedDownloadPreview: null,
 };
 
+function buildEntireWorkUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.pathname = parsed.pathname.replace(/\/chapters\/[^/]+\/?$/i, "");
+    parsed.searchParams.set("view_full_work", "true");
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    const base = rawUrl.split("#")[0].split("?")[0].replace(/\/chapters\/[^/]+\/?$/i, "");
+    return base ? `${base}?view_full_work=true` : rawUrl;
+  }
+}
+
 export function Ao3ImportModal({
   open,
   onClose,
@@ -72,6 +85,8 @@ export function Ao3ImportModal({
 
   const htmlInputRef = useRef<HTMLInputElement>(null);
   const skinInputRef = useRef<HTMLInputElement>(null);
+  const ownershipSectionRef = useRef<HTMLLabelElement>(null);
+  const ownershipCheckboxRef = useRef<HTMLInputElement>(null);
 
   const [sourceTab, setSourceTab] = useState<Ao3SourceTab>("file");
 
@@ -478,6 +493,43 @@ export function Ao3ImportModal({
     (p) => ({ value: p, label: p }),
   );
 
+  const scrollToOwnershipConfirmation = () => {
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    ownershipSectionRef.current?.scrollIntoView({
+      behavior: prefersReduced ? "auto" : "smooth",
+      block: "center",
+    });
+    window.setTimeout(
+      () => {
+        ownershipCheckboxRef.current?.focus({ preventScroll: true });
+      },
+      prefersReduced ? 0 : 180,
+    );
+  };
+
+  const renderOwnershipHint = () => {
+    if (ownershipConfirmed) return null;
+    return (
+      <div className="ao3-ownership-hint" role="status">
+        <Icon name="info" size={15} className="ao3-ownership-hint__icon" />
+        <span className="ao3-ownership-hint__text">
+          Check the authorship confirmation box above to enable importing.
+        </span>
+        <Button
+          variant="text"
+          size="sm"
+          icon="north"
+          className="ao3-ownership-hint__btn"
+          onClick={scrollToOwnershipConfirmation}
+        >
+          Go to confirmation
+        </Button>
+      </div>
+    );
+  };
+
   return (
     <ModalDialog
       open={open}
@@ -550,8 +602,12 @@ export function Ao3ImportModal({
           </div>
         </div>
 
-        <label className="ao3-ownership-ack">
+        <label
+          ref={ownershipSectionRef}
+          className={`ao3-ownership-ack${ownershipConfirmed ? " is-confirmed" : " is-required"}`}
+        >
           <input
+            ref={ownershipCheckboxRef}
             type="checkbox"
             checked={ownershipConfirmed}
             disabled={anyBusy}
@@ -733,6 +789,8 @@ export function Ao3ImportModal({
                   </Button>
                 </div>
 
+                {renderOwnershipHint()}
+
                 {htmlPreview.warnings.map((w) => (
                   <div key={w} className="modal-alert is-warning" role="alert">
                     <Icon name="warning" size={18} />
@@ -911,10 +969,7 @@ export function Ao3ImportModal({
                     variant="tonal"
                     size="sm"
                     icon="unfold_more"
-                    onClick={() => {
-                      const base = webviewStatus.url.split("/chapters/")[0];
-                      void handleNavigateWebview(`${base}?view_full_work=true`);
-                    }}
+                    onClick={() => void handleNavigateWebview(buildEntireWorkUrl(webviewStatus.url))}
                   >
                     Switch to Entire Work
                   </Button>
@@ -924,39 +979,42 @@ export function Ao3ImportModal({
 
             {webviewStatus.hasCapturedDownload && webviewStatus.capturedDownloadPreview && (
               <div className="ao3-captured-download">
-                <div className="ao3-work-card__info">
-                  <div className="ao3-work-card__title-row">
-                    <h4 className="ao3-work-card__title">
-                      Captured Download: {webviewStatus.capturedDownloadPreview.title}
-                    </h4>
-                    <span className="status-pill is-success">Ready</span>
+                <div className="ao3-captured-download__row">
+                  <div className="ao3-work-card__info">
+                    <div className="ao3-work-card__title-row">
+                      <h4 className="ao3-work-card__title">
+                        Captured Download: {webviewStatus.capturedDownloadPreview.title}
+                      </h4>
+                      <span className="status-pill is-success">Ready</span>
+                    </div>
+                    <div className="ao3-work-card__meta">
+                      <span>{webviewStatus.capturedDownloadFilename ?? "ao3-download.html"}</span>
+                      <span>{webviewStatus.capturedDownloadPreview.chapterCount} chapters</span>
+                      <span>
+                        {webviewStatus.capturedDownloadPreview.totalWords.toLocaleString()} words
+                      </span>
+                    </div>
+                    {webviewStatus.capturedDownloadPreview.suspiciousDirectiveWarnings &&
+                      webviewStatus.capturedDownloadPreview.suspiciousDirectiveWarnings.length > 0 && (
+                        <div className="modal-alert is-warning" role="alert">
+                          <Icon name="gpp_maybe" size={18} />
+                          <span>
+                            Suspicious instruction-like or hidden control patterns detected in downloaded work.
+                          </span>
+                        </div>
+                      )}
                   </div>
-                  <div className="ao3-work-card__meta">
-                    <span>{webviewStatus.capturedDownloadFilename ?? "ao3-download.html"}</span>
-                    <span>{webviewStatus.capturedDownloadPreview.chapterCount} chapters</span>
-                    <span>
-                      {webviewStatus.capturedDownloadPreview.totalWords.toLocaleString()} words
-                    </span>
-                  </div>
-                  {webviewStatus.capturedDownloadPreview.suspiciousDirectiveWarnings &&
-                    webviewStatus.capturedDownloadPreview.suspiciousDirectiveWarnings.length > 0 && (
-                      <div className="modal-alert is-warning" role="alert">
-                        <Icon name="gpp_maybe" size={18} />
-                        <span>
-                          Suspicious instruction-like or hidden control patterns detected in downloaded work.
-                        </span>
-                      </div>
-                    )}
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon="download_done"
+                    disabled={!ownershipConfirmed || hasUnsavedChanges || webviewBusy !== ""}
+                    onClick={() => void handleImportCapturedDownload()}
+                  >
+                    {webviewBusy === "download" ? "Importing..." : "Import Downloaded Work"}
+                  </Button>
                 </div>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon="download_done"
-                  disabled={!ownershipConfirmed || hasUnsavedChanges || webviewBusy !== ""}
-                  onClick={() => void handleImportCapturedDownload()}
-                >
-                  {webviewBusy === "download" ? "Importing..." : "Import Downloaded Work"}
-                </Button>
+                {renderOwnershipHint()}
               </div>
             )}
 
@@ -969,6 +1027,34 @@ export function Ao3ImportModal({
                   </p>
                 </div>
               </div>
+              {webviewStatus.isOpen && webviewStatus.canImportWork && webviewStatus.suggestEntireWork && (
+                <div className="modal-alert is-warning" role="alert">
+                  <Icon name="warning" size={18} />
+                  <div className="modal-alert__body">
+                    <p className="modal-alert__title">
+                      Single-chapter view detected: switch to Entire Work before importing
+                    </p>
+                    <p className="modal-alert__desc">
+                      This AO3 page is not set to Entire Work (view_full_work=true). If this story has multiple chapters, the import engine may only grab the currently open chapter instead of every chapter.
+                    </p>
+                    <div className="modal-alert__actions">
+                      <Button
+                        variant="tonal"
+                        size="sm"
+                        icon="unfold_more"
+                        onClick={() => void handleNavigateWebview(buildEntireWorkUrl(webviewStatus.url))}
+                      >
+                        Switch to Entire Work
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {webviewStatus.isOpen && !webviewStatus.canImportWork && (
+                <p className="ao3-section-card__status-note" role="status">
+                  Navigate to a story (/works/...) or Work Skin (/skins/...) page in the AO3 browser to enable page capture.
+                </p>
+              )}
               <div className="ao3-webview-actions">
                 <Button
                   variant="tonal"
@@ -987,6 +1073,7 @@ export function Ao3ImportModal({
                   {webviewBusy === "skin" ? "Extracting CSS..." : "Extract Work Skin CSS"}
                 </Button>
               </div>
+              {renderOwnershipHint()}
 
               {capturedSkinCss && (
                 <div className="ao3-skin-card">
@@ -1246,6 +1333,7 @@ export function Ao3ImportModal({
                     />
                   ) : (
                     <div className="ao3-work-list" role="list">
+                      {renderOwnershipHint()}
                       {works.map((work) => {
                         const isImporting = importingWorkId === work.workId;
                         return (
@@ -1278,7 +1366,7 @@ export function Ao3ImportModal({
                                   variant="tonal"
                                   size="sm"
                                   icon="download"
-                                  disabled={hasUnsavedChanges || importingWorkId !== null}
+                                  disabled={!ownershipConfirmed || hasUnsavedChanges || importingWorkId !== null}
                                   onClick={() => void handleLegacyImportWork(work.workId)}
                                 >
                                   Import Work

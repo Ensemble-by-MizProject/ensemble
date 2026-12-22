@@ -5,11 +5,19 @@ use crate::permissions::PluginPermissions;
 use crate::value::ScriptValue;
 use ensemble_core::paths::AppPaths;
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use uuid::Uuid;
+
+const MAX_OVERLAY_EMISSIONS_PER_BATCH: usize = 100;
+const MAX_DIAGNOSTIC_EMISSIONS_PER_BATCH: usize = 100;
+const MAX_DESCRIPTOR_TEXT_CHARS: usize = 512;
+const MAX_OVERLAY_ID_CHARS: usize = 64;
+const MAX_BROWSER_TITLE_CHARS: usize = 128;
 
 #[derive(Debug, Clone, Default)]
 pub struct ChapterSummary {
@@ -29,6 +37,37 @@ pub struct PluginHostContext {
     pub word_count: usize,
     pub chapters: Vec<ChapterSummary>,
     pub ui_widget_values: BTreeMap<String, String>,
+    pub user_provided_clipboard: Option<String>,
+    pub allow_insecure_http_requests: bool,
+    pub allow_insecure_http_browser: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginOverlayDescriptor {
+    pub id: String,
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub kind: String,
+    pub tone: String,
+    pub match_text: String,
+    pub paragraph_index: Option<usize>,
+    pub label: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDiagnosticDescriptor {
+    pub id: String,
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub target: String,
+    pub severity: String,
+    pub line: usize,
+    pub col: usize,
+    pub message: String,
+    pub fix_hint: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +91,13 @@ pub enum PluginActionType {
     UiCloseWindow,
     UiClearWindow,
     UiShowMessageBox,
+    EditorAddOverlay,
+    EditorRemoveOverlay,
+    EditorClearOverlays,
+    LinterAddDiagnostic,
+    LinterClearDiagnostics,
+    BrowserOpenUrl,
+    BrowserClose,
 }
 
 #[derive(Debug, Clone)]
@@ -81,13 +127,34 @@ impl Default for PluginPendingAction {
     }
 }
 
+fn sanitize_plain_text(raw: &str, max_chars: usize) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '<' | '>'))
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+struct DiagnosticInput<'a> {
+    severity: &'a str,
+    message: &'a str,
+    line: usize,
+    col: usize,
+    fix_hint: &'a str,
+    target: &'a str,
+}
+
 struct SandboxInner {
     plugin_id: String,
+    plugin_name: String,
     secret_uidp: String,
     permissions: PluginPermissions,
     context: PluginHostContext,
     pending_actions: Vec<PluginPendingAction>,
     context_menu_actions: Vec<(String, String)>,
+    overlay_emissions_in_batch: usize,
+    diagnostic_emissions_in_batch: usize,
     security_violation: bool,
     violation_reason: String,
     violation_target_url: String,
@@ -155,19 +222,35 @@ pub struct PluginSandbox {
 
 impl PluginSandbox {
     pub fn new(plugin_id: impl Into<String>, secret_uidp: impl Into<String>) -> Self {
+        let plugin_id_str = plugin_id.into();
         Self {
             inner: Arc::new(Mutex::new(SandboxInner {
-                plugin_id: plugin_id.into(),
+                plugin_name: plugin_id_str.clone(),
+                plugin_id: plugin_id_str,
                 secret_uidp: secret_uidp.into(),
                 permissions: PluginPermissions::default(),
                 context: PluginHostContext::default(),
                 pending_actions: Vec::new(),
                 context_menu_actions: Vec::new(),
+                overlay_emissions_in_batch: 0,
+                diagnostic_emissions_in_batch: 0,
                 security_violation: false,
                 violation_reason: String::new(),
                 violation_target_url: String::new(),
             })),
         }
+    }
+
+    pub fn set_plugin_name(&self, name: impl Into<String>) {
+        let n = name.into();
+        let mut lock = self.inner.lock();
+        if !n.trim().is_empty() {
+            lock.plugin_name = n;
+        }
+    }
+
+    pub fn plugin_name(&self) -> String {
+        self.inner.lock().plugin_name.clone()
     }
 
     pub fn set_permissions(&self, perms: PluginPermissions) {
@@ -206,7 +289,10 @@ impl PluginSandbox {
     }
 
     pub fn take_pending_actions(&self) -> Vec<PluginPendingAction> {
-        std::mem::take(&mut self.inner.lock().pending_actions)
+        let mut lock = self.inner.lock();
+        lock.overlay_emissions_in_batch = 0;
+        lock.diagnostic_emissions_in_batch = 0;
+        std::mem::take(&mut lock.pending_actions)
     }
 
     pub fn plugin_id(&self) -> String {
@@ -466,6 +552,15 @@ impl PluginSandbox {
 
             // 6. `http` namespace
             e.define("http", self.build_http_namespace());
+
+            // 7. `linter` namespace
+            e.define("linter", self.build_linter_namespace());
+
+            // 8. `browser` namespace
+            e.define("browser", self.build_browser_namespace());
+
+            // 9. `clipboard` namespace (always null unless user explicitly supplied text)
+            e.define("clipboard", self.build_clipboard_namespace());
         }
         env
     }
@@ -867,6 +962,217 @@ impl PluginSandbox {
                         ));
                     }
                     Ok(ScriptValue::from_number(lock.context.word_count as f64))
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "add_overlay".to_string(),
+            ScriptValue::from_native(
+                "editor.add_overlay",
+                Arc::new(move |args, _guard| {
+                    let mut lock = inner.lock();
+                    if !lock.permissions.allow_editor_overlays {
+                        PluginLogger::log_event(
+                            &lock.plugin_id,
+                            "EDITOR",
+                            "add_overlay",
+                            false,
+                            "Permission denied",
+                        );
+                        return Err(ScriptTrap::new(
+                            "PermissionError: editor overlay access is disabled for this plugin",
+                            0,
+                        ));
+                    }
+                    if args.len() < 3 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: editor.add_overlay(overlay_id, match_text, label, [detail], [tone], [kind], [paragraph_index]) requires at least 3 arguments",
+                            0,
+                        ));
+                    }
+                    if lock.overlay_emissions_in_batch >= MAX_OVERLAY_EMISSIONS_PER_BATCH {
+                        return Err(ScriptTrap::new(
+                            "ResourceError: editor overlay emission limit (100) exceeded for this batch",
+                            0,
+                        ));
+                    }
+
+                    let overlay_id = sanitize_plain_text(&args[0].as_string(), MAX_OVERLAY_ID_CHARS);
+                    if overlay_id.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "ValueError: overlay_id must be a non-empty string up to 64 characters",
+                            0,
+                        ));
+                    }
+                    let match_text = sanitize_plain_text(&args[1].as_string(), MAX_DESCRIPTOR_TEXT_CHARS);
+                    let label = sanitize_plain_text(&args[2].as_string(), MAX_DESCRIPTOR_TEXT_CHARS);
+                    let detail = if args.len() >= 4 {
+                        sanitize_plain_text(&args[3].as_string(), MAX_DESCRIPTOR_TEXT_CHARS)
+                    } else {
+                        String::new()
+                    };
+                    let tone = if args.len() >= 5 && !matches!(args[4], ScriptValue::None) {
+                        let t = args[4].as_string().trim().to_lowercase();
+                        match t.as_str() {
+                            "info" | "warning" | "error" | "accent" => t,
+                            _ => {
+                                return Err(ScriptTrap::new(
+                                    "ValueError: overlay tone must be 'info', 'warning', 'error', or 'accent'",
+                                    0,
+                                ));
+                            }
+                        }
+                    } else {
+                        "info".to_string()
+                    };
+                    let kind = if args.len() >= 6 && !matches!(args[5], ScriptValue::None) {
+                        let k = args[5].as_string().trim().to_lowercase();
+                        match k.as_str() {
+                            "highlight" | "badge" | "callout" => k,
+                            _ => {
+                                return Err(ScriptTrap::new(
+                                    "ValueError: overlay kind must be 'highlight', 'badge', or 'callout'",
+                                    0,
+                                ));
+                            }
+                        }
+                    } else {
+                        "highlight".to_string()
+                    };
+                    let paragraph_index = if args.len() >= 7 && !matches!(args[6], ScriptValue::None) {
+                        Some(args[6].as_number().max(0.0) as usize)
+                    } else {
+                        None
+                    };
+
+                    let descriptor = PluginOverlayDescriptor {
+                        id: overlay_id.clone(),
+                        plugin_id: lock.plugin_id.clone(),
+                        plugin_name: lock.plugin_name.clone(),
+                        kind,
+                        tone,
+                        match_text,
+                        paragraph_index,
+                        label,
+                        detail,
+                    };
+                    let payload = serde_json::to_string(&descriptor)
+                        .map_err(|e| ScriptTrap::new(format!("SerializationError: {}", e), 0))?;
+
+                    lock.overlay_emissions_in_batch += 1;
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "EDITOR",
+                        "add_overlay",
+                        true,
+                        &overlay_id,
+                    );
+                    let pid = lock.plugin_id.clone();
+                    lock.pending_actions.push(PluginPendingAction {
+                        action_type: PluginActionType::EditorAddOverlay,
+                        source_plugin_id: pid,
+                        payload,
+                        secondary_payload: overlay_id,
+                        ..Default::default()
+                    });
+                    Ok(ScriptValue::None)
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "remove_overlay".to_string(),
+            ScriptValue::from_native(
+                "editor.remove_overlay",
+                Arc::new(move |args, _guard| {
+                    let mut lock = inner.lock();
+                    if !lock.permissions.allow_editor_overlays {
+                        PluginLogger::log_event(
+                            &lock.plugin_id,
+                            "EDITOR",
+                            "remove_overlay",
+                            false,
+                            "Permission denied",
+                        );
+                        return Err(ScriptTrap::new(
+                            "PermissionError: editor overlay access is disabled for this plugin",
+                            0,
+                        ));
+                    }
+                    if args.len() != 1 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: editor.remove_overlay(overlay_id) requires 1 argument",
+                            0,
+                        ));
+                    }
+                    let overlay_id = sanitize_plain_text(&args[0].as_string(), MAX_OVERLAY_ID_CHARS);
+                    if overlay_id.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "ValueError: overlay_id must be a non-empty string up to 64 characters",
+                            0,
+                        ));
+                    }
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "EDITOR",
+                        "remove_overlay",
+                        true,
+                        &overlay_id,
+                    );
+                    let pid = lock.plugin_id.clone();
+                    lock.pending_actions.push(PluginPendingAction {
+                        action_type: PluginActionType::EditorRemoveOverlay,
+                        source_plugin_id: pid,
+                        payload: overlay_id,
+                        ..Default::default()
+                    });
+                    Ok(ScriptValue::None)
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "clear_overlays".to_string(),
+            ScriptValue::from_native(
+                "editor.clear_overlays",
+                Arc::new(move |_args, _guard| {
+                    let mut lock = inner.lock();
+                    if !lock.permissions.allow_editor_overlays {
+                        PluginLogger::log_event(
+                            &lock.plugin_id,
+                            "EDITOR",
+                            "clear_overlays",
+                            false,
+                            "Permission denied",
+                        );
+                        return Err(ScriptTrap::new(
+                            "PermissionError: editor overlay access is disabled for this plugin",
+                            0,
+                        ));
+                    }
+                    PluginLogger::log_event(&lock.plugin_id, "EDITOR", "clear_overlays", true, "");
+                    let pid = lock.plugin_id.clone();
+                    lock.pending_actions.push(PluginPendingAction {
+                        action_type: PluginActionType::EditorClearOverlays,
+                        source_plugin_id: pid,
+                        ..Default::default()
+                    });
+                    Ok(ScriptValue::None)
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "get_clipboard".to_string(),
+            ScriptValue::from_native(
+                "editor.get_clipboard",
+                Arc::new(move |_args, guard| {
+                    Self::read_clipboard_safe(&inner, "editor.get_clipboard", guard)
                 }),
             ),
         );
@@ -1698,7 +2004,7 @@ impl PluginSandbox {
                   -> Result<ScriptValue, ScriptTrap> {
                 let analysis = crate::permissions::analyze_url_security(url_str);
 
-                let (plugin_id, parsed_url) = {
+                let (plugin_id, parsed_url, allow_http) = {
                     let mut lock = inner.lock();
 
                     // 1. Homograph / Cyrillic / Non-ASCII Character-ID Spoofing Check (Always enforced!)
@@ -1723,7 +2029,7 @@ impl PluginSandbox {
                         ));
                     }
 
-                    // 2. Parse URL and enforce strict HTTPS-only protocol (Always enforced before network check!)
+                    // 2. Parse URL and enforce HTTPS-only unless experimental HTTP flag is explicitly enabled
                     let parsed = url::Url::parse(url_str).map_err(|_| {
                         PluginLogger::log_event(
                             &lock.plugin_id,
@@ -1741,8 +2047,10 @@ impl PluginSandbox {
                         )
                     })?;
 
+                    let allow_http = lock.context.allow_insecure_http_requests;
                     let scheme = parsed.scheme().to_lowercase();
-                    if scheme != "https" {
+                    let scheme_allowed = scheme == "https" || (allow_http && scheme == "http");
+                    if !scheme_allowed {
                         let violation_msg = format!(
                             "Security Violation: Non-HTTPS communication attempted via '{}://' ('{}'). All plugin communications must strictly use HTTPS. Attempts to degrade communication protections are prohibited.",
                             scheme, analysis.character_id_representation
@@ -1824,13 +2132,13 @@ impl PluginSandbox {
                         true,
                         &analysis.character_id_representation,
                     );
-                    (lock.plugin_id.clone(), parsed)
+                    (lock.plugin_id.clone(), parsed, allow_http)
                 };
 
-                // 4. Build strict zero-redirect HTTPS client (matching Qt ManualRedirectPolicy)
+                // 4. Build strict zero-redirect client (HTTPS-only unless experimental flag is enabled)
                 let client = reqwest::blocking::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
-                    .https_only(true)
+                    .https_only(!allow_http)
                     .timeout(Duration::from_secs(10))
                     .user_agent(format!("EnsemblePluginEngine/1.0 (Plugin: {})", plugin_id))
                     .build()
@@ -2052,5 +2360,768 @@ impl PluginSandbox {
         );
 
         ScriptValue::from_dict(ns)
+    }
+
+    fn read_clipboard_safe(
+        inner: &Arc<Mutex<SandboxInner>>,
+        api_name: &str,
+        guard: &mut crate::guard::ResourceGuard,
+    ) -> Result<ScriptValue, ScriptTrap> {
+        let lock = inner.lock();
+        if let Some(ref text) = lock.context.user_provided_clipboard {
+            PluginLogger::log_event(
+                &lock.plugin_id,
+                "CLIPBOARD",
+                api_name,
+                true,
+                "Returned explicit user-supplied text",
+            );
+            guard.alloc_bytes(text.len(), 0)?;
+            Ok(ScriptValue::from_string(text.clone()))
+        } else {
+            PluginLogger::log_event(
+                &lock.plugin_id,
+                "CLIPBOARD",
+                api_name,
+                false,
+                "OS clipboard blocked; returned null",
+            );
+            Ok(ScriptValue::None)
+        }
+    }
+
+    fn emit_linter_diagnostic(
+        inner: &Arc<Mutex<SandboxInner>>,
+        api_name: &str,
+        input: DiagnosticInput<'_>,
+    ) -> Result<ScriptValue, ScriptTrap> {
+        let mut lock = inner.lock();
+        if !lock.permissions.allow_linter_diagnostics {
+            PluginLogger::log_event(
+                &lock.plugin_id,
+                "LINTER",
+                api_name,
+                false,
+                "Permission denied",
+            );
+            return Err(ScriptTrap::new(
+                "PermissionError: linter diagnostics access is disabled for this plugin",
+                0,
+            ));
+        }
+        if lock.diagnostic_emissions_in_batch >= MAX_DIAGNOSTIC_EMISSIONS_PER_BATCH {
+            return Err(ScriptTrap::new(
+                "ResourceError: linter diagnostic emission limit (100) exceeded for this batch",
+                0,
+            ));
+        }
+
+        let sev = input.severity.trim().to_lowercase();
+        if sev != "error" && sev != "warning" {
+            return Err(ScriptTrap::new(
+                "ValueError: diagnostic severity must be 'error' or 'warning'",
+                0,
+            ));
+        }
+        let tgt = input.target.trim().to_lowercase();
+        if tgt != "html" && tgt != "css" && tgt != "prose" {
+            return Err(ScriptTrap::new(
+                "ValueError: diagnostic target must be 'html', 'css', or 'prose'",
+                0,
+            ));
+        }
+
+        let clean_msg = sanitize_plain_text(input.message, MAX_DESCRIPTOR_TEXT_CHARS);
+        let clean_hint = sanitize_plain_text(input.fix_hint, MAX_DESCRIPTOR_TEXT_CHARS);
+        let diag_id = format!("diag_{}", Uuid::new_v4().simple());
+        let descriptor = PluginDiagnosticDescriptor {
+            id: diag_id.clone(),
+            plugin_id: lock.plugin_id.clone(),
+            plugin_name: lock.plugin_name.clone(),
+            target: tgt,
+            severity: sev,
+            line: input.line,
+            col: input.col,
+            message: clean_msg,
+            fix_hint: clean_hint,
+        };
+        let payload = serde_json::to_string(&descriptor)
+            .map_err(|e| ScriptTrap::new(format!("SerializationError: {}", e), 0))?;
+
+        lock.diagnostic_emissions_in_batch += 1;
+        PluginLogger::log_event(&lock.plugin_id, "LINTER", api_name, true, &diag_id);
+        let pid = lock.plugin_id.clone();
+        lock.pending_actions.push(PluginPendingAction {
+            action_type: PluginActionType::LinterAddDiagnostic,
+            source_plugin_id: pid,
+            payload,
+            secondary_payload: diag_id,
+            ..Default::default()
+        });
+        Ok(ScriptValue::None)
+    }
+
+    fn build_linter_namespace(&self) -> ScriptValue {
+        let mut ns = BTreeMap::new();
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "report_error".to_string(),
+            ScriptValue::from_native(
+                "linter.report_error",
+                Arc::new(move |args, _guard| {
+                    if args.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "TypeError: linter.report_error(message, [line], [col], [fix_hint], [target]) requires at least 1 argument",
+                            0,
+                        ));
+                    }
+                    let msg = args[0].as_string();
+                    let line = args
+                        .get(1)
+                        .map(|v| v.as_number().max(0.0) as usize)
+                        .unwrap_or(1);
+                    let col = args
+                        .get(2)
+                        .map(|v| v.as_number().max(0.0) as usize)
+                        .unwrap_or(1);
+                    let fix_hint = args.get(3).map(|v| v.as_string()).unwrap_or_default();
+                    let target = args
+                        .get(4)
+                        .filter(|v| !matches!(v, ScriptValue::None))
+                        .map(|v| v.as_string())
+                        .unwrap_or_else(|| "html".to_string());
+                    Self::emit_linter_diagnostic(
+                        &inner,
+                        "report_error",
+                        DiagnosticInput {
+                            severity: "error",
+                            message: &msg,
+                            line,
+                            col,
+                            fix_hint: &fix_hint,
+                            target: &target,
+                        },
+                    )
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "report_warning".to_string(),
+            ScriptValue::from_native(
+                "linter.report_warning",
+                Arc::new(move |args, _guard| {
+                    if args.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "TypeError: linter.report_warning(message, [line], [col], [fix_hint], [target]) requires at least 1 argument",
+                            0,
+                        ));
+                    }
+                    let msg = args[0].as_string();
+                    let line = args
+                        .get(1)
+                        .map(|v| v.as_number().max(0.0) as usize)
+                        .unwrap_or(1);
+                    let col = args
+                        .get(2)
+                        .map(|v| v.as_number().max(0.0) as usize)
+                        .unwrap_or(1);
+                    let fix_hint = args.get(3).map(|v| v.as_string()).unwrap_or_default();
+                    let target = args
+                        .get(4)
+                        .filter(|v| !matches!(v, ScriptValue::None))
+                        .map(|v| v.as_string())
+                        .unwrap_or_else(|| "html".to_string());
+                    Self::emit_linter_diagnostic(
+                        &inner,
+                        "report_warning",
+                        DiagnosticInput {
+                            severity: "warning",
+                            message: &msg,
+                            line,
+                            col,
+                            fix_hint: &fix_hint,
+                            target: &target,
+                        },
+                    )
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "add_diagnostic".to_string(),
+            ScriptValue::from_native(
+                "linter.add_diagnostic",
+                Arc::new(move |args, _guard| {
+                    if args.len() < 2 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: linter.add_diagnostic(severity, message, [line], [col], [fix_hint], [target]) requires at least 2 arguments",
+                            0,
+                        ));
+                    }
+                    let severity = args[0].as_string();
+                    let msg = args[1].as_string();
+                    let line = args
+                        .get(2)
+                        .map(|v| v.as_number().max(0.0) as usize)
+                        .unwrap_or(1);
+                    let col = args
+                        .get(3)
+                        .map(|v| v.as_number().max(0.0) as usize)
+                        .unwrap_or(1);
+                    let fix_hint = args.get(4).map(|v| v.as_string()).unwrap_or_default();
+                    let target = args
+                        .get(5)
+                        .filter(|v| !matches!(v, ScriptValue::None))
+                        .map(|v| v.as_string())
+                        .unwrap_or_else(|| "html".to_string());
+                    Self::emit_linter_diagnostic(
+                        &inner,
+                        "add_diagnostic",
+                        DiagnosticInput {
+                            severity: &severity,
+                            message: &msg,
+                            line,
+                            col,
+                            fix_hint: &fix_hint,
+                            target: &target,
+                        },
+                    )
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "clear_diagnostics".to_string(),
+            ScriptValue::from_native(
+                "linter.clear_diagnostics",
+                Arc::new(move |_args, _guard| {
+                    let mut lock = inner.lock();
+                    if !lock.permissions.allow_linter_diagnostics {
+                        PluginLogger::log_event(
+                            &lock.plugin_id,
+                            "LINTER",
+                            "clear_diagnostics",
+                            false,
+                            "Permission denied",
+                        );
+                        return Err(ScriptTrap::new(
+                            "PermissionError: linter diagnostics access is disabled for this plugin",
+                            0,
+                        ));
+                    }
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "LINTER",
+                        "clear_diagnostics",
+                        true,
+                        "",
+                    );
+                    let pid = lock.plugin_id.clone();
+                    lock.pending_actions.push(PluginPendingAction {
+                        action_type: PluginActionType::LinterClearDiagnostics,
+                        source_plugin_id: pid,
+                        ..Default::default()
+                    });
+                    Ok(ScriptValue::None)
+                }),
+            ),
+        );
+
+        ScriptValue::from_dict(ns)
+    }
+
+    fn build_browser_namespace(&self) -> ScriptValue {
+        let mut ns = BTreeMap::new();
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "open".to_string(),
+            ScriptValue::from_native(
+                "browser.open",
+                Arc::new(move |args, _guard| {
+                    if args.is_empty() || args.len() > 2 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: browser.open(url, [title_or_options]) requires 1 or 2 arguments",
+                            0,
+                        ));
+                    }
+                    let url_str = args[0].as_string();
+                    let analysis = crate::permissions::analyze_url_security(&url_str);
+                    let mut lock = inner.lock();
+
+                    // 1. Homograph / Cyrillic / Non-ASCII / Punycode check (always enforced)
+                    if analysis.has_homograph_or_non_ascii || analysis.is_punycode_idn {
+                        let violation_msg = analysis.violation_summary.clone().unwrap_or_else(|| {
+                            format!(
+                                "Deceptive Homograph / Spoofed Link Detected! Link Character-ID View: {} (Host Character IDs: {}). This is not allowed as it is an attempt to misguide users.",
+                                analysis.character_id_representation,
+                                analysis.host_character_id_dump
+                            )
+                        });
+                        lock.trigger_security_quarantine(
+                            &violation_msg,
+                            &analysis.character_id_representation,
+                        );
+                        return Err(ScriptTrap::new(
+                            format!(
+                                "SecurityError: {} The plugin was forcibly terminated and quarantined.",
+                                violation_msg
+                            ),
+                            0,
+                        ));
+                    }
+
+                    // 2. Parse URL and enforce strict HTTPS-only protocol (always enforced)
+                    let parsed = url::Url::parse(&url_str).map_err(|_| {
+                        PluginLogger::log_event(
+                            &lock.plugin_id,
+                            "BROWSER",
+                            "open",
+                            false,
+                            &format!("Invalid URL: {}", analysis.character_id_representation),
+                        );
+                        ScriptTrap::new(
+                            format!(
+                                "NetworkError: Invalid URL '{}' passed to browser.open",
+                                analysis.character_id_representation
+                            ),
+                            0,
+                        )
+                    })?;
+
+                    let allow_http = lock.context.allow_insecure_http_browser;
+                    let scheme = parsed.scheme().to_lowercase();
+                    let scheme_allowed = scheme == "https" || (allow_http && scheme == "http");
+                    if !scheme_allowed {
+                        let violation_msg = format!(
+                            "Security Violation: Non-HTTPS browser navigation attempted via '{}://' ('{}'). The sandboxed browser strictly requires HTTPS.",
+                            scheme, analysis.character_id_representation
+                        );
+                        lock.trigger_security_quarantine(
+                            &violation_msg,
+                            &analysis.character_id_representation,
+                        );
+                        return Err(ScriptTrap::new(
+                            format!(
+                                "SecurityError: {} The plugin was forcibly terminated and quarantined.",
+                                violation_msg
+                            ),
+                            0,
+                        ));
+                    }
+
+                    let host = parsed.host_str().unwrap_or("").to_lowercase();
+                    if host.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "NetworkError: Missing hostname in URL",
+                            0,
+                        ));
+                    }
+
+                    // 3. Enforce allow_browser, allow_network, and explicit domain allowlist
+                    if !lock.permissions.allow_browser {
+                        PluginLogger::log_event(
+                            &lock.plugin_id,
+                            "BROWSER",
+                            "open",
+                            false,
+                            &format!(
+                                "Browser access disabled for plugin. Endpoint: {}",
+                                analysis.character_id_representation
+                            ),
+                        );
+                        return Err(ScriptTrap::new(
+                            "PermissionError: Sandboxed browser access is disabled for this plugin in Plugin Manager",
+                            0,
+                        ));
+                    }
+                    if !lock.permissions.allow_network {
+                        PluginLogger::log_event(
+                            &lock.plugin_id,
+                            "BROWSER",
+                            "open",
+                            false,
+                            &format!(
+                                "Network access disabled for plugin. Endpoint: {}",
+                                analysis.character_id_representation
+                            ),
+                        );
+                        return Err(ScriptTrap::new(
+                            "PermissionError: Internet access is disabled for this plugin in Plugin Manager",
+                            0,
+                        ));
+                    }
+                    if !lock.permissions.is_domain_allowed(&host) {
+                        PluginLogger::log_event(
+                            &lock.plugin_id,
+                            "BROWSER",
+                            "open",
+                            false,
+                            &format!(
+                                "Domain '{}' not in allowed whitelist ({})",
+                                host, analysis.character_id_representation
+                            ),
+                        );
+                        return Err(ScriptTrap::new(
+                            format!(
+                                "PermissionError: Domain '{}' is not authorized for this plugin. Approve it in Plugin Manager -> Internet & Domain Whitelist.",
+                                host
+                            ),
+                            0,
+                        ));
+                    }
+
+                    let secondary_payload = match args.get(1) {
+                        Some(ScriptValue::String(s)) => {
+                            sanitize_plain_text(s, MAX_BROWSER_TITLE_CHARS)
+                        }
+                        Some(ScriptValue::Dict(d)) => {
+                            let d_lock = d.lock();
+                            let title = d_lock
+                                .get("title")
+                                .map(|v| sanitize_plain_text(&v.as_string(), MAX_BROWSER_TITLE_CHARS))
+                                .unwrap_or_default();
+                            let js_enabled = d_lock
+                                .get("javascriptEnabled")
+                                .or_else(|| d_lock.get("javascript_enabled"))
+                                .map(|v| v.is_truthy())
+                                .unwrap_or(false);
+                            let send_dnt = d_lock
+                                .get("sendDoNotTrack")
+                                .or_else(|| d_lock.get("send_do_not_track"))
+                                .map(|v| v.is_truthy())
+                                .unwrap_or(true);
+                            let opts = serde_json::json!({
+                                "title": title,
+                                "javascriptEnabled": js_enabled,
+                                "sendDoNotTrack": send_dnt,
+                            });
+                            opts.to_string()
+                        }
+                        _ => String::new(),
+                    };
+
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "BROWSER",
+                        "open",
+                        true,
+                        &analysis.character_id_representation,
+                    );
+                    let pid = lock.plugin_id.clone();
+                    lock.pending_actions.push(PluginPendingAction {
+                        action_type: PluginActionType::BrowserOpenUrl,
+                        source_plugin_id: pid,
+                        payload: parsed.to_string(),
+                        secondary_payload,
+                        ..Default::default()
+                    });
+                    Ok(ScriptValue::None)
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "close".to_string(),
+            ScriptValue::from_native(
+                "browser.close",
+                Arc::new(move |_args, _guard| {
+                    let mut lock = inner.lock();
+                    if !lock.permissions.allow_browser {
+                        PluginLogger::log_event(
+                            &lock.plugin_id,
+                            "BROWSER",
+                            "close",
+                            false,
+                            "Permission denied",
+                        );
+                        return Err(ScriptTrap::new(
+                            "PermissionError: Sandboxed browser access is disabled for this plugin",
+                            0,
+                        ));
+                    }
+                    PluginLogger::log_event(&lock.plugin_id, "BROWSER", "close", true, "");
+                    let pid = lock.plugin_id.clone();
+                    lock.pending_actions.push(PluginPendingAction {
+                        action_type: PluginActionType::BrowserClose,
+                        source_plugin_id: pid,
+                        ..Default::default()
+                    });
+                    Ok(ScriptValue::None)
+                }),
+            ),
+        );
+
+        ScriptValue::from_dict(ns)
+    }
+
+    fn build_clipboard_namespace(&self) -> ScriptValue {
+        let mut ns = BTreeMap::new();
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "read".to_string(),
+            ScriptValue::from_native(
+                "clipboard.read",
+                Arc::new(move |_args, guard| {
+                    Self::read_clipboard_safe(&inner, "clipboard.read", guard)
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "get_text".to_string(),
+            ScriptValue::from_native(
+                "clipboard.get_text",
+                Arc::new(move |_args, guard| {
+                    Self::read_clipboard_safe(&inner, "clipboard.get_text", guard)
+                }),
+            ),
+        );
+
+        ScriptValue::from_dict(ns)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::guard::{ResourceGuard, ResourceLimits};
+
+    fn invoke_ns_fn(
+        sandbox: &PluginSandbox,
+        ns_name: &str,
+        fn_name: &str,
+        args: Vec<ScriptValue>,
+    ) -> Result<ScriptValue, ScriptTrap> {
+        let env = sandbox.build_root_environment();
+        let func = {
+            let e = env.lock();
+            let ns = e.get(ns_name, 0)?;
+            match ns {
+                ScriptValue::Dict(d) => d
+                    .lock()
+                    .get(fn_name)
+                    .cloned()
+                    .ok_or_else(|| ScriptTrap::new("missing fn", 0))?,
+                _ => return Err(ScriptTrap::new("ns not dict", 0)),
+            }
+        };
+        let mut guard = ResourceGuard::new(ResourceLimits::default());
+        match func {
+            ScriptValue::NativeFunc(_, callable) => callable(&args, &mut guard),
+            _ => Err(ScriptTrap::new("not native fn", 0)),
+        }
+    }
+
+    #[test]
+    fn default_flags_quarantine_http_in_http_and_browser() {
+        let sb_http = PluginSandbox::new("test_http_default", "uid_http_default");
+        let res = invoke_ns_fn(
+            &sb_http,
+            "http",
+            "get",
+            vec![ScriptValue::from_string("http://example.com")],
+        );
+        assert!(res.is_err());
+        assert!(sb_http.has_security_violation());
+
+        let sb_browser = PluginSandbox::new("test_browser_default", "uid_browser_default");
+        let res = invoke_ns_fn(
+            &sb_browser,
+            "browser",
+            "open",
+            vec![ScriptValue::from_string("http://example.com")],
+        );
+        assert!(res.is_err());
+        assert!(sb_browser.has_security_violation());
+    }
+
+    #[test]
+    fn allow_insecure_http_browser_passes_scheme_but_keeps_guards() {
+        let sb = PluginSandbox::new("test_http_browser_flag", "uid_http_browser_flag");
+        sb.set_host_context(PluginHostContext {
+            allow_insecure_http_browser: true,
+            ..Default::default()
+        });
+
+        // Passes scheme check, fails allow_browser without quarantine.
+        let err_no_browser = invoke_ns_fn(
+            &sb,
+            "browser",
+            "open",
+            vec![ScriptValue::from_string("http://example.com")],
+        )
+        .expect_err("should fail without allow_browser");
+        assert!(err_no_browser.message.contains("browser access is disabled"));
+        assert!(!sb.has_security_violation());
+
+        // Still fails allow_network without quarantine.
+        let mut perms = PluginPermissions {
+            allow_browser: true,
+            ..Default::default()
+        };
+        sb.set_permissions(perms.clone());
+        let err_no_net = invoke_ns_fn(
+            &sb,
+            "browser",
+            "open",
+            vec![ScriptValue::from_string("http://example.com")],
+        )
+        .expect_err("should fail without allow_network");
+        assert!(err_no_net.message.contains("Internet access is disabled"));
+        assert!(!sb.has_security_violation());
+
+        // Still fails domain allowlist without quarantine.
+        perms.allow_network = true;
+        sb.set_permissions(perms.clone());
+        let err_domain = invoke_ns_fn(
+            &sb,
+            "browser",
+            "open",
+            vec![ScriptValue::from_string("http://example.com")],
+        )
+        .expect_err("should fail without allowed domain");
+        assert!(err_domain.message.contains("not authorized"));
+        assert!(!sb.has_security_violation());
+
+        // Succeeds when allow_browser, allow_network, and domain allowlist are granted.
+        perms.allowed_domains.insert("example.com".to_string(), true);
+        sb.set_permissions(perms);
+        invoke_ns_fn(
+            &sb,
+            "browser",
+            "open",
+            vec![ScriptValue::from_string("http://example.com")],
+        )
+        .expect("http browser.open should succeed with flag and permissions");
+        assert!(!sb.has_security_violation());
+        let actions = sb.take_pending_actions();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action_type, PluginActionType::BrowserOpenUrl);
+
+        // Non-http/https schemes are still quarantined even with flag enabled.
+        let res_ftp = invoke_ns_fn(
+            &sb,
+            "browser",
+            "open",
+            vec![ScriptValue::from_string("ftp://example.com")],
+        );
+        assert!(res_ftp.is_err());
+        assert!(sb.has_security_violation());
+
+        // Homograph URLs are still quarantined even with flag enabled.
+        sb.clear_security_violation();
+        let res_homograph = invoke_ns_fn(
+            &sb,
+            "browser",
+            "open",
+            vec![ScriptValue::from_string("http://еxample.com")],
+        );
+        assert!(res_homograph.is_err());
+        assert!(sb.has_security_violation());
+    }
+
+    #[test]
+    fn allow_insecure_http_requests_passes_scheme_but_keeps_guards() {
+        let sb = PluginSandbox::new("test_http_req_flag", "uid_http_req_flag");
+        sb.set_host_context(PluginHostContext {
+            allow_insecure_http_requests: true,
+            ..Default::default()
+        });
+
+        // Passes scheme check, fails allow_network without quarantine.
+        let err_no_net = invoke_ns_fn(
+            &sb,
+            "http",
+            "get",
+            vec![ScriptValue::from_string("http://example.com")],
+        )
+        .expect_err("should fail without allow_network");
+        assert!(err_no_net.message.contains("Internet access is disabled"));
+        assert!(!sb.has_security_violation());
+
+        // Still fails domain allowlist without quarantine.
+        let mut perms = PluginPermissions {
+            allow_network: true,
+            ..Default::default()
+        };
+        sb.set_permissions(perms.clone());
+        let err_domain = invoke_ns_fn(
+            &sb,
+            "http",
+            "get",
+            vec![ScriptValue::from_string("http://example.com")],
+        )
+        .expect_err("should fail without allowed domain");
+        assert!(err_domain.message.contains("not authorized"));
+        assert!(!sb.has_security_violation());
+
+        // Local HTTP listener verifies client allows HTTP and zero-redirect still quarantines.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().expect("local addr").port();
+        let server = std::thread::spawn(move || {
+            for (idx, stream) in listener.incoming().take(2).enumerate() {
+                if let Ok(mut s) = stream {
+                    let mut buf = [0u8; 1024];
+                    let _ = s.read(&mut buf);
+                    let resp = if idx == 0 {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    } else {
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    };
+                    let _ = s.write_all(resp.as_bytes());
+                }
+            }
+        });
+
+        perms.allowed_domains.insert("127.0.0.1".to_string(), true);
+        sb.set_permissions(perms);
+        let ok_res = invoke_ns_fn(
+            &sb,
+            "http",
+            "get",
+            vec![ScriptValue::from_string(format!("http://127.0.0.1:{}/ok", port))],
+        )
+        .expect("loopback HTTP 200 should succeed with flag");
+        assert!(!sb.has_security_violation());
+        match ok_res {
+            ScriptValue::Dict(d) => {
+                let map = d.lock();
+                assert_eq!(map.get("status").map(|v| v.as_number()), Some(200.0));
+                assert_eq!(map.get("body").map(|v| v.as_string()).as_deref(), Some("ok"));
+            }
+            _ => panic!("expected dict response"),
+        }
+
+        let redir_res = invoke_ns_fn(
+            &sb,
+            "http",
+            "get",
+            vec![ScriptValue::from_string(format!("http://127.0.0.1:{}/redir", port))],
+        );
+        assert!(redir_res.is_err());
+        assert!(sb.has_security_violation());
+        let _ = server.join();
+
+        // Homograph URLs are still quarantined even with flag enabled.
+        sb.clear_security_violation();
+        let res_homograph = invoke_ns_fn(
+            &sb,
+            "http",
+            "get",
+            vec![ScriptValue::from_string("http://еxample.com")],
+        );
+        assert!(res_homograph.is_err());
+        assert!(sb.has_security_violation());
     }
 }

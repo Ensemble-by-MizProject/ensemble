@@ -9,18 +9,189 @@ import {
 import {
   useEditor,
   EditorContent,
+  Extension,
   Mark,
   Node,
   mergeAttributes,
   type Editor,
 } from "@tiptap/react";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import type { Node as PmNode } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
 import Link from "@tiptap/extension-link";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
 import CharacterCount from "@tiptap/extension-character-count";
+import type { PluginOverlayDescriptorDto } from "../../types/ipc";
 import type { EditorSyncAnchor } from "./Ao3LivePreview";
+
+interface PluginOverlaysState {
+  overlays: PluginOverlayDescriptorDto[];
+  decorations: DecorationSet;
+}
+
+const pluginOverlaysKey = new PluginKey<PluginOverlaysState>("pluginOverlays");
+
+function buildOverlayDecorations(
+  doc: PmNode,
+  overlays: PluginOverlayDescriptorDto[],
+): DecorationSet {
+  if (!overlays.length) {
+    return DecorationSet.empty;
+  }
+
+  const blockRanges: { from: number; to: number }[] = [];
+  let runningPos = 0;
+  for (let i = 0; i < doc.childCount; i += 1) {
+    const child = doc.child(i);
+    blockRanges.push({ from: runningPos, to: runningPos + child.nodeSize });
+    runningPos += child.nodeSize;
+  }
+
+  const decorations: Decoration[] = [];
+
+  for (const overlay of overlays) {
+    const tooltip = overlay.detail ? `${overlay.label}: ${overlay.detail}` : overlay.label;
+    const matchText = overlay.matchText.trim();
+    const scopedRange =
+      overlay.paragraphIndex !== null &&
+      overlay.paragraphIndex >= 0 &&
+      overlay.paragraphIndex < blockRanges.length
+        ? blockRanges[overlay.paragraphIndex]
+        : null;
+
+    if (overlay.kind === "callout" || !matchText) {
+      const insertPos = scopedRange
+        ? Math.max(scopedRange.from + 1, scopedRange.to - 1)
+        : Math.min(doc.content.size, 1);
+      const safePos = Math.max(0, Math.min(doc.content.size, insertPos));
+      decorations.push(
+        Decoration.widget(
+          safePos,
+          () => {
+            const pill = document.createElement("span");
+            pill.className = `rich-plugin-overlay-widget is-${overlay.tone}`;
+            pill.setAttribute("contenteditable", "false");
+            pill.setAttribute("data-overlay-id", overlay.id);
+            pill.title = tooltip;
+            const labelEl = document.createElement("span");
+            labelEl.className = "rich-plugin-overlay-widget__label";
+            labelEl.textContent = overlay.label || overlay.pluginName;
+            pill.appendChild(labelEl);
+            if (overlay.detail) {
+              const detailEl = document.createElement("span");
+              detailEl.className = "rich-plugin-overlay-widget__detail";
+              detailEl.textContent = overlay.detail;
+              pill.appendChild(detailEl);
+            }
+            return pill;
+          },
+          { side: 1, key: `overlay-widget-${overlay.id}` },
+        ),
+      );
+      continue;
+    }
+
+    const searchFrom = scopedRange ? scopedRange.from : 0;
+    const searchTo = scopedRange ? scopedRange.to : doc.content.size;
+
+    const findTextRanges = (caseSensitive: boolean): TextMatchRange[] => {
+      const needle = caseSensitive ? matchText : matchText.toLowerCase();
+      const found: TextMatchRange[] = [];
+      doc.nodesBetween(searchFrom, searchTo, (node, pos) => {
+        if (!node.isText || !node.text) return;
+        const haystack = caseSensitive ? node.text : node.text.toLowerCase();
+        let offset = 0;
+        while (offset <= haystack.length - needle.length) {
+          const idx = haystack.indexOf(needle, offset);
+          if (idx === -1) break;
+          found.push({ from: pos + idx, to: pos + idx + needle.length });
+          offset = idx + Math.max(1, needle.length);
+        }
+      });
+      return found;
+    };
+
+    let matches = findTextRanges(true);
+    if (matches.length === 0) {
+      matches = findTextRanges(false);
+    }
+
+    for (const m of matches) {
+      decorations.push(
+        Decoration.inline(m.from, m.to, {
+          class: `rich-plugin-overlay is-${overlay.tone}`,
+          "data-overlay-id": overlay.id,
+          "data-overlay-label": overlay.label,
+          title: tooltip,
+        }),
+      );
+    }
+
+    if (overlay.kind === "badge" && matches.length > 0) {
+      const first = matches[0];
+      decorations.push(
+        Decoration.widget(
+          first.to,
+          () => {
+            const badge = document.createElement("span");
+            badge.className = `rich-plugin-overlay-widget is-${overlay.tone} is-inline-badge`;
+            badge.setAttribute("contenteditable", "false");
+            badge.setAttribute("data-overlay-id", overlay.id);
+            badge.title = tooltip;
+            badge.textContent = overlay.label;
+            return badge;
+          },
+          { side: 1, key: `overlay-badge-${overlay.id}` },
+        ),
+      );
+    }
+  }
+
+  return DecorationSet.create(doc, decorations);
+}
+
+const PluginOverlaysExtension = Extension.create({
+  name: "pluginOverlays",
+
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<PluginOverlaysState>({
+        key: pluginOverlaysKey,
+        state: {
+          init() {
+            return { overlays: [], decorations: DecorationSet.empty };
+          },
+          apply(tr, prev) {
+            const nextOverlays = tr.getMeta(pluginOverlaysKey) as
+              | PluginOverlayDescriptorDto[]
+              | undefined;
+            if (nextOverlays !== undefined) {
+              return {
+                overlays: nextOverlays,
+                decorations: buildOverlayDecorations(tr.doc, nextOverlays),
+              };
+            }
+            if (tr.docChanged && prev.overlays.length > 0) {
+              return {
+                overlays: prev.overlays,
+                decorations: buildOverlayDecorations(tr.doc, prev.overlays),
+              };
+            }
+            return prev;
+          },
+        },
+        props: {
+          decorations(state) {
+            return pluginOverlaysKey.getState(state)?.decorations ?? DecorationSet.empty;
+          },
+        },
+      }),
+    ];
+  },
+});
 
 const WorkSkinSpan = Mark.create({
   name: "workSkinSpan",
@@ -110,6 +281,8 @@ export interface RichTextEditorProps {
   proseFont?: string;
   proseFontSize?: number;
   active?: boolean;
+  pluginOverlays?: PluginOverlayDescriptorDto[];
+  onClearPluginOverlays?: (pluginId?: string) => void;
   onChange: (html: string) => void;
   onCursorChange?: (line: number, col: number) => void;
   onSyncAnchor?: (anchor: Omit<EditorSyncAnchor, "seq">) => void;
@@ -208,6 +381,8 @@ export const RichTextEditor = forwardRef<
     proseFont,
     proseFontSize = 16,
     active = true,
+    pluginOverlays = [],
+    onClearPluginOverlays,
     onChange,
     onCursorChange,
     onSyncAnchor,
@@ -289,6 +464,7 @@ export const RichTextEditor = forwardRef<
       CharacterCount,
       WorkSkinSpan,
       WorkSkinDiv,
+      PluginOverlaysExtension,
     ],
     content: html || "<p></p>",
     editorProps: {
@@ -356,6 +532,34 @@ export const RichTextEditor = forwardRef<
       scrollRef.current.scrollTop = savedScrollTopRef.current;
     }
   }, [active]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dispatch(editor.state.tr.setMeta(pluginOverlaysKey, pluginOverlays));
+  }, [editor, pluginOverlays, chapterId]);
+
+  const jumpToOverlay = (overlay: PluginOverlayDescriptorDto) => {
+    const scrollEl = scrollRef.current;
+    if (!scrollEl) return;
+    const escapedId =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(overlay.id)
+        : overlay.id.replace(/["\\]/g, "\\$&");
+    const targetEl = scrollEl.querySelector(
+      `[data-overlay-id="${escapedId}"]`,
+    ) as HTMLElement | null;
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if (overlay.paragraphIndex !== null && overlay.paragraphIndex >= 0) {
+      const proseEl = scrollEl.querySelector(".rich-manuscript-prose");
+      const blockEl = proseEl?.children[overlay.paragraphIndex] as HTMLElement | undefined;
+      if (blockEl) {
+        blockEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+  };
 
   useImperativeHandle(
     ref,
@@ -667,57 +871,108 @@ export const RichTextEditor = forwardRef<
   } as CSSProperties;
 
   return (
-    <div
-      ref={scrollRef}
-      className="rich-editor-scroll"
-      style={canvasStyle}
-      onScroll={(e) => {
-        const scrollEl = e.currentTarget;
-        savedScrollTopRef.current = scrollEl.scrollTop;
-        if (Date.now() < suppressScrollEmitUntilRef.current) return;
-        if (scrollRafRef.current !== null) return;
-        scrollRafRef.current = window.requestAnimationFrame(() => {
-          scrollRafRef.current = null;
+    <div className="rich-editor-container">
+      {pluginOverlays.length > 0 && (
+        <div
+          className="plugin-overlays-bar"
+          role="region"
+          aria-label="Active plugin overlays"
+        >
+          <div className="plugin-overlays-bar__title">
+            <span className="material-symbols-rounded" aria-hidden="true">
+              layers
+            </span>
+            <span>
+              Overlays ({pluginOverlays.length})
+            </span>
+          </div>
+
+          <div className="plugin-overlays-bar__chips">
+            {pluginOverlays.map((overlay) => (
+              <button
+                key={overlay.id}
+                type="button"
+                className={`plugin-overlay-chip is-${overlay.tone}`}
+                title={`${overlay.pluginName}${overlay.detail ? `: ${overlay.detail}` : ""}`}
+                onClick={() => jumpToOverlay(overlay)}
+              >
+                <span className="plugin-overlay-chip__label">{overlay.label}</span>
+                {overlay.paragraphIndex !== null && (
+                  <span className="plugin-overlay-chip__meta">
+                    P{overlay.paragraphIndex + 1}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          {onClearPluginOverlays && (
+            <button
+              type="button"
+              className="plugin-overlays-bar__clear"
+              onClick={() => onClearPluginOverlays()}
+            >
+              <span className="material-symbols-rounded" aria-hidden="true">
+                close
+              </span>
+              <span>Clear overlays</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      <div
+        ref={scrollRef}
+        className="rich-editor-scroll"
+        style={canvasStyle}
+        onScroll={(e) => {
+          const scrollEl = e.currentTarget;
+          savedScrollTopRef.current = scrollEl.scrollTop;
           if (Date.now() < suppressScrollEmitUntilRef.current) return;
-          const maxScroll = Math.max(
-            0,
-            scrollEl.scrollHeight - scrollEl.clientHeight,
-          );
-          const ratio = maxScroll > 0 ? scrollEl.scrollTop / maxScroll : 0;
-          const proseEl = scrollEl.querySelector(".rich-manuscript-prose");
-          const scrollRect = scrollEl.getBoundingClientRect();
-          let topBlockIndex: number | undefined;
-          let viewportOffsetY = 24;
-          if (proseEl) {
-            for (let i = 0; i < proseEl.children.length; i += 1) {
-              const rect = proseEl.children[i].getBoundingClientRect();
-              if (rect.bottom >= scrollRect.top + 16) {
-                topBlockIndex = i;
-                viewportOffsetY = Math.max(0, rect.top - scrollRect.top);
-                break;
+          if (scrollRafRef.current !== null) return;
+          scrollRafRef.current = window.requestAnimationFrame(() => {
+            scrollRafRef.current = null;
+            if (Date.now() < suppressScrollEmitUntilRef.current) return;
+            const maxScroll = Math.max(
+              0,
+              scrollEl.scrollHeight - scrollEl.clientHeight,
+            );
+            const ratio = maxScroll > 0 ? scrollEl.scrollTop / maxScroll : 0;
+            const proseEl = scrollEl.querySelector(".rich-manuscript-prose");
+            const scrollRect = scrollEl.getBoundingClientRect();
+            let topBlockIndex: number | undefined;
+            let viewportOffsetY = 24;
+            if (proseEl) {
+              for (let i = 0; i < proseEl.children.length; i += 1) {
+                const rect = proseEl.children[i].getBoundingClientRect();
+                if (rect.bottom >= scrollRect.top + 16) {
+                  topBlockIndex = i;
+                  viewportOffsetY = Math.max(0, rect.top - scrollRect.top);
+                  break;
+                }
               }
             }
-          }
-          onSyncAnchorRef.current?.({
-            source: "rich",
-            reason: "scroll",
-            blockIndex: topBlockIndex,
-            ratio,
-            viewportOffsetY,
+            onSyncAnchorRef.current?.({
+              source: "rich",
+              reason: "scroll",
+              blockIndex: topBlockIndex,
+              ratio,
+              viewportOffsetY,
+            });
           });
-        });
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          editor?.commands.focus("end");
-        }
-      }}
-      onContextMenu={(e) => {
-        onContextMenu?.(e);
-      }}
-    >
-      <div className="rich-editor-canvas">
-        <EditorContent editor={editor} />
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            editor?.commands.focus("end");
+          }
+        }}
+        onContextMenu={(e) => {
+          onContextMenu?.(e);
+        }}
+      >
+        <div className="rich-editor-canvas">
+          <EditorContent editor={editor} />
+        </div>
       </div>
     </div>
   );

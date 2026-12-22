@@ -18,7 +18,9 @@ import type {
   McpTestResultDto,
   MizProjectAccountStatusDto,
   PendingApprovalRequestDto,
+  PluginDiagnosticDescriptorDto,
   PluginInfoDto,
+  PluginOverlayDescriptorDto,
   PluginWindowDescriptorDto,
   ProjectMetadataDto,
   RemoteSkillInspectionDto,
@@ -144,6 +146,9 @@ const DEFAULT_THEME_STATE: ThemeStateDto = {
     flagCommunityGithubSkills: false,
     flagMarketplacePortalHandshake: false,
     flagDeepLinkSkillInstall: false,
+    flagAllowHttpBuiltinBrowser: false,
+    flagAllowHttpPluginBrowser: false,
+    flagAllowHttpPlugins: false,
     proseFont: "Literata",
     codeFont: "IBM Plex Mono",
     proseFontSize: 16,
@@ -199,6 +204,8 @@ export function App() {
     useState<PendingUnsavedAction | null>(null);
   const [unsavedActionBusy, setUnsavedActionBusy] = useState(false);
   const [plugins, setPlugins] = useState<PluginInfoDto[]>([]);
+  const [pluginOverlays, setPluginOverlays] = useState<PluginOverlayDescriptorDto[]>([]);
+  const [pluginDiagnostics, setPluginDiagnostics] = useState<PluginDiagnosticDescriptorDto[]>([]);
   const [snapshotCount, setSnapshotCount] = useState(0);
 
   const [view, setView] = useState<AppView>("welcome");
@@ -301,6 +308,19 @@ export function App() {
     setToast((prev) => ({ ...prev, visible: false }));
   }, []);
 
+  const refreshPluginEditorState = useCallback(async () => {
+    try {
+      const [overlays, diags] = await Promise.all([
+        api.getPluginOverlays(),
+        api.getPluginDiagnostics(),
+      ]);
+      setPluginOverlays(overlays);
+      setPluginDiagnostics(diags);
+    } catch {
+      // Ignore transient plugin state refresh failures
+    }
+  }, []);
+
   const refreshAuxiliaryState = useCallback(async (hasProj: boolean) => {
     try {
       const [mcp, plugList] = await Promise.all([
@@ -309,6 +329,7 @@ export function App() {
       ]);
       setMcpStatus(mcp);
       setPlugins(plugList);
+      void refreshPluginEditorState();
       if (hasProj) {
         const snaps = await api.listSnapshots();
         setSnapshotCount(snaps.length);
@@ -318,7 +339,7 @@ export function App() {
     } catch {
       // Auxiliary status refresh failures do not block editor interactivity
     }
-  }, []);
+  }, [refreshPluginEditorState]);
 
   const applyWorkspace = useCallback(
     (next: WorkspaceStateDto, switchToEditorIfLoaded = false) => {
@@ -339,11 +360,13 @@ export function App() {
     setWorkspaceLoading(true);
     setWorkspaceError(null);
     try {
-      const [ws, theme, mcp, plugList, acct] = await Promise.all([
+      const [ws, theme, mcp, plugList, overlays, pluginDiags, acct] = await Promise.all([
         api.getWorkspaceState(),
         api.getThemeState(),
         api.getMcpStatus(),
         api.listInstalledPlugins(),
+        api.getPluginOverlays().catch(() => []),
+        api.getPluginDiagnostics().catch(() => []),
         api.accountGetStatus().catch(() => null),
       ]);
       setWorkspace(ws);
@@ -353,6 +376,8 @@ export function App() {
       applyDocumentTheme(theme, initialPref);
       setMcpStatus(mcp);
       setPlugins(plugList);
+      setPluginOverlays(overlays);
+      setPluginDiagnostics(pluginDiags);
       if (acct) {
         setAccountStatus(acct);
       }
@@ -383,6 +408,13 @@ export function App() {
     let unlistenApprovalReq: (() => void) | null = null;
     let unlistenApprovalRes: (() => void) | null = null;
     let unlistenAccount: (() => void) | null = null;
+    let unlistenPluginEditor: (() => void) | null = null;
+
+    void api.onPluginEditorStateUpdated(() => {
+      void refreshPluginEditorState();
+    }).then((fn) => {
+      unlistenPluginEditor = fn;
+    });
 
     void api.onAccountStatusChanged((status) => {
       setAccountStatus(status);
@@ -502,8 +534,9 @@ export function App() {
       unlistenApprovalReq?.();
       unlistenApprovalRes?.();
       unlistenAccount?.();
+      unlistenPluginEditor?.();
     };
-  }, [applyWorkspace, refreshAuxiliaryState, showToast]);
+  }, [applyWorkspace, refreshAuxiliaryState, refreshPluginEditorState, showToast]);
 
   const handleAccountSignIn = useCallback(async () => {
     setAccountBusy(true);
@@ -651,11 +684,15 @@ export function App() {
   }, [workspace.hasProject, activeHtml, activeCss, themeState.settings.highlightErrors]);
 
   const diagnosticCounts = useMemo(() => {
-    const all = [...htmlDiagnostics, ...cssDiagnostics];
-    const errors = all.filter((d) => d.severity === "error").length;
-    const warnings = all.filter((d) => d.severity === "warning").length;
+    const core = [...htmlDiagnostics, ...cssDiagnostics];
+    const errors =
+      core.filter((d) => d.severity === "error").length +
+      pluginDiagnostics.filter((d) => d.severity === "error").length;
+    const warnings =
+      core.filter((d) => d.severity === "warning").length +
+      pluginDiagnostics.filter((d) => d.severity === "warning").length;
     return { errors, warnings };
-  }, [htmlDiagnostics, cssDiagnostics]);
+  }, [htmlDiagnostics, cssDiagnostics, pluginDiagnostics]);
 
   const handleSelectThemePreference = useCallback(
     async (pref: ThemePreference) => {
@@ -1123,16 +1160,12 @@ export function App() {
 
   const handleToggleMcp = useCallback(
     async (enabled: boolean) => {
-      if (
-        enabled &&
-        !themeState.settings.mcpWarningAcknowledged &&
-        !mcpStatus.warningAcknowledged
-      ) {
+      if (enabled) {
         setShowMcpWarningModal(true);
         return;
       }
       try {
-        const next = await api.setMcpEnabled(enabled);
+        const next = await api.setMcpEnabled(false);
         setMcpStatus(next);
         setThemeState((prev) => ({
           ...prev,
@@ -1140,23 +1173,15 @@ export function App() {
             ...prev.settings,
             allowMcpAccess: next.allowMcpAccess,
             mcpEnabled: next.allowMcpAccess,
-            mcpWarningAcknowledged:
-              prev.settings.mcpWarningAcknowledged || next.warningAcknowledged,
+            mcpWarningAcknowledged: next.warningAcknowledged,
           },
         }));
-        showToast(
-          next.allowMcpAccess
-            ? next.httpEnabled
-              ? `MCP active via Local IPC and ${next.endpoint}`
-              : "MCP access enabled over Local OS IPC"
-            : "MCP access disabled",
-          next.allowMcpAccess ? "success" : "info",
-        );
+        showToast("MCP access disabled", "info");
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "danger");
       }
     },
-    [mcpStatus.warningAcknowledged, showToast, themeState.settings.mcpWarningAcknowledged],
+    [showToast],
   );
 
   const handleConfirmMcpWarning = useCallback(async () => {
@@ -1380,6 +1405,30 @@ export function App() {
     [],
   );
 
+  const handleClearPluginOverlays = useCallback(
+    async (pluginId?: string) => {
+      try {
+        const next = await api.clearPluginOverlays(pluginId);
+        setPluginOverlays(next);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), "danger");
+      }
+    },
+    [showToast],
+  );
+
+  const handleClearPluginDiagnostics = useCallback(
+    async (pluginId?: string) => {
+      try {
+        const next = await api.clearPluginDiagnostics(pluginId);
+        setPluginDiagnostics(next);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), "danger");
+      }
+    },
+    [showToast],
+  );
+
   const handleRunPluginAction = useCallback(
     async (pluginId: string, funcName: string, selectedText?: string) => {
       try {
@@ -1387,11 +1436,19 @@ export function App() {
         if (res.openWindow) {
           openOrFocusPluginWindow(res.openWindow);
         }
+        if (res.overlaysUpdated || res.diagnosticsUpdated) {
+          void refreshPluginEditorState();
+        }
         if (res.workspaceModified) {
           const ws = await api.getWorkspaceState();
           applyWorkspace(ws, false);
         }
-        if (res.errors.length > 0) {
+        if (res.browserSessionOpened) {
+          showToast(
+            `Opened plugin browser session (${res.browserSessionOpened})`,
+            "info",
+          );
+        } else if (res.errors.length > 0) {
           showToast(res.errors[0], "danger");
         } else if (res.toastMessage || res.statusMessage) {
           showToast(res.toastMessage ?? res.statusMessage ?? "", "success");
@@ -1402,7 +1459,7 @@ export function App() {
         showToast(err instanceof Error ? err.message : String(err), "danger");
       }
     },
-    [applyWorkspace, openOrFocusPluginWindow, showToast],
+    [applyWorkspace, openOrFocusPluginWindow, refreshPluginEditorState, showToast],
   );
 
   const handleOpenPluginSession = useCallback(
@@ -1745,6 +1802,10 @@ export function App() {
               showPreview={showPreview}
               diagnostics={htmlDiagnostics}
               cssDiagnostics={cssDiagnostics}
+              pluginOverlays={pluginOverlays}
+              pluginDiagnostics={pluginDiagnostics}
+              onClearPluginOverlays={(pid) => void handleClearPluginOverlays(pid)}
+              onClearPluginDiagnostics={(pid) => void handleClearPluginDiagnostics(pid)}
               diagnosticsSummary={diagnosticsSummary}
               diagnosticsExpanded={diagnosticsExpanded}
               proseFont={themeState.settings.proseFont}
@@ -2014,11 +2075,20 @@ export function App() {
         onMoveSession={handleMovePluginSession}
         onResizeSession={handleResizePluginSession}
         onUpdateSessionWindow={handleUpdatePluginSessionWindow}
-        onExecutionResult={(res) => {
-          if (res.workspaceModified) {
-            void api.getWorkspaceState().then((ws) => applyWorkspace(ws, false));
-          }
-        }}
+            onExecutionResult={(res) => {
+              if (res.overlaysUpdated || res.diagnosticsUpdated) {
+                void refreshPluginEditorState();
+              }
+              if (res.browserSessionOpened) {
+                showToast(
+                  `Opened plugin browser session (${res.browserSessionOpened})`,
+                  "info",
+                );
+              }
+              if (res.workspaceModified) {
+                void api.getWorkspaceState().then((ws) => applyWorkspace(ws, false));
+              }
+            }}
         onNotify={(msg, tone) => showToast(msg, tone ?? "info")}
       />
 

@@ -1,4 +1,5 @@
 pub mod account;
+pub mod browser;
 pub mod html;
 pub mod lore;
 pub mod marketplace;

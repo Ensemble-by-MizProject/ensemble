@@ -69,6 +69,12 @@ pub struct AppSettings {
     pub flag_marketplace_portal_handshake: bool,
     #[serde(default)]
     pub flag_deep_link_skill_install: bool,
+    #[serde(default)]
+    pub flag_allow_http_builtin_browser: bool,
+    #[serde(default)]
+    pub flag_allow_http_plugin_browser: bool,
+    #[serde(default)]
+    pub flag_allow_http_plugins: bool,
 }
 
 impl Default for AppSettings {
@@ -96,6 +102,9 @@ impl Default for AppSettings {
             flag_community_github_skills: false,
             flag_marketplace_portal_handshake: false,
             flag_deep_link_skill_install: false,
+            flag_allow_http_builtin_browser: false,
+            flag_allow_http_plugin_browser: false,
+            flag_allow_http_plugins: false,
         }
     }
 }

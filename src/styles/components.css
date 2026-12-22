@@ -851,10 +851,12 @@
 
 /* M3 Expressive Progress Indicators */
 .m3-progress-linear {
+  --m3-progress-track: color-mix(in srgb, var(--color-accent-tonal-bg) 78%, var(--color-border-subtle));
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   width: 100%;
+  min-width: 40px;
 }
 
 .m3-progress-linear__header {
@@ -881,28 +883,40 @@
 .m3-progress-linear__svg {
   display: block;
   width: 100%;
-  height: 16px;
+  overflow: visible;
 }
 
 .m3-progress-circular {
-  position: relative;
+  --m3-progress-track: color-mix(in srgb, var(--color-accent-tonal-bg) 78%, var(--color-border-subtle));
   display: inline-flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
 }
 
+.m3-progress-circular__frame {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .m3-progress-circular__svg {
   display: block;
+  overflow: visible;
 }
 
 .m3-progress-circular__pct {
   position: absolute;
-  top: 15px;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 500;
   color: var(--color-text-primary);
+  pointer-events: none;
 }
 
 /* Modal Dialog */

@@ -1,10 +1,12 @@
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use ensemble_mcp::McpServer;
 use serde::Serialize;
 use std::collections::HashSet;
+use std::process::Command;
 use sysinfo::{Pid, ProcessesToUpdate, System};
 use tauri::State;
+use url::Url;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -265,7 +267,66 @@ pub fn get_about_info(state: State<'_, AppState>) -> AppResult<AboutInfoDto> {
         version: env!("CARGO_PKG_VERSION").to_string(),
         license: "MIT".to_string(),
         description: "Local-first AO3 fanfiction writing studio with live Work Skin preview, HTML diagnostics, lore mapping, and embedded MCP.".to_string(),
-        repository: "https://github.com/Mizumo-prjkt/ensemble".to_string(),
+        repository: "https://github.com/Ensemble-by-MizProject/ensemble".to_string(),
         mcp_port: state.mcp_port,
     })
+}
+
+/// Restricts external reference browser launches to an explicit HTTPS allowlist.
+pub fn validate_external_reference_url(raw: &str) -> AppResult<Url> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return Err(AppError::Validation("External URL is empty or invalid.".to_string()));
+    }
+    let parsed = Url::parse(trimmed)
+        .map_err(|_| AppError::Validation("Invalid external URL.".to_string()))?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+    {
+        return Err(AppError::Validation(
+            "Only standard HTTPS external reference URLs without credentials are allowed."
+                .to_string(),
+        ));
+    }
+
+    let host = parsed
+        .host_str()
+        .map(|h| h.to_ascii_lowercase())
+        .unwrap_or_default();
+    let allowed = match host.as_str() {
+        "canirun.ai" | "www.canirun.ai" => true,
+        "github.com" => parsed
+            .path()
+            .to_ascii_lowercase()
+            .starts_with("/ensemble-by-mizproject/"),
+        _ => false,
+    };
+
+    if !allowed {
+        return Err(AppError::Validation(format!(
+            "External reference host '{}' is not on the allowlist.",
+            host
+        )));
+    }
+    Ok(parsed)
+}
+
+#[tauri::command]
+pub async fn open_external_reference_url(url: String) -> AppResult<()> {
+    let parsed = validate_external_reference_url(&url)?;
+    let url_str = parsed.to_string();
+
+    #[cfg(target_os = "linux")]
+    let spawn_res = Command::new("xdg-open").arg(&url_str).spawn();
+
+    #[cfg(target_os = "macos")]
+    let spawn_res = Command::new("open").arg(&url_str).spawn();
+
+    #[cfg(target_os = "windows")]
+    let spawn_res = Command::new("cmd").args(["/C", "start", "", &url_str]).spawn();
+
+    spawn_res.map_err(|e| AppError::Network(format!("Could not open external browser: {}", e)))?;
+    Ok(())
 }

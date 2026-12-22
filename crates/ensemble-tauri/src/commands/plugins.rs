@@ -3,7 +3,8 @@ use crate::path_guard::validate_plugin_file_path;
 use crate::state::{AppState, PluginWidgetDescriptor, PluginWindowDescriptor};
 use ensemble_core::AppPaths;
 use ensemble_plugin_engine::{
-    ChapterSummary, PluginActionType, PluginHostContext, PluginManager, PluginMetadata,
+    analyze_url_security, ChapterSummary, PluginActionType, PluginDiagnosticDescriptor,
+    PluginHostContext, PluginManager, PluginMetadata, PluginOverlayDescriptor,
     PluginPendingAction, PluginPermissions, PluginScanner, PluginStaticSecurityAudit,
 };
 use serde::{Deserialize, Serialize};
@@ -11,10 +12,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 const DEFAULT_MARKETPLACE_REPO_URL: &str = "https://plugins.ensemble-ao3.org";
+const MAX_PLUGIN_OVERLAYS_PER_PLUGIN: usize = 100;
+const MAX_PLUGIN_DIAGNOSTICS_PER_PLUGIN: usize = 100;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +41,12 @@ pub struct PluginPermissionsDto {
     pub allow_storage: bool,
     pub allow_ui: bool,
     pub allow_network: bool,
+    #[serde(default)]
+    pub allow_editor_overlays: bool,
+    #[serde(default)]
+    pub allow_linter_diagnostics: bool,
+    #[serde(default)]
+    pub allow_browser: bool,
     pub allowed_domains: BTreeMap<String, bool>,
 }
 
@@ -49,6 +58,9 @@ impl From<PluginPermissions> for PluginPermissionsDto {
             allow_storage: p.allow_storage,
             allow_ui: p.allow_ui,
             allow_network: p.allow_network,
+            allow_editor_overlays: p.allow_editor_overlays,
+            allow_linter_diagnostics: p.allow_linter_diagnostics,
+            allow_browser: p.allow_browser,
             allowed_domains: p.allowed_domains,
         }
     }
@@ -69,6 +81,9 @@ impl From<PluginPermissionsDto> for PluginPermissions {
             allow_storage: dto.allow_storage,
             allow_ui: dto.allow_ui,
             allow_network: dto.allow_network,
+            allow_editor_overlays: dto.allow_editor_overlays,
+            allow_linter_diagnostics: dto.allow_linter_diagnostics,
+            allow_browser: dto.allow_browser,
             allowed_domains: domains,
         }
     }
@@ -129,6 +144,10 @@ pub struct PluginSecurityReviewDto {
     pub uses_http_post: bool,
     pub uses_http_inspect: bool,
     pub uses_dynamic_urls: bool,
+    pub uses_editor_overlays: bool,
+    pub uses_linter_diagnostics: bool,
+    pub uses_browser: bool,
+    pub uses_clipboard_read: bool,
     pub detected_domains: Vec<String>,
     pub url_findings: Vec<PluginUrlFindingDto>,
     pub recommended_permissions: PluginPermissionsDto,
@@ -190,6 +209,9 @@ pub struct PluginExecutionResultDto {
     pub toast_message: Option<String>,
     pub logs: Vec<String>,
     pub open_window: Option<PluginWindowDescriptor>,
+    pub overlays_updated: bool,
+    pub diagnostics_updated: bool,
+    pub browser_session_opened: Option<String>,
     pub quarantines: Vec<PluginQuarantineDto>,
     pub errors: Vec<String>,
 }
@@ -465,6 +487,24 @@ fn build_scopes_for_metadata(meta: &PluginMetadata) -> Vec<PluginPermissionScope
             kind: "ui".to_string(),
         });
     }
+    if meta.permissions.allow_editor_overlays || meta.scan_report.uses_editor_overlays {
+        scopes.push(PluginPermissionScopeDto {
+            label: "Rich Text Overlays".to_string(),
+            kind: "chapter".to_string(),
+        });
+    }
+    if meta.permissions.allow_linter_diagnostics || meta.scan_report.uses_linter_diagnostics {
+        scopes.push(PluginPermissionScopeDto {
+            label: "Linter Diagnostics".to_string(),
+            kind: "chapter".to_string(),
+        });
+    }
+    if meta.permissions.allow_browser || meta.scan_report.uses_browser {
+        scopes.push(PluginPermissionScopeDto {
+            label: "In-App Browser".to_string(),
+            kind: "network".to_string(),
+        });
+    }
     if meta.permissions.allow_network || meta.scan_report.uses_network {
         if meta.scan_report.detected_domains.is_empty() {
             scopes.push(PluginPermissionScopeDto {
@@ -548,12 +588,15 @@ fn build_host_context(
     widget_values: BTreeMap<String, String>,
     selected_text: String,
 ) -> PluginHostContext {
+    let app_settings = ensemble_theme::AppSettings::load();
     let ws_arc = state.handler.workspace();
     let ws = ws_arc.lock();
     let Some(proj) = ws.project.as_ref() else {
         return PluginHostContext {
             selected_text,
             ui_widget_values: widget_values,
+            allow_insecure_http_requests: app_settings.flag_allow_http_plugins,
+            allow_insecure_http_browser: app_settings.flag_allow_http_plugin_browser,
             ..Default::default()
         };
     };
@@ -592,6 +635,9 @@ fn build_host_context(
         word_count,
         chapters,
         ui_widget_values: widget_values,
+        user_provided_clipboard: None,
+        allow_insecure_http_requests: app_settings.flag_allow_http_plugins,
+        allow_insecure_http_browser: app_settings.flag_allow_http_plugin_browser,
     }
 }
 
@@ -611,6 +657,10 @@ fn apply_pending_actions(
         logs.push(entry);
     }
     let mut open_window: Option<PluginWindowDescriptor> = None;
+    let mut overlays_updated = false;
+    let mut diagnostics_updated = false;
+    let mut browser_session_opened: Option<String> = None;
+    let mut extra_errors: Vec<String> = Vec::new();
 
     for act in actions {
         let pid = act.source_plugin_id.clone();
@@ -798,17 +848,243 @@ fn apply_pending_actions(
                 }
             }
             PluginActionType::SendPluginMessage => {}
+            PluginActionType::EditorAddOverlay => {
+                match serde_json::from_str::<PluginOverlayDescriptor>(&act.payload) {
+                    Ok(mut desc) => {
+                        let plugin_name = state
+                            .plugin_manager
+                            .lock()
+                            .plugins()
+                            .into_iter()
+                            .find(|p| p.id == pid)
+                            .map(|p| p.name)
+                            .unwrap_or_else(|| pid.clone());
+                        desc.plugin_id = pid.clone();
+                        if desc.plugin_name.trim().is_empty() {
+                            desc.plugin_name = plugin_name;
+                        }
+                        if desc.id.trim().is_empty() && !act.secondary_payload.trim().is_empty() {
+                            desc.id = act.secondary_payload.trim().to_string();
+                        }
+                        let mut overlays = state.plugin_overlays.lock();
+                        if let Some(pos) = overlays
+                            .iter()
+                            .position(|o| o.plugin_id == pid && o.id == desc.id)
+                        {
+                            overlays[pos] = desc;
+                            overlays_updated = true;
+                        } else {
+                            let count = overlays.iter().filter(|o| o.plugin_id == pid).count();
+                            if count < MAX_PLUGIN_OVERLAYS_PER_PLUGIN {
+                                overlays.push(desc);
+                                overlays_updated = true;
+                            } else {
+                                extra_errors.push(format!(
+                                    "{}: Overlay cap ({}) reached for this plugin.",
+                                    pid, MAX_PLUGIN_OVERLAYS_PER_PLUGIN
+                                ));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        extra_errors.push(format!("{}: Invalid overlay payload: {}", pid, e));
+                    }
+                }
+            }
+            PluginActionType::EditorRemoveOverlay => {
+                let target_id = if !act.payload.trim().is_empty() {
+                    act.payload.trim()
+                } else {
+                    act.secondary_payload.trim()
+                };
+                let mut overlays = state.plugin_overlays.lock();
+                let before = overlays.len();
+                overlays.retain(|o| !(o.plugin_id == pid && o.id == target_id));
+                if overlays.len() != before {
+                    overlays_updated = true;
+                }
+            }
+            PluginActionType::EditorClearOverlays => {
+                let mut overlays = state.plugin_overlays.lock();
+                let before = overlays.len();
+                overlays.retain(|o| o.plugin_id != pid);
+                if overlays.len() != before {
+                    overlays_updated = true;
+                }
+            }
+            PluginActionType::LinterAddDiagnostic => {
+                match serde_json::from_str::<PluginDiagnosticDescriptor>(&act.payload) {
+                    Ok(mut desc) => {
+                        let plugin_name = state
+                            .plugin_manager
+                            .lock()
+                            .plugins()
+                            .into_iter()
+                            .find(|p| p.id == pid)
+                            .map(|p| p.name)
+                            .unwrap_or_else(|| pid.clone());
+                        desc.plugin_id = pid.clone();
+                        if desc.plugin_name.trim().is_empty() {
+                            desc.plugin_name = plugin_name;
+                        }
+                        if desc.id.trim().is_empty() && !act.secondary_payload.trim().is_empty() {
+                            desc.id = act.secondary_payload.trim().to_string();
+                        }
+                        let mut diags = state.plugin_diagnostics.lock();
+                        if let Some(pos) = diags
+                            .iter()
+                            .position(|d| d.plugin_id == pid && d.id == desc.id)
+                        {
+                            diags[pos] = desc;
+                            diagnostics_updated = true;
+                        } else {
+                            let count = diags.iter().filter(|d| d.plugin_id == pid).count();
+                            if count < MAX_PLUGIN_DIAGNOSTICS_PER_PLUGIN {
+                                diags.push(desc);
+                                diagnostics_updated = true;
+                            } else {
+                                extra_errors.push(format!(
+                                    "{}: Diagnostic cap ({}) reached for this plugin.",
+                                    pid, MAX_PLUGIN_DIAGNOSTICS_PER_PLUGIN
+                                ));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        extra_errors.push(format!("{}: Invalid diagnostic payload: {}", pid, e));
+                    }
+                }
+            }
+            PluginActionType::LinterClearDiagnostics => {
+                let mut diags = state.plugin_diagnostics.lock();
+                let before = diags.len();
+                diags.retain(|d| d.plugin_id != pid);
+                if diags.len() != before {
+                    diagnostics_updated = true;
+                }
+            }
+            PluginActionType::BrowserOpenUrl => {
+                let (title_opt, js_opt, dnt_opt) =
+                    parse_browser_open_options(&act.secondary_payload);
+                let url_str = act.payload.trim().to_string();
+                let parsed_url = match url::Url::parse(&url_str) {
+                    Ok(u) => u,
+                    Err(_) => {
+                        extra_errors.push(format!("{}: Invalid browser URL '{}'", pid, url_str));
+                        continue;
+                    }
+                };
+                let allow_http = ensemble_theme::AppSettings::load().flag_allow_http_plugin_browser;
+                let scheme_ok = parsed_url.scheme() == "https"
+                    || (allow_http && parsed_url.scheme() == "http");
+                if !scheme_ok {
+                    extra_errors.push(format!(
+                        "{}: Blocked non-HTTPS browser URL '{}'",
+                        pid, url_str
+                    ));
+                    continue;
+                }
+                let url_analysis = analyze_url_security(&url_str);
+                if url_analysis.has_homograph_or_non_ascii
+                    || url_analysis.is_punycode_idn
+                    || url_analysis.violation_summary.is_some()
+                {
+                    extra_errors.push(format!(
+                        "{}: Blocked unsafe browser URL '{}'",
+                        pid, url_analysis.character_id_representation
+                    ));
+                    continue;
+                }
+                let Some(host) = parsed_url.host_str().map(|h| h.to_ascii_lowercase()) else {
+                    extra_errors.push(format!("{}: Browser URL is missing a host", pid));
+                    continue;
+                };
+                let auth_check = {
+                    let pm = state.plugin_manager.lock();
+                    pm.plugins().into_iter().find(|p| p.id == pid).map(|meta| {
+                        if meta.quarantined {
+                            Err(format!("Plugin '{}' is quarantined.", meta.name))
+                        } else if !meta.enabled {
+                            Err(format!("Plugin '{}' is disabled.", meta.name))
+                        } else if !meta.permissions.allow_browser {
+                            Err(format!(
+                                "In-App Browser permission is disabled for '{}'.",
+                                meta.name
+                            ))
+                        } else if !meta.permissions.allow_network
+                            || !meta.permissions.is_domain_allowed(&host)
+                        {
+                            Err(format!(
+                                "Domain '{}' is not approved for '{}'.",
+                                host, meta.name
+                            ))
+                        } else {
+                            Ok(meta.name)
+                        }
+                    })
+                };
+                let plugin_name = match auth_check {
+                    Some(Ok(name)) => name,
+                    Some(Err(reason)) => {
+                        extra_errors.push(format!("{}: {}", pid, reason));
+                        continue;
+                    }
+                    None => {
+                        extra_errors.push(format!("{}: Plugin is not installed.", pid));
+                        continue;
+                    }
+                };
+                let sid = crate::commands::browser::plugin_session_id(&pid);
+                browser_session_opened = Some(sid.clone());
+                let app_clone = app.clone();
+                let pid_clone = pid.clone();
+                tauri::async_runtime::spawn(async move {
+                    let st = app_clone.state::<AppState>();
+                    if let Err(err) = crate::commands::browser::open_or_focus_plugin_browser(
+                        &pid_clone,
+                        &plugin_name,
+                        &url_str,
+                        title_opt,
+                        js_opt,
+                        dnt_opt,
+                        &app_clone,
+                        &st,
+                    )
+                    .await
+                    {
+                        log::warn!(
+                            "Plugin '{}' browser open failed for '{}': {}",
+                            pid_clone,
+                            url_str,
+                            err
+                        );
+                        crate::commands::browser::record_blocked_navigation(
+                            &app_clone,
+                            &st,
+                            &sid,
+                            &err.to_string(),
+                        );
+                    }
+                });
+            }
+            PluginActionType::BrowserClose => {
+                crate::commands::browser::close_plugin_browser_if_open(app, &pid);
+            }
         }
     }
 
     if workspace_modified {
         let _ = app.emit("workspace-updated", ());
     }
+    if overlays_updated || diagnostics_updated {
+        let _ = app.emit("plugin-editor-state-updated", ());
+    }
 
-    let errors = emitted_errors
+    let mut errors: Vec<String> = emitted_errors
         .into_iter()
         .map(|(pid, err)| format!("{}: {}", pid, err))
         .collect();
+    errors.extend(extra_errors);
 
     let quarantines = emitted_quarantines
         .into_iter()
@@ -826,9 +1102,33 @@ fn apply_pending_actions(
         toast_message,
         logs,
         open_window,
+        overlays_updated,
+        diagnostics_updated,
+        browser_session_opened,
         quarantines,
         errors,
     }
+}
+
+fn parse_browser_open_options(raw: &str) -> (Option<String>, Option<bool>, Option<bool>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (None, None, None);
+    }
+    if trimmed.starts_with('{') {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            let title = val
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let js = val.get("javascriptEnabled").and_then(|v| v.as_bool());
+            let dnt = val.get("sendDoNotTrack").and_then(|v| v.as_bool());
+            return (title, js, dnt);
+        }
+    }
+    (Some(trimmed.to_string()), None, None)
 }
 
 fn sanitize_permissions_against_audit(
@@ -932,7 +1232,7 @@ fn build_security_review_dto(
     let editor_read_apis: Vec<String> = audit
         .detected_apis
         .iter()
-        .filter(|api| api.starts_with("editor.get_"))
+        .filter(|api| api.starts_with("editor.get_") && api.as_str() != "editor.get_clipboard")
         .cloned()
         .collect();
     if audit.scan_report.uses_editor_read || !editor_read_apis.is_empty() {
@@ -1092,6 +1392,93 @@ fn build_security_review_dto(
         });
     }
 
+    let overlay_apis: Vec<String> = audit
+        .detected_apis
+        .iter()
+        .filter(|api| {
+            matches!(
+                api.as_str(),
+                "editor.add_overlay" | "editor.remove_overlay" | "editor.clear_overlays"
+            )
+        })
+        .cloned()
+        .collect();
+    if audit.uses_editor_overlays || audit.scan_report.uses_editor_overlays || !overlay_apis.is_empty()
+    {
+        capabilities.push(PluginCapabilityItemDto {
+            id: "editor_overlays".to_string(),
+            title: "Show non-destructive editor overlays".to_string(),
+            detail: "Draws highlight badges and callout annotations over chapter text without changing saved HTML.".to_string(),
+            icon: "highlight".to_string(),
+            severity: "standard".to_string(),
+            permission_key: Some("allowEditorOverlays".to_string()),
+            apis: overlay_apis,
+        });
+    } else {
+        unused_capabilities.push("Rich Text overlays".to_string());
+    }
+
+    let linter_apis: Vec<String> = audit
+        .detected_apis
+        .iter()
+        .filter(|api| api.starts_with("linter."))
+        .cloned()
+        .collect();
+    if audit.uses_linter_diagnostics
+        || audit.scan_report.uses_linter_diagnostics
+        || !linter_apis.is_empty()
+    {
+        capabilities.push(PluginCapabilityItemDto {
+            id: "linter_diagnostics".to_string(),
+            title: "Report linter diagnostics".to_string(),
+            detail: "Publishes custom error and warning rows into the Diagnostics panel with line jump links.".to_string(),
+            icon: "rule".to_string(),
+            severity: "standard".to_string(),
+            permission_key: Some("allowLinterDiagnostics".to_string()),
+            apis: linter_apis,
+        });
+    } else {
+        unused_capabilities.push("Linter diagnostics".to_string());
+    }
+
+    let browser_apis: Vec<String> = audit
+        .detected_apis
+        .iter()
+        .filter(|api| api.starts_with("browser."))
+        .cloned()
+        .collect();
+    if audit.uses_browser || audit.scan_report.uses_browser || !browser_apis.is_empty() {
+        capabilities.push(PluginCapabilityItemDto {
+            id: "browser".to_string(),
+            title: "Open isolated in-app browser sessions".to_string(),
+            detail: "Requests opening approved HTTPS hosts in a zero-redirect, origin-locked browser window.".to_string(),
+            icon: "open_in_browser".to_string(),
+            severity: "elevated".to_string(),
+            permission_key: Some("allowBrowser".to_string()),
+            apis: browser_apis,
+        });
+    } else {
+        unused_capabilities.push("In-app browser".to_string());
+    }
+
+    let clipboard_apis: Vec<String> = audit
+        .detected_apis
+        .iter()
+        .filter(|api| api.starts_with("clipboard.") || api.as_str() == "editor.get_clipboard")
+        .cloned()
+        .collect();
+    if audit.uses_clipboard_read || audit.scan_report.uses_clipboard_read {
+        capabilities.push(PluginCapabilityItemDto {
+            id: "clipboard_read".to_string(),
+            title: "Clipboard reading blocked by sandbox".to_string(),
+            detail: "This script references clipboard reading APIs. Ensemble blocks ambient clipboard access for plugins.".to_string(),
+            icon: "content_paste".to_string(),
+            severity: "alert".to_string(),
+            permission_key: None,
+            apis: clipboard_apis,
+        });
+    }
+
     let mut hooks = Vec::new();
     for label in &audit.toolbar_hooks {
         hooks.push(format!("Toolbar action: {}", label));
@@ -1154,6 +1541,11 @@ fn build_security_review_dto(
         uses_http_post: audit.uses_http_post,
         uses_http_inspect: audit.uses_http_inspect,
         uses_dynamic_urls: audit.uses_dynamic_urls,
+        uses_editor_overlays: audit.uses_editor_overlays || audit.scan_report.uses_editor_overlays,
+        uses_linter_diagnostics: audit.uses_linter_diagnostics
+            || audit.scan_report.uses_linter_diagnostics,
+        uses_browser: audit.uses_browser || audit.scan_report.uses_browser,
+        uses_clipboard_read: audit.uses_clipboard_read || audit.scan_report.uses_clipboard_read,
         detected_domains: audit.scan_report.detected_domains,
         url_findings,
         recommended_permissions: PluginPermissionsDto::from(audit.recommended_permissions),
@@ -1450,16 +1842,28 @@ pub fn install_local_plugin(
 pub fn toggle_plugin_enabled(
     plugin_id: String,
     enabled: bool,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<Vec<PluginInfoDto>> {
     let mut pm = state.plugin_manager.lock();
     pm.set_plugin_enabled(&plugin_id, enabled);
-    Ok(collect_installed_plugins(&pm))
+    let list = collect_installed_plugins(&pm);
+    drop(pm);
+
+    if !enabled {
+        let changed = clear_plugin_editor_state(&state, &plugin_id);
+        if changed {
+            let _ = app.emit("plugin-editor-state-updated", ());
+        }
+        crate::commands::browser::close_plugin_browser_if_open(&app, &plugin_id);
+    }
+    Ok(list)
 }
 
 #[tauri::command]
 pub fn uninstall_plugin(
     plugin_id: String,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<Vec<PluginInfoDto>> {
     let mut pm = state.plugin_manager.lock();
@@ -1468,7 +1872,33 @@ pub fn uninstall_plugin(
     drop(pm);
 
     state.plugin_windows.lock().remove(&plugin_id);
+    let changed = clear_plugin_editor_state(&state, &plugin_id);
+    if changed {
+        let _ = app.emit("plugin-editor-state-updated", ());
+    }
+    crate::commands::browser::close_plugin_browser_if_open(&app, &plugin_id);
     Ok(list)
+}
+
+fn clear_plugin_editor_state(state: &AppState, plugin_id: &str) -> bool {
+    let mut changed = false;
+    {
+        let mut overlays = state.plugin_overlays.lock();
+        let before = overlays.len();
+        overlays.retain(|o| o.plugin_id != plugin_id);
+        if overlays.len() != before {
+            changed = true;
+        }
+    }
+    {
+        let mut diags = state.plugin_diagnostics.lock();
+        let before = diags.len();
+        diags.retain(|d| d.plugin_id != plugin_id);
+        if diags.len() != before {
+            changed = true;
+        }
+    }
+    changed
 }
 
 #[tauri::command]
@@ -1579,6 +2009,58 @@ pub fn get_plugin_window(
 ) -> AppResult<Option<PluginWindowDescriptor>> {
     let wins = state.plugin_windows.lock();
     Ok(wins.get(&plugin_id).cloned())
+}
+
+#[tauri::command]
+pub fn get_plugin_overlays(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<PluginOverlayDescriptor>> {
+    Ok(state.plugin_overlays.lock().clone())
+}
+
+#[tauri::command]
+pub fn clear_plugin_overlays(
+    plugin_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<PluginOverlayDescriptor>> {
+    let remaining = {
+        let mut overlays = state.plugin_overlays.lock();
+        if let Some(pid) = plugin_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            overlays.retain(|o| o.plugin_id != pid);
+        } else {
+            overlays.clear();
+        }
+        overlays.clone()
+    };
+    let _ = app.emit("plugin-editor-state-updated", ());
+    Ok(remaining)
+}
+
+#[tauri::command]
+pub fn get_plugin_diagnostics(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<PluginDiagnosticDescriptor>> {
+    Ok(state.plugin_diagnostics.lock().clone())
+}
+
+#[tauri::command]
+pub fn clear_plugin_diagnostics(
+    plugin_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<PluginDiagnosticDescriptor>> {
+    let remaining = {
+        let mut diags = state.plugin_diagnostics.lock();
+        if let Some(pid) = plugin_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            diags.retain(|d| d.plugin_id != pid);
+        } else {
+            diags.clear();
+        }
+        diags.clone()
+    };
+    let _ = app.emit("plugin-editor-state-updated", ());
+    Ok(remaining)
 }
 
 fn trusted_plugin_hashes_path() -> PathBuf {

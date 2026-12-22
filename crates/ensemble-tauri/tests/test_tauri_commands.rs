@@ -119,8 +119,13 @@ fn capabilities_contain_no_remote_or_ao3_browser_grants() {
         }
         if let Some(wvs) = parsed.get("webviews").and_then(|v| v.as_array()) {
             assert!(
-                !wvs.iter().any(|w| w.as_str() == Some("ao3-browser")),
-                "Capability {} must not grant IPC access to ao3-browser webview",
+                !wvs.iter().any(|w| {
+                    matches!(
+                        w.as_str(),
+                        Some("ao3-browser") | Some("plugin-browser-content-*")
+                    )
+                }),
+                "Capability {} must not grant IPC access to remote content webviews",
                 path.display()
             );
         }
@@ -344,6 +349,10 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::plugins::run_plugin_action",
         "commands::plugins::trigger_plugin_widget_callback",
         "commands::plugins::get_plugin_window",
+        "commands::plugins::get_plugin_overlays",
+        "commands::plugins::clear_plugin_overlays",
+        "commands::plugins::get_plugin_diagnostics",
+        "commands::plugins::clear_plugin_diagnostics",
         "commands::plugins::get_marketplace_repo_url",
         "commands::plugins::set_marketplace_repo_url",
         "commands::plugins::trust_plugin_hash",
@@ -411,10 +420,22 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::net::ao3_webview_capture_work",
         "commands::net::ao3_webview_capture_skin",
         "commands::net::ao3_webview_import_captured_download",
+        // Modular browser sessions & TLS certificate inspector
+        "commands::browser::browser_session_status",
+        "commands::browser::browser_open_plugin_url",
+        "commands::browser::browser_navigate",
+        "commands::browser::browser_history_back",
+        "commands::browser::browser_history_forward",
+        "commands::browser::browser_reload",
+        "commands::browser::browser_close",
+        "commands::browser::browser_update_session_settings",
+        "commands::browser::browser_inspect_ssl",
+        "commands::browser::browser_set_chrome_panel_height",
         // System telemetry & help
         "commands::system::get_task_manager_telemetry",
         "commands::system::get_help_topics",
         "commands::system::get_about_info",
+        "commands::system::open_external_reference_url",
     ]
     .into_iter()
     .map(str::to_string)
@@ -607,4 +628,97 @@ fn experimental_flags_default_to_false_for_legacy_settings_json() {
     assert!(!parsed.flag_community_github_skills);
     assert!(!parsed.flag_marketplace_portal_handshake);
     assert!(!parsed.flag_deep_link_skill_install);
+    assert!(!parsed.flag_allow_http_builtin_browser);
+    assert!(!parsed.flag_allow_http_plugin_browser);
+    assert!(!parsed.flag_allow_http_plugins);
+}
+
+#[test]
+fn classify_ao3_page_kind_suggests_entire_work_for_chapter_one_and_excludes_subpages() {
+    use ensemble_tauri_lib::commands::net::classify_ao3_page_kind;
+
+    assert_eq!(
+        classify_ao3_page_kind("https://archiveofourown.org/works/83195556"),
+        ("work", true, true, true)
+    );
+    assert_eq!(
+        classify_ao3_page_kind("https://archiveofourown.org/works/83195556?view_full_work=true"),
+        ("work", true, true, false)
+    );
+    assert_eq!(
+        classify_ao3_page_kind("https://archiveofourown.org/works/83195556/chapters/12345"),
+        ("work", true, true, true)
+    );
+    for excluded in [
+        "https://archiveofourown.org/works/83195556/edit",
+        "https://archiveofourown.org/works/83195556/navigate",
+        "https://archiveofourown.org/works/83195556/bookmarks",
+        "https://archiveofourown.org/works/new",
+        "https://archiveofourown.org/works/search",
+        "https://archiveofourown.org/works",
+    ] {
+        assert_ne!(
+            classify_ao3_page_kind(excluded),
+            ("work", true, true, true),
+            "expected {} not to classify as a work page with suggest_entire_work=true",
+            excluded
+        );
+    }
+}
+
+#[test]
+fn ao3_navigation_with_http_flag_gates_scheme_and_keeps_host_allowlist() {
+    use ensemble_tauri_lib::commands::net::is_allowed_ao3_navigation_with_http;
+    use url::Url;
+
+    let http_ao3 = Url::parse("http://archiveofourown.org/works/1").expect("parse http ao3");
+    assert!(!is_allowed_ao3_navigation_with_http(&http_ao3, false));
+    assert!(is_allowed_ao3_navigation_with_http(&http_ao3, true));
+
+    for non_ao3 in [
+        "http://example.com/",
+        "https://evil-archiveofourown.org/works/1",
+        "http://evil-archiveofourown.org/works/1",
+        "ftp://archiveofourown.org/works/1",
+    ] {
+        let parsed = Url::parse(non_ao3).expect("parse non-ao3");
+        assert!(
+            !is_allowed_ao3_navigation_with_http(&parsed, true),
+            "expected {} to remain blocked even when allow_http=true",
+            non_ao3
+        );
+    }
+}
+
+#[test]
+fn external_reference_url_restricts_to_allowlisted_https_hosts() {
+    use ensemble_tauri_lib::commands::system::validate_external_reference_url;
+
+    for ok in [
+        "https://canirun.ai/",
+        "https://www.canirun.ai/",
+        "https://github.com/Ensemble-by-MizProject/ensemble",
+    ] {
+        assert!(
+            validate_external_reference_url(ok).is_ok(),
+            "expected {} to be allowed",
+            ok
+        );
+    }
+
+    for blocked in [
+        "http://canirun.ai/",
+        "https://evil.example/",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "https://github.com/other/repo",
+        "https://user:pass@canirun.ai/",
+        "https://canirun.ai:8443/",
+    ] {
+        assert!(
+            validate_external_reference_url(blocked).is_err(),
+            "expected {} to be blocked",
+            blocked
+        );
+    }
 }

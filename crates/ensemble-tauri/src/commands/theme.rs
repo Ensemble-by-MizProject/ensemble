@@ -72,6 +72,12 @@ pub struct AppSettingsDto {
     pub flag_marketplace_portal_handshake: bool,
     #[serde(default)]
     pub flag_deep_link_skill_install: bool,
+    #[serde(default)]
+    pub flag_allow_http_builtin_browser: bool,
+    #[serde(default)]
+    pub flag_allow_http_plugin_browser: bool,
+    #[serde(default)]
+    pub flag_allow_http_plugins: bool,
     pub prose_font: String,
     pub code_font: String,
     pub prose_font_size: u32,
@@ -498,6 +504,9 @@ fn build_theme_state(tm: &ThemeManager) -> ThemeStateDto {
             flag_community_github_skills: s.flag_community_github_skills,
             flag_marketplace_portal_handshake: s.flag_marketplace_portal_handshake,
             flag_deep_link_skill_install: s.flag_deep_link_skill_install,
+            flag_allow_http_builtin_browser: s.flag_allow_http_builtin_browser,
+            flag_allow_http_plugin_browser: s.flag_allow_http_plugin_browser,
+            flag_allow_http_plugins: s.flag_allow_http_plugins,
             prose_font: prefs.prose_font,
             code_font: prefs.code_font,
             prose_font_size: prefs.prose_font_size,
@@ -576,8 +585,11 @@ pub fn update_app_settings(
             s.allow_api_access = settings.allow_api_access;
             s.local_llms_mcp_enabled = settings.local_llms_mcp_enabled;
             s.mcp_enabled = settings.allow_mcp_access;
-            s.mcp_warning_acknowledged =
-                s.mcp_warning_acknowledged || settings.mcp_warning_acknowledged;
+            s.mcp_warning_acknowledged = if settings.allow_mcp_access {
+                settings.mcp_warning_acknowledged
+            } else {
+                false
+            };
             s.mcp_access_mode = mcp_mode_to_theme(settings.mcp_access_mode);
             s.mcp_allow_disk_reload = settings.mcp_allow_disk_reload;
             s.mcp_require_chapter_revision = settings.mcp_require_chapter_revision;
@@ -587,12 +599,16 @@ pub fn update_app_settings(
             s.flag_community_github_skills = settings.flag_community_github_skills;
             s.flag_marketplace_portal_handshake = settings.flag_marketplace_portal_handshake;
             s.flag_deep_link_skill_install = settings.flag_deep_link_skill_install;
+            s.flag_allow_http_builtin_browser = settings.flag_allow_http_builtin_browser;
+            s.flag_allow_http_plugin_browser = settings.flag_allow_http_plugin_browser;
+            s.flag_allow_http_plugins = settings.flag_allow_http_plugins;
         });
 
         (build_theme_state(&tm), tm.settings().clone())
     };
 
     sync_mcp_runtime_from_settings(&state, &app_handle, &updated_settings);
+    crate::commands::browser::emit_theme_to_browser_chromes(&app_handle, &state, &theme_state);
     Ok(theme_state)
 }
 
@@ -619,7 +635,7 @@ pub fn reset_app_settings(
             s.allow_api_access = defaults.allow_api_access;
             s.local_llms_mcp_enabled = defaults.local_llms_mcp_enabled;
             s.mcp_enabled = defaults.mcp_enabled;
-            // Preserve prior acknowledgment so the first-enable warning never repeats.
+            s.mcp_warning_acknowledged = defaults.mcp_warning_acknowledged;
             s.mcp_access_mode = defaults.mcp_access_mode;
             s.mcp_allow_disk_reload = defaults.mcp_allow_disk_reload;
             s.mcp_require_chapter_revision = defaults.mcp_require_chapter_revision;
@@ -629,12 +645,16 @@ pub fn reset_app_settings(
             s.flag_community_github_skills = defaults.flag_community_github_skills;
             s.flag_marketplace_portal_handshake = defaults.flag_marketplace_portal_handshake;
             s.flag_deep_link_skill_install = defaults.flag_deep_link_skill_install;
+            s.flag_allow_http_builtin_browser = defaults.flag_allow_http_builtin_browser;
+            s.flag_allow_http_plugin_browser = defaults.flag_allow_http_plugin_browser;
+            s.flag_allow_http_plugins = defaults.flag_allow_http_plugins;
         });
 
         (build_theme_state(&tm), tm.settings().clone())
     };
 
     sync_mcp_runtime_from_settings(&state, &app_handle, &updated_settings);
+    crate::commands::browser::emit_theme_to_browser_chromes(&app_handle, &state, &theme_state);
     Ok(theme_state)
 }
 

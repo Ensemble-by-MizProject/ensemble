@@ -1,9 +1,12 @@
 use crate::path_guard::ApprovedPathStore;
+use crate::tls_inspect::SslCertificateInfoDto;
 use chrono::Utc;
 use ensemble_core::{AppPaths, Chapter};
 use ensemble_mcp::{McpHandler, McpServer};
 use ensemble_net::Ao3Session;
-use ensemble_plugin_engine::PluginManager;
+use ensemble_plugin_engine::{
+    PluginDiagnosticDescriptor, PluginManager, PluginOverlayDescriptor,
+};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -57,6 +60,27 @@ pub struct Ao3WebviewState {
 }
 
 #[derive(Debug, Clone)]
+pub struct BrowserSessionState {
+    pub session_id: String,
+    pub window_label: String,
+    pub chrome_label: String,
+    pub content_label: String,
+    pub source_kind: String, // "builtin" | "plugin"
+    pub source_plugin_id: Option<String>,
+    pub source_plugin_name: Option<String>,
+    pub is_open: bool,
+    pub url: String,
+    pub title: String,
+    pub allowed_host: Option<String>,
+    pub no_redirect: bool,
+    pub javascript_enabled: bool,
+    pub send_do_not_track: bool,
+    pub last_blocked_navigation: Option<String>,
+    pub ssl_info: Option<SslCertificateInfoDto>,
+    pub chrome_height: f64,
+}
+
+#[derive(Debug, Clone)]
 pub struct StagedRemoteSkillInspection {
     pub inspection_id: String,
     pub local_dev: bool,
@@ -69,6 +93,9 @@ pub struct AppState {
     pub mcp_port: u16,
     pub plugin_manager: Arc<Mutex<PluginManager>>,
     pub plugin_windows: Arc<Mutex<BTreeMap<String, PluginWindowDescriptor>>>,
+    pub plugin_overlays: Arc<Mutex<Vec<PluginOverlayDescriptor>>>,
+    pub plugin_diagnostics: Arc<Mutex<Vec<PluginDiagnosticDescriptor>>>,
+    pub browser_sessions: Arc<Mutex<BTreeMap<String, BrowserSessionState>>>,
     pub ao3_session: Arc<Mutex<Ao3Session>>,
     pub ao3_webview: Arc<Mutex<Ao3WebviewState>>,
     pub deleted_chapters_undo: Arc<Mutex<Vec<DeletedChapterEntry>>>,
@@ -87,6 +114,9 @@ impl AppState {
             mcp_port,
             plugin_manager: Arc::new(Mutex::new(plugin_manager)),
             plugin_windows: Arc::new(Mutex::new(BTreeMap::new())),
+            plugin_overlays: Arc::new(Mutex::new(Vec::new())),
+            plugin_diagnostics: Arc::new(Mutex::new(Vec::new())),
+            browser_sessions: Arc::new(Mutex::new(BTreeMap::new())),
             ao3_session: Arc::new(Mutex::new(Ao3Session::new())),
             ao3_webview: Arc::new(Mutex::new(Ao3WebviewState::default())),
             deleted_chapters_undo: Arc::new(Mutex::new(Vec::new())),

@@ -1692,6 +1692,69 @@
   border: 1px solid var(--color-border-subtle);
 }
 
+.security-review-network-box__browser {
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.security-review-clipboard {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-container);
+  border: 1px solid color-mix(in srgb, var(--color-status-success) 38%, var(--color-border-subtle));
+}
+
+.security-review-clipboard.is-alert {
+  border-color: color-mix(in srgb, var(--color-status-danger) 55%, var(--color-border-subtle));
+  background-color: var(--color-surface-base);
+}
+
+.security-review-clipboard__icon {
+  color: var(--color-status-success);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.security-review-clipboard.is-alert .security-review-clipboard__icon {
+  color: var(--color-status-danger);
+}
+
+.security-review-clipboard__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.security-review-clipboard__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.security-review-clipboard.is-alert .security-review-clipboard__title {
+  color: var(--color-status-danger);
+}
+
+.security-review-clipboard__text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--color-text-secondary);
+}
+
+.security-perm-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
 .security-review-domain-list {
   list-style: none;
   margin: 0;
@@ -2044,16 +2107,19 @@
   flex-wrap: wrap;
 }
 
-.marketplace-select {
-  height: 36px;
-  padding: 0 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-outline);
-  background-color: var(--color-surface-base);
-  color: var(--color-text-primary);
-  font-family: var(--font-ui);
-  font-size: 13px;
-  cursor: pointer;
+.marketplace-fandom-select {
+  min-width: 184px;
+  gap: 0;
+}
+
+.marketplace-fandom-select .select-field__trigger {
+  border-radius: var(--radius-pill);
+}
+
+.marketplace-fandom-select .select-field__listbox {
+  min-width: max(100%, 220px);
+  right: auto;
+  border-radius: var(--radius-lg);
 }
 
 .marketplace-tag-row {

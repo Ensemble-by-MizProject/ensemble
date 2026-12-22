@@ -16,7 +16,7 @@ version = "1.3.0"
 edition = "2021"
 license = "MIT"
 authors = ["Ensemble Contributors"]
-repository = "https://github.com/Mizumo-prjkt/ensemble"
+repository = "https://github.com/Ensemble-by-MizProject/ensemble"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }

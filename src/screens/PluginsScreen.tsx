@@ -430,6 +430,36 @@ export function PluginsScreen({
     }
   };
 
+  const handleQuickPermissionToggle = async (
+    plugin: PluginInfoDto,
+    key: "allowEditorOverlays" | "allowLinterDiagnostics" | "allowBrowser",
+    checked: boolean,
+  ) => {
+    setBusyPluginId(plugin.id);
+    try {
+      const nextPerms: PluginPermissionsDto = {
+        ...plugin.permissions,
+        [key]: checked,
+        ...(key === "allowBrowser" && checked ? { allowNetwork: true } : {}),
+      };
+      const updated = await api.updatePluginPermissions(plugin.id, nextPerms);
+      setPlugins(updated);
+      onPluginsChanged?.(updated);
+      const label =
+        key === "allowEditorOverlays"
+          ? "Rich Text Overlays"
+          : key === "allowLinterDiagnostics"
+            ? "Linter Diagnostics"
+            : "In-App Browser (HTTPS, No-Redirect)";
+      notify(`${label} ${checked ? "enabled" : "disabled"} for ${plugin.name}.`, "success");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(`Failed to update permission: ${message}`, "danger");
+    } finally {
+      setBusyPluginId(null);
+    }
+  };
+
   const handleExecutionResult = useCallback(
     (result: PluginExecutionResultDto) => {
       if (result.workspaceModified) {
@@ -444,6 +474,8 @@ export function PluginsScreen({
         void loadData(true);
       } else if (result.errors.length > 0) {
         notify(result.errors.join(" "), "danger");
+      } else if (result.browserSessionOpened) {
+        notify(`Opened plugin browser session (${result.browserSessionOpened})`, "info");
       } else if (result.toastMessage) {
         notify(result.toastMessage, "success");
       } else if (result.statusMessage) {
@@ -1098,6 +1130,24 @@ export function PluginsScreen({
                                     <span>Right-click: Plugins menu</span>
                                   </span>
                                 )}
+                                {plugin.permissions.allowEditorOverlays && (
+                                  <span className="plugin-scope-chip is-ui">
+                                    <Icon name="layers" size={13} />
+                                    <span>Rich Text Overlays</span>
+                                  </span>
+                                )}
+                                {plugin.permissions.allowLinterDiagnostics && (
+                                  <span className="plugin-scope-chip is-ui">
+                                    <Icon name="rule" size={13} />
+                                    <span>Linter Diagnostics</span>
+                                  </span>
+                                )}
+                                {plugin.permissions.allowBrowser && (
+                                  <span className="plugin-scope-chip is-network">
+                                    <Icon name="open_in_browser" size={13} />
+                                    <span>In-App Browser (HTTPS, No-Redirect)</span>
+                                  </span>
+                                )}
                                 {plugin.scopes.map((scope) => (
                                   <span
                                     key={`${plugin.id}-inst-${scope.label}`}
@@ -1199,7 +1249,9 @@ export function PluginsScreen({
                       <p className="plugins-security-banner__text">
                         Every <code>.er</code> plugin runs in a pure-Rust interpreter (
                         <code>#![forbid(unsafe_code)]</code>) with a 64 MB memory limit, isolated plugin
-                        storage, and automatic quarantine for unapproved network requests.
+                        storage, and automatic quarantine for unapproved network requests. Plugins cannot
+                        read your system clipboard and receive <code>null</code> unless you explicitly paste
+                        text yourself.
                       </p>
                     </div>
                   </div>
@@ -1253,6 +1305,53 @@ export function PluginsScreen({
                                   <span>{scope.label}</span>
                                 </span>
                               ))}
+                            </div>
+                            <div className="security-perm-toggles">
+                              <SwitchControl
+                                label="Rich Text Overlays"
+                                checked={plugin.permissions.allowEditorOverlays}
+                                disabled={busyPluginId === plugin.id}
+                                onChange={(checked) =>
+                                  void handleQuickPermissionToggle(
+                                    plugin,
+                                    "allowEditorOverlays",
+                                    checked,
+                                  )
+                                }
+                              />
+                              <SwitchControl
+                                label="Linter Diagnostics"
+                                checked={plugin.permissions.allowLinterDiagnostics}
+                                disabled={busyPluginId === plugin.id}
+                                onChange={(checked) =>
+                                  void handleQuickPermissionToggle(
+                                    plugin,
+                                    "allowLinterDiagnostics",
+                                    checked,
+                                  )
+                                }
+                              />
+                              <SwitchControl
+                                label="In-App Browser (HTTPS, No-Redirect)"
+                                description={
+                                  plugin.permissions.allowNetwork
+                                    ? "Scoped strictly to approved HTTPS domains with redirects blocked."
+                                    : "Requires outbound HTTPS access and approved domains."
+                                }
+                                checked={plugin.permissions.allowBrowser}
+                                disabled={
+                                  busyPluginId === plugin.id ||
+                                  (!plugin.permissions.allowNetwork &&
+                                    !plugin.permissions.allowBrowser)
+                                }
+                                onChange={(checked) =>
+                                  void handleQuickPermissionToggle(
+                                    plugin,
+                                    "allowBrowser",
+                                    checked,
+                                  )
+                                }
+                              />
                             </div>
                           </li>
                         ))}

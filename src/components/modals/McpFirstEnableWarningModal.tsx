@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { api } from "../../lib/tauri";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { ModalDialog } from "../ui/ModalDialog";
@@ -31,7 +32,7 @@ export function McpFirstEnableWarningModal({
       size="md"
       icon="warning"
       title="Before Enabling AI & MCP Access"
-      subtitle="Read once before connecting external AI tools to your stories"
+      subtitle="Review these safety cautions before connecting external AI tools to your stories"
       className="mcp-warning-modal"
       footer={
         <div className="mcp-warning-modal__footer">
@@ -60,7 +61,7 @@ export function McpFirstEnableWarningModal({
           <div className="modal-alert__body">
             <p className="modal-alert__title">Important cautions for AI-assisted fanfiction</p>
             <p className="modal-alert__desc">
-              MCP lets local or cloud AI assistants inspect and propose edits to your open Ensemble workspace. Review these four points before turning it on:
+              MCP lets local or cloud AI assistants inspect and propose edits to your open Ensemble workspace. Review these points before turning it on:
             </p>
           </div>
         </div>
@@ -78,6 +79,27 @@ export function McpFirstEnableWarningModal({
           <li>
             <strong>Avoid &ldquo;free&rdquo; hosted AI models:</strong> Do not rely on free cloud tiers for your drafts, as providers may collect and train on your stories and Ensemble cannot prevent or recover that data.
           </li>
+          <li>
+            <strong>Run abliterated models locally only:</strong> Abliterated local models (via Ollama, LM Studio, or llama.cpp) follow direction with fewer refusals. Never connect to cloud &ldquo;abliterated&rdquo; providers, which can be scams or remote hijack attempts, and verify model files come from trusted sources to avoid malicious agents stealing keys or private data.
+          </li>
+          <li>
+            <strong>No liability for data loss or breaches:</strong> Ensemble only exposes a local MCP controller for your chosen model. You are solely responsible for securing your LLM and protecting any data processed through MCP.
+          </li>
+          <li>
+            <strong>Check your hardware first for Local AI:</strong> Please make sure that your computer hardware can run a Local AI model before enabling MCP access, as it may cause your computer to crash or freeze. We recommend{" "}
+            <a
+              href="https://canirun.ai/"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(event) => {
+                event.preventDefault();
+                void api.openExternalReferenceUrl("https://canirun.ai/");
+              }}
+            >
+              canirun.ai
+            </a>{" "}
+            to check if your hardware can run a Local AI model.
+          </li>
         </ul>
 
         <label className="mcp-warning-modal__ack">
@@ -88,7 +110,7 @@ export function McpFirstEnableWarningModal({
             onChange={(event) => setAcknowledged(event.target.checked)}
           />
           <span>
-            I understand these risks and agree to proceed at my own discretion. Do not show this warning again.
+            I understand these risks and agree to enable MCP access at my own discretion.
           </span>
         </label>
       </div>

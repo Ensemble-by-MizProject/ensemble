@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { api } from "../lib/tauri";
+import { InsecureHttpWarningModal } from "../components/modals/InsecureHttpWarningModal";
 import { Button } from "../components/ui/Button";
 import { Icon } from "../components/ui/Icon";
 import { SelectField, type SelectOption } from "../components/ui/SelectField";
@@ -95,7 +96,7 @@ const CATEGORIES: CategoryMeta[] = [
     id: "flags",
     label: "Flags",
     icon: "science",
-    keywords: "flags experimental features labs unstable marketplace github skills portal handshake deep link localhost dev override",
+    keywords: "flags experimental features labs unstable marketplace github skills portal handshake deep link localhost dev override http unencrypted insecure browser plugins network",
   },
 ];
 
@@ -215,6 +216,36 @@ function matchesFilter(query: string, ...fields: string[]): boolean {
     .every((token) => hay.includes(token));
 }
 
+type HttpOverrideFlagKey =
+  | "flagAllowHttpBuiltinBrowser"
+  | "flagAllowHttpPluginBrowser"
+  | "flagAllowHttpPlugins";
+
+const HTTP_OVERRIDE_FLAGS: {
+  key: HttpOverrideFlagKey;
+  label: string;
+  description: string;
+}[] = [
+  {
+    key: "flagAllowHttpBuiltinBrowser",
+    label: "Allow HTTP in Official Built-in Browser",
+    description:
+      "Allow unencrypted http:// pages inside Ensemble's official built-in browser window. Keep OFF unless testing a known local or legacy endpoint.",
+  },
+  {
+    key: "flagAllowHttpPluginBrowser",
+    label: "Allow HTTP in Plugin Browser Summons",
+    description:
+      "Allow .er plugins using browser.open() to summon unencrypted http:// pages on allowlisted domains (zero-redirect and homograph blocks still apply).",
+  },
+  {
+    key: "flagAllowHttpPlugins",
+    label: "Allow HTTP Requests in Ensemble Plugins",
+    description:
+      "Allow .er plugins using http.get() or http.post() to send unencrypted http:// requests to allowlisted domains (zero-redirect and homograph blocks still apply).",
+  },
+];
+
 export function SettingsScreen({
   themeState,
   mcpStatus,
@@ -242,6 +273,7 @@ export function SettingsScreen({
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>(initialCategory);
   const [searchQuery, setSearchQuery] = useState("");
   const [flagsAckChecked, setFlagsAckChecked] = useState(false);
+  const [pendingHttpFlag, setPendingHttpFlag] = useState<HttpOverrideFlagKey | null>(null);
   const [runtimeInfo, setRuntimeInfo] = useState<MarketplaceRuntimeInfoDto | null>(null);
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
   const [testingMcp, setTestingMcp] = useState(false);
@@ -392,9 +424,21 @@ export function SettingsScreen({
   const showFlags = isSearching
     ? matchesFilter(
         normalizedQuery,
-        "flags experimental unstable marketplace github skills portal handshake deep link localhost",
+        "flags experimental unstable marketplace github skills portal handshake deep link localhost http unencrypted insecure browser plugins network override",
       )
     : activeCategory === "flags";
+
+  const activePendingHttpMeta = pendingHttpFlag
+    ? HTTP_OVERRIDE_FLAGS.find((item) => item.key === pendingHttpFlag) ?? null
+    : null;
+
+  const handleToggleHttpOverride = (key: HttpOverrideFlagKey, nextChecked: boolean) => {
+    if (!nextChecked) {
+      updateSetting(key, false);
+      return;
+    }
+    setPendingHttpFlag(key);
+  };
 
   const hasAnySearchMatch =
     showAppearanceTheme ||
@@ -1223,6 +1267,36 @@ export function SettingsScreen({
                       />
                     </div>
 
+                    <div className="flags-http-section" role="region" aria-labelledby="flags-http-heading">
+                      <div className="flags-http-header">
+                        <h3 id="flags-http-heading" className="flags-http-header__title">
+                          Unsafe Network Overrides (HTTP)
+                        </h3>
+                        <p className="flags-http-header__desc">
+                          Each toggle independently relaxes HTTPS-only enforcement. Leave all three OFF for normal drafting and browsing.
+                        </p>
+                      </div>
+
+                      <div className="flags-danger-banner" role="alert">
+                        <Icon name="gpp_bad" size={18} />
+                        <span>
+                          Plain HTTP traffic is not encrypted and can expose requests, sessions, and page contents to anyone on the network path.
+                        </span>
+                      </div>
+
+                      <div className="settings-switch-list">
+                        {HTTP_OVERRIDE_FLAGS.map((flag) => (
+                          <SwitchControl
+                            key={flag.key}
+                            label={flag.label}
+                            description={flag.description}
+                            checked={themeState.settings[flag.key]}
+                            onChange={(checked) => handleToggleHttpOverride(flag.key, checked)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
                     <div className="settings-actions-row">
                       <Button
                         variant="outlined"
@@ -1234,6 +1308,9 @@ export function SettingsScreen({
                             flagCommunityGithubSkills: false,
                             flagMarketplacePortalHandshake: false,
                             flagDeepLinkSkillInstall: false,
+                            flagAllowHttpBuiltinBrowser: false,
+                            flagAllowHttpPluginBrowser: false,
+                            flagAllowHttpPlugins: false,
                           })
                         }
                       >
@@ -1244,6 +1321,7 @@ export function SettingsScreen({
                         icon="lock"
                         onClick={() => {
                           setFlagsAckChecked(false);
+                          setPendingHttpFlag(null);
                           onUpdateSettings({
                             ...themeState.settings,
                             experimentalFlagsAcknowledged: false,
@@ -1251,6 +1329,9 @@ export function SettingsScreen({
                             flagCommunityGithubSkills: false,
                             flagMarketplacePortalHandshake: false,
                             flagDeepLinkSkillInstall: false,
+                            flagAllowHttpBuiltinBrowser: false,
+                            flagAllowHttpPluginBrowser: false,
+                            flagAllowHttpPlugins: false,
                           });
                         }}
                       >
@@ -1264,6 +1345,19 @@ export function SettingsScreen({
           </div>
         </main>
       </div>
+
+      <InsecureHttpWarningModal
+        open={activePendingHttpMeta !== null}
+        flagLabel={activePendingHttpMeta?.label ?? ""}
+        flagScopeDescription={activePendingHttpMeta?.description ?? ""}
+        onCancel={() => setPendingHttpFlag(null)}
+        onConfirm={() => {
+          if (pendingHttpFlag) {
+            updateSetting(pendingHttpFlag, true);
+          }
+          setPendingHttpFlag(null);
+        }}
+      />
     </div>
   );
 }

@@ -18,6 +18,7 @@ export interface SelectFieldProps {
   helperText?: string;
   error?: string;
   disabled?: boolean;
+  hideLabel?: boolean;
   className?: string;
 }
 
@@ -31,6 +32,7 @@ export function SelectField({
   helperText,
   error,
   disabled = false,
+  hideLabel = false,
   className = "",
 }: SelectFieldProps) {
   const autoId = useId();
@@ -131,7 +133,11 @@ export function SelectField({
 
   return (
     <div className={`select-field${hasError ? " has-error" : ""}${disabled ? " is-disabled" : ""}${className ? ` ${className}` : ""}`}>
-      <label id={labelId} htmlFor={fieldId} className="select-field__label">
+      <label
+        id={labelId}
+        htmlFor={fieldId}
+        className={hideLabel ? "select-field__label sr-only" : "select-field__label"}
+      >
         {label}
       </label>
 

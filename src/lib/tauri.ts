@@ -15,6 +15,7 @@ import type {
   Ao3WorkSummaryDto,
   AppSettingsDto,
   ApprovalDecision,
+  BrowserSessionStatusDto,
   CommunitySkillUpdateCheckDto,
   CssLintResponseDto,
   DeletedChapterRestoreDto,
@@ -30,9 +31,11 @@ import type {
   McpTestResultDto,
   MizProjectAccountStatusDto,
   PendingApprovalRequestDto,
+  PluginDiagnosticDescriptorDto,
   PluginExecutionResultDto,
   PluginInfoDto,
   PluginInstallProgressEvent,
+  PluginOverlayDescriptorDto,
   PluginPermissionsDto,
   PluginSecurityReviewDto,
   PluginWindowDescriptorDto,
@@ -47,6 +50,7 @@ import type {
   SkillSyncMode,
   SnapshotDiffDto,
   SnapshotSummaryDto,
+  SslCertificateInfoDto,
   TaskManagerTelemetryDto,
   ThemeStateDto,
   WorkspaceStateDto,
@@ -96,6 +100,9 @@ const browserFallbackState: {
   settings: AppSettingsDto;
   themeState: ThemeStateDto;
   plugins: PluginInfoDto[];
+  pluginOverlays: PluginOverlayDescriptorDto[];
+  pluginDiagnostics: PluginDiagnosticDescriptorDto[];
+  browserSessions: Record<string, BrowserSessionStatusDto>;
   catalog: SamplePluginCatalogItemDto[];
   mcpRunning: boolean;
   lore: LoreWorkspaceDto;
@@ -150,6 +157,9 @@ const browserFallbackState: {
     flagCommunityGithubSkills: false,
     flagMarketplacePortalHandshake: false,
     flagDeepLinkSkillInstall: false,
+    flagAllowHttpBuiltinBrowser: false,
+    flagAllowHttpPluginBrowser: false,
+    flagAllowHttpPlugins: false,
     proseFont: "Literata",
     codeFont: "IBM Plex Mono",
     proseFontSize: 16,
@@ -212,6 +222,9 @@ const browserFallbackState: {
       flagCommunityGithubSkills: false,
       flagMarketplacePortalHandshake: false,
       flagDeepLinkSkillInstall: false,
+      flagAllowHttpBuiltinBrowser: false,
+      flagAllowHttpPluginBrowser: false,
+      flagAllowHttpPlugins: false,
       proseFont: "Literata",
       codeFont: "IBM Plex Mono",
       proseFontSize: 16,
@@ -242,6 +255,9 @@ const browserFallbackState: {
         allowStorage: false,
         allowUi: true,
         allowNetwork: false,
+        allowEditorOverlays: true,
+        allowLinterDiagnostics: true,
+        allowBrowser: false,
         allowedDomains: {},
       },
       scopes: [
@@ -252,6 +268,32 @@ const browserFallbackState: {
       contextMenuActions: [{ label: "Check Selection Pacing", funcName: "on_check_pacing" }],
     },
   ],
+  pluginOverlays: [],
+  pluginDiagnostics: [],
+  browserSessions: {
+    "builtin-ao3": {
+      sessionId: "builtin-ao3",
+      isOpen: true,
+      sourceKind: "builtin",
+      sourcePluginId: null,
+      sourcePluginName: null,
+      url: "https://archiveofourown.org/",
+      title: "AO3 Browser Session",
+      allowedHost: null,
+      noRedirect: false,
+      javascriptEnabled: true,
+      sendDoNotTrack: true,
+      lastBlockedNavigation: null,
+      sslInfo: null,
+      pageKind: "other",
+      canImportWork: false,
+      canImportSkin: false,
+      suggestEntireWork: false,
+      hasCapturedDownload: false,
+      capturedDownloadFilename: null,
+      capturedDownloadPreview: null,
+    },
+  },
   catalog: [
     {
       id: "ao3_https_link_inspector",
@@ -1072,6 +1114,10 @@ export const api = {
       usesHttpPost: false,
       usesHttpInspect: false,
       usesDynamicUrls: false,
+      usesEditorOverlays: false,
+      usesLinterDiagnostics: false,
+      usesBrowser: false,
+      usesClipboardRead: false,
       detectedDomains: ["quotes.example.org"],
       urlFindings: [
         {
@@ -1091,6 +1137,9 @@ export const api = {
         allowStorage: false,
         allowUi: true,
         allowNetwork: false,
+        allowEditorOverlays: false,
+        allowLinterDiagnostics: false,
+        allowBrowser: false,
         allowedDomains: { "quotes.example.org": false },
       },
       currentPermissions: existing?.permissions ?? null,
@@ -1195,6 +1244,10 @@ export const api = {
       usesHttpPost: false,
       usesHttpInspect: isNetSample,
       usesDynamicUrls: false,
+      usesEditorOverlays: false,
+      usesLinterDiagnostics: false,
+      usesBrowser: false,
+      usesClipboardRead: false,
       detectedDomains: isNetSample ? ["archiveofourown.org"] : [],
       urlFindings: isNetSample
         ? [
@@ -1216,6 +1269,9 @@ export const api = {
         allowStorage: false,
         allowUi: true,
         allowNetwork: false,
+        allowEditorOverlays: false,
+        allowLinterDiagnostics: false,
+        allowBrowser: false,
         allowedDomains: isNetSample ? { "archiveofourown.org": false } : {},
       },
       currentPermissions: existing?.permissions ?? null,
@@ -1284,6 +1340,10 @@ export const api = {
       usesHttpPost: false,
       usesHttpInspect: false,
       usesDynamicUrls: false,
+      usesEditorOverlays: plugin.permissions.allowEditorOverlays,
+      usesLinterDiagnostics: plugin.permissions.allowLinterDiagnostics,
+      usesBrowser: plugin.permissions.allowBrowser,
+      usesClipboardRead: false,
       detectedDomains: plugin.detectedDomains,
       urlFindings: plugin.detectedDomains.map((d) => ({
         rawUrl: `https://${d}`,
@@ -1352,6 +1412,9 @@ export const api = {
         allowStorage: true,
         allowUi: true,
         allowNetwork: false,
+        allowEditorOverlays: true,
+        allowLinterDiagnostics: true,
+        allowBrowser: false,
         allowedDomains: Object.fromEntries(defaultDetected.map((d) => [d, false])),
       };
       const allowedDomains = resolvedPerms.allowNetwork
@@ -1487,6 +1550,9 @@ export const api = {
           },
         ],
       },
+      overlaysUpdated: false,
+      diagnosticsUpdated: false,
+      browserSessionOpened: null,
       quarantines: [],
       errors: [],
     };
@@ -1512,6 +1578,9 @@ export const api = {
       toastMessage: "Sandbox action completed",
       logs: [],
       openWindow: null,
+      overlaysUpdated: false,
+      diagnosticsUpdated: false,
+      browserSessionOpened: null,
       quarantines: [],
       errors: [],
     };
@@ -1520,6 +1589,209 @@ export const api = {
   async getPluginWindow(pluginId: string): Promise<PluginWindowDescriptorDto | null> {
     if (isTauriRuntime()) return invoke("get_plugin_window", { pluginId });
     return null;
+  },
+
+  async getPluginOverlays(): Promise<PluginOverlayDescriptorDto[]> {
+    if (isTauriRuntime()) return invoke("get_plugin_overlays");
+    return structuredClone(browserFallbackState.pluginOverlays);
+  },
+
+  async clearPluginOverlays(pluginId?: string): Promise<PluginOverlayDescriptorDto[]> {
+    if (isTauriRuntime()) {
+      return invoke("clear_plugin_overlays", { pluginId: pluginId ?? null });
+    }
+    if (pluginId) {
+      browserFallbackState.pluginOverlays = browserFallbackState.pluginOverlays.filter(
+        (o) => o.pluginId !== pluginId,
+      );
+    } else {
+      browserFallbackState.pluginOverlays = [];
+    }
+    return structuredClone(browserFallbackState.pluginOverlays);
+  },
+
+  async getPluginDiagnostics(): Promise<PluginDiagnosticDescriptorDto[]> {
+    if (isTauriRuntime()) return invoke("get_plugin_diagnostics");
+    return structuredClone(browserFallbackState.pluginDiagnostics);
+  },
+
+  async clearPluginDiagnostics(pluginId?: string): Promise<PluginDiagnosticDescriptorDto[]> {
+    if (isTauriRuntime()) {
+      return invoke("clear_plugin_diagnostics", { pluginId: pluginId ?? null });
+    }
+    if (pluginId) {
+      browserFallbackState.pluginDiagnostics = browserFallbackState.pluginDiagnostics.filter(
+        (d) => d.pluginId !== pluginId,
+      );
+    } else {
+      browserFallbackState.pluginDiagnostics = [];
+    }
+    return structuredClone(browserFallbackState.pluginDiagnostics);
+  },
+
+  async browserSessionStatus(sessionId: string): Promise<BrowserSessionStatusDto> {
+    if (isTauriRuntime()) return invoke("browser_session_status", { sessionId });
+    const existing = browserFallbackState.browserSessions[sessionId];
+    if (existing) return structuredClone(existing);
+    return {
+      sessionId,
+      isOpen: true,
+      sourceKind: sessionId === "builtin-ao3" ? "builtin" : "plugin",
+      sourcePluginId: sessionId === "builtin-ao3" ? null : sessionId,
+      sourcePluginName: sessionId === "builtin-ao3" ? null : sessionId,
+      url: "https://archiveofourown.org/",
+      title: sessionId === "builtin-ao3" ? "AO3 Browser Session" : "Plugin Browser Session",
+      allowedHost: sessionId === "builtin-ao3" ? null : "archiveofourown.org",
+      noRedirect: sessionId !== "builtin-ao3",
+      javascriptEnabled: true,
+      sendDoNotTrack: true,
+      lastBlockedNavigation: null,
+      sslInfo: null,
+      pageKind: "other",
+      canImportWork: false,
+      canImportSkin: false,
+      suggestEntireWork: false,
+      hasCapturedDownload: false,
+      capturedDownloadFilename: null,
+      capturedDownloadPreview: null,
+    };
+  },
+
+  async browserOpenPluginUrl(
+    pluginId: string,
+    url: string,
+    title?: string,
+  ): Promise<BrowserSessionStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke("browser_open_plugin_url", { pluginId, url, title: title ?? null });
+    }
+    let host = "";
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      host = "example.org";
+    }
+    const sessionId = `plugin-${pluginId}`;
+    const session: BrowserSessionStatusDto = {
+      sessionId,
+      isOpen: true,
+      sourceKind: "plugin",
+      sourcePluginId: pluginId,
+      sourcePluginName: pluginId,
+      url,
+      title: title ?? host,
+      allowedHost: host || null,
+      noRedirect: true,
+      javascriptEnabled: false,
+      sendDoNotTrack: true,
+      lastBlockedNavigation: null,
+      sslInfo: null,
+      pageKind: "other",
+      canImportWork: false,
+      canImportSkin: false,
+      suggestEntireWork: false,
+      hasCapturedDownload: false,
+      capturedDownloadFilename: null,
+      capturedDownloadPreview: null,
+    };
+    browserFallbackState.browserSessions[sessionId] = session;
+    return structuredClone(session);
+  },
+
+  async browserNavigate(sessionId: string, url: string): Promise<void> {
+    if (isTauriRuntime()) return invoke("browser_navigate", { sessionId, url });
+    const session = browserFallbackState.browserSessions[sessionId];
+    if (session) session.url = url;
+  },
+
+  async browserHistoryBack(sessionId: string): Promise<void> {
+    if (isTauriRuntime()) return invoke("browser_history_back", { sessionId });
+  },
+
+  async browserHistoryForward(sessionId: string): Promise<void> {
+    if (isTauriRuntime()) return invoke("browser_history_forward", { sessionId });
+  },
+
+  async browserReload(sessionId: string): Promise<void> {
+    if (isTauriRuntime()) return invoke("browser_reload", { sessionId });
+  },
+
+  async browserClose(sessionId: string): Promise<void> {
+    if (isTauriRuntime()) return invoke("browser_close", { sessionId });
+    const session = browserFallbackState.browserSessions[sessionId];
+    if (session) session.isOpen = false;
+  },
+
+  async browserUpdateSessionSettings(
+    sessionId: string,
+    javascriptEnabled: boolean,
+    sendDoNotTrack: boolean,
+  ): Promise<BrowserSessionStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke("browser_update_session_settings", {
+        sessionId,
+        javascriptEnabled,
+        sendDoNotTrack,
+      });
+    }
+    const current = await api.browserSessionStatus(sessionId);
+    const updated: BrowserSessionStatusDto = {
+      ...current,
+      javascriptEnabled,
+      sendDoNotTrack,
+    };
+    browserFallbackState.browserSessions[sessionId] = updated;
+    return structuredClone(updated);
+  },
+
+  async browserInspectSsl(sessionId: string): Promise<SslCertificateInfoDto> {
+    if (isTauriRuntime()) return invoke("browser_inspect_ssl", { sessionId });
+    const current = await api.browserSessionStatus(sessionId);
+    let host = "archiveofourown.org";
+    try {
+      host = new URL(current.url).hostname || host;
+    } catch {
+      // Fallback host for preview mode
+    }
+    return {
+      host,
+      port: 443,
+      verified: true,
+      tlsVersion: "TLSv1.3",
+      cipherSuite: "TLS_AES_256_GCM_SHA384",
+      subjectCn: host,
+      subjectOrg: "Browser Preview Placeholder",
+      issuerCn: "Preview CA (Not Live TLS)",
+      issuerOrg: "Ensemble Browser Preview",
+      validFrom: "N/A (Run in Tauri desktop app for live TLS)",
+      validUntil: "N/A",
+      sanDnsNames: [host],
+      sha256Fingerprint: "Preview mode does not perform a live TLS handshake.",
+      chainLength: 0,
+      error: null,
+    };
+  },
+
+  async browserSetChromePanelHeight(sessionId: string, height: number): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("browser_set_chrome_panel_height", { sessionId, height });
+    }
+  },
+
+  async onBrowserSessionUpdated(
+    cb: (status: BrowserSessionStatusDto) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<BrowserSessionStatusDto>("browser-session-updated", (e) => cb(e.payload));
+    }
+    return () => {};
+  },
+
+  async onPluginEditorStateUpdated(cb: () => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen("plugin-editor-state-updated", () => cb());
+    }
+    return () => {};
   },
 
   async getMarketplaceRepoUrl(): Promise<string> {
@@ -1561,16 +1833,20 @@ export const api = {
     browserFallbackState.settings.mcpEnabled = enabled;
     browserFallbackState.themeState.settings.allowMcpAccess = enabled;
     browserFallbackState.themeState.settings.mcpEnabled = enabled;
+    if (!enabled) {
+      browserFallbackState.settings.mcpWarningAcknowledged = false;
+      browserFallbackState.themeState.settings.mcpWarningAcknowledged = false;
+    }
     return api.getMcpStatus();
   },
 
   async acknowledgeMcpWarning(enableMcp: boolean): Promise<McpStatusDto> {
     if (isTauriRuntime()) return invoke("acknowledge_mcp_warning", { enableMcp });
     browserFallbackState.mcpRunning = enableMcp;
-    browserFallbackState.settings.mcpWarningAcknowledged = true;
+    browserFallbackState.settings.mcpWarningAcknowledged = enableMcp;
     browserFallbackState.settings.allowMcpAccess = enableMcp;
     browserFallbackState.settings.mcpEnabled = enableMcp;
-    browserFallbackState.themeState.settings.mcpWarningAcknowledged = true;
+    browserFallbackState.themeState.settings.mcpWarningAcknowledged = enableMcp;
     browserFallbackState.themeState.settings.allowMcpAccess = enableMcp;
     browserFallbackState.themeState.settings.mcpEnabled = enableMcp;
     return api.getMcpStatus();
@@ -1749,9 +2025,9 @@ export const api = {
     if (isTauriRuntime()) return invoke("get_marketplace_runtime_info");
     return {
       catalogPrimaryUrl:
-        "https://raw.githubusercontent.com/Mizumo-prjkt/ensemble-marketplace-repository/main/catalog.json",
+        "https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-marketplace-repository/main/catalog.json",
       revocationsPrimaryUrl:
-        "https://raw.githubusercontent.com/Mizumo-prjkt/ensemble-vulnerability-reports/main/revocations.json",
+        "https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-vulnerability-reports/main/revocations.json",
       webPortalUrl: "https://mizproject.org",
       devOverrideActive: false,
       skipRemoteScouring: false,
@@ -2222,6 +2498,11 @@ export const api = {
     window.open(url, "_blank", "noopener,noreferrer");
   },
 
+  async openExternalReferenceUrl(url: string): Promise<void> {
+    if (isTauriRuntime()) return invoke("open_external_reference_url", { url });
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
+
   async ao3WebviewStatus(): Promise<Ao3WebviewStatusDto> {
     if (isTauriRuntime()) return invoke("ao3_webview_status");
     return {
@@ -2357,7 +2638,7 @@ export const api = {
       version: "1.3.0",
       license: "MIT",
       description: "Local-first AO3 fanfiction writing studio with live Work Skin preview, HTML diagnostics, lore mapping, and embedded MCP.",
-      repository: "https://github.com/Mizumo-prjkt/ensemble",
+      repository: "https://github.com/Ensemble-by-MizProject/ensemble",
       mcpPort: 26303,
     };
   },

@@ -31,7 +31,7 @@
 #define AppName "Ensemble"
 #define AppPublisher "Ensemble"
 #define AppExe "ensemble.exe"
-#define AppURL "https://github.com/Mizumo-prjkt/ensemble"
+#define AppURL "https://github.com/Ensemble-by-MizProject/ensemble"
 
 [Setup]
 ; Keep AppId stable across releases so upgrades replace the previous install.

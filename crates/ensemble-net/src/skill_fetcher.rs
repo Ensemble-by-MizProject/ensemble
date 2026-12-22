@@ -10,13 +10,13 @@ use url::Url;
 use zip::ZipArchive;
 
 pub const DEFAULT_CATALOG_PRIMARY_URL: &str =
-    "https://raw.githubusercontent.com/Mizumo-prjkt/ensemble-marketplace-repository/main/catalog.json";
+    "https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-marketplace-repository/main/catalog.json";
 pub const DEFAULT_CATALOG_FALLBACK_URL: &str =
-    "https://cdn.jsdelivr.net/gh/Mizumo-prjkt/ensemble-marketplace-repository@main/catalog.json";
+    "https://cdn.jsdelivr.net/gh/Ensemble-by-MizProject/ensemble-marketplace-repository@main/catalog.json";
 pub const DEFAULT_REVOCATIONS_PRIMARY_URL: &str =
-    "https://raw.githubusercontent.com/Mizumo-prjkt/ensemble-vulnerability-reports/main/revocations.json";
+    "https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-vulnerability-reports/main/revocations.json";
 pub const DEFAULT_REVOCATIONS_FALLBACK_URL: &str =
-    "https://cdn.jsdelivr.net/gh/Mizumo-prjkt/ensemble-vulnerability-reports@main/revocations.json";
+    "https://cdn.jsdelivr.net/gh/Ensemble-by-MizProject/ensemble-vulnerability-reports@main/revocations.json";
 pub const DEFAULT_WEB_PORTAL_URL: &str = "https://mizproject.org";
 
 pub const ENV_CATALOG_URL: &str = "ENSEMBLE_MARKETPLACE_CATALOG_URL";

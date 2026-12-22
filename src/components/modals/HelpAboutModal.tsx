@@ -386,6 +386,10 @@ export function HelpAboutModal({
                 target="_blank"
                 rel="noreferrer"
                 className="about-link"
+                onClick={(event) => {
+                  event.preventDefault();
+                  void api.openExternalReferenceUrl(about.repository);
+                }}
               >
                 <span>{about.repository}</span>
                 <Icon name="open_in_new" size={14} />

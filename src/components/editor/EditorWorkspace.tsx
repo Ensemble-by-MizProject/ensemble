@@ -13,7 +13,9 @@ import type {
   ContextMenuStyle,
   DiagnosticItemDto,
   EditorMode,
+  PluginDiagnosticDescriptorDto,
   PluginInfoDto,
+  PluginOverlayDescriptorDto,
 } from "../../types/ipc";
 import {
   ContextMenu,
@@ -46,6 +48,10 @@ export interface EditorWorkspaceProps {
   showPreview: boolean;
   diagnostics: DiagnosticItemDto[];
   cssDiagnostics?: DiagnosticItemDto[];
+  pluginOverlays?: PluginOverlayDescriptorDto[];
+  pluginDiagnostics?: PluginDiagnosticDescriptorDto[];
+  onClearPluginOverlays?: (pluginId?: string) => void;
+  onClearPluginDiagnostics?: (pluginId?: string) => void;
   diagnosticsSummary?: string;
   diagnosticsExpanded?: boolean;
   proseFont?: string;
@@ -89,6 +95,10 @@ export function EditorWorkspace({
   showPreview,
   diagnostics,
   cssDiagnostics = [],
+  pluginOverlays = [],
+  pluginDiagnostics = [],
+  onClearPluginOverlays,
+  onClearPluginDiagnostics,
   diagnosticsExpanded,
   proseFont,
   codeFont,
@@ -736,8 +746,48 @@ export function EditorWorkspace({
     tabButtonRefs.current[nextIndex]?.focus();
   };
 
+  const htmlCodeDiagnostics = useMemo<DiagnosticItemDto[]>(() => {
+    const fromPlugins = pluginDiagnostics
+      .filter((d) => d.target === "html")
+      .map((d) => ({
+        startPos: 0,
+        length: 0,
+        line: Math.max(1, d.line),
+        col: Math.max(1, d.col),
+        severity: d.severity,
+        message: `[Plugin: ${d.pluginName}] ${d.message}`,
+        fixHint: d.fixHint,
+      }));
+    return fromPlugins.length > 0 ? [...diagnostics, ...fromPlugins] : diagnostics;
+  }, [diagnostics, pluginDiagnostics]);
+
+  const cssCodeDiagnostics = useMemo<DiagnosticItemDto[]>(() => {
+    const fromPlugins = pluginDiagnostics
+      .filter((d) => d.target === "css")
+      .map((d) => ({
+        startPos: 0,
+        length: 0,
+        line: Math.max(1, d.line),
+        col: Math.max(1, d.col),
+        severity: d.severity,
+        message: `[Plugin: ${d.pluginName}] ${d.message}`,
+        fixHint: d.fixHint,
+      }));
+    return fromPlugins.length > 0 ? [...cssDiagnostics, ...fromPlugins] : cssDiagnostics;
+  }, [cssDiagnostics, pluginDiagnostics]);
+
   const handleJumpToDiagnostic = useCallback(
-    (target: "html" | "css", line: number, col = 1) => {
+    (target: "html" | "css" | "prose", line: number, col = 1) => {
+      if (target === "prose") {
+        if (activeMode !== "rich") {
+          onModeChange("rich");
+        }
+        window.setTimeout(() => {
+          richEditorRef.current?.scrollToBlock(Math.max(0, line - 1));
+          richEditorRef.current?.focus();
+        }, 0);
+        return;
+      }
       if (activeMode !== target) {
         onModeChange(target);
       }
@@ -921,11 +971,13 @@ export function EditorWorkspace({
         onReplaceAll={handleReplaceAll}
       />
 
-      {/* Floating AO3 HTML & CSS Diagnostics Popup */}
+      {/* Floating AO3 HTML, CSS & Plugin Diagnostics Popup */}
       <DiagnosticsBanner
         open={effectiveDiagExpanded}
         htmlIssues={diagnostics}
         cssIssues={cssDiagnostics}
+        pluginDiagnostics={pluginDiagnostics}
+        onClearPluginDiagnostics={onClearPluginDiagnostics}
         onClose={handleCloseDiagnostics}
         onJumpToLine={handleJumpToDiagnostic}
       />
@@ -969,6 +1021,8 @@ export function EditorWorkspace({
               proseFont={proseFont}
               proseFontSize={proseFontSize}
               active={activeMode === "rich"}
+              pluginOverlays={pluginOverlays}
+              onClearPluginOverlays={onClearPluginOverlays}
               onChange={onChapterHtmlChange}
               onCursorChange={onCursorChange}
               onSyncAnchor={handleEditorSyncAnchor}
@@ -991,7 +1045,7 @@ export function EditorWorkspace({
               language="html"
               documentKey={chapterId}
               value={chapterHtml}
-              diagnostics={diagnostics}
+              diagnostics={htmlCodeDiagnostics}
               codeFont={codeFont}
               active={activeMode === "html"}
               ariaLabel="Raw AO3 HTML editor"
@@ -1019,7 +1073,7 @@ export function EditorWorkspace({
               language="css"
               documentKey={`workskin:${chapterId.split(":")[0] || "project"}`}
               value={workSkinCss}
-              diagnostics={cssDiagnostics}
+              diagnostics={cssCodeDiagnostics}
               codeFont={codeFont}
               active={activeMode === "css"}
               ariaLabel="Work Skin CSS editor"

@@ -44,6 +44,11 @@ chrono.workspace = true
 uuid.workspace = true
 url.workspace = true
 rand.workspace = true
+sha2.workspace = true
+reqwest.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = "0.26"
+webpki-roots = "1.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

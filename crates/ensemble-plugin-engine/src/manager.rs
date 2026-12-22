@@ -268,6 +268,18 @@ impl PluginManager {
                 .get("allow_network")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            perms.allow_editor_overlays = p_obj
+                .get("allow_editor_overlays")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            perms.allow_linter_diagnostics = p_obj
+                .get("allow_linter_diagnostics")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            perms.allow_browser = p_obj
+                .get("allow_browser")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             if let Some(dom_obj) = p_obj.get("allowed_domains").and_then(|v| v.as_object()) {
                 for (k, v) in dom_obj {
                     perms
@@ -403,6 +415,7 @@ impl PluginManager {
         };
 
         let sandbox = PluginSandbox::new(plugin_id, &secret);
+        sandbox.set_plugin_name(meta.name.clone());
         sandbox.set_permissions(meta.permissions.clone());
         let mut guard = ResourceGuard::new(ResourceLimits::default());
 

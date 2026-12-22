@@ -7,11 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::webview::{DownloadEvent, PageLoadEvent, WebviewBuilder};
-use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Webview, WebviewUrl,
-    WindowBuilder, WindowEvent,
-};
+use tauri::{AppHandle, Emitter, Manager, State, Webview};
 use url::Url;
 use uuid::Uuid;
 
@@ -202,10 +198,8 @@ pub struct Ao3WebviewStatusDto {
     pub captured_download_preview: Option<Ao3HtmlPreviewDto>,
 }
 
-const AO3_WINDOW_LABEL: &str = "ao3-browser-win";
-const AO3_CHROME_LABEL: &str = "ao3-chrome";
-const AO3_WEBVIEW_LABEL: &str = "ao3-browser";
-const AO3_CHROME_HEIGHT: f64 = 40.0;
+pub(crate) const AO3_CHROME_LABEL: &str = "ao3-chrome";
+pub(crate) const AO3_WEBVIEW_LABEL: &str = "ao3-browser";
 
 pub fn is_ao3_host(url: &Url) -> bool {
     let Some(host) = url.host_str() else {
@@ -215,22 +209,39 @@ pub fn is_ao3_host(url: &Url) -> bool {
     lower == "archiveofourown.org" || lower.ends_with(".archiveofourown.org")
 }
 
-pub fn is_allowed_ao3_navigation(url: &Url) -> bool {
+pub fn is_allowed_ao3_navigation_with_http(url: &Url, allow_http: bool) -> bool {
     if url.as_str() == "about:blank" {
         return true;
     }
-    url.scheme() == "https" && is_ao3_host(url)
+    let scheme_ok = url.scheme() == "https" || (allow_http && url.scheme() == "http");
+    scheme_ok && is_ao3_host(url)
 }
 
-fn validate_ao3_https_url(raw: &str) -> AppResult<Url> {
-    let parsed = Url::parse(raw.trim())
-        .map_err(|_| AppError::Validation("URL must be a valid https://archiveofourown.org link.".to_string()))?;
-    if parsed.scheme() != "https" || !is_ao3_host(&parsed) {
-        return Err(AppError::Validation(
-            "Only HTTPS links on archiveofourown.org are permitted.".to_string(),
-        ));
+pub fn is_allowed_ao3_navigation(url: &Url) -> bool {
+    is_allowed_ao3_navigation_with_http(url, false)
+}
+
+pub fn validate_ao3_url_with_http(raw: &str, allow_http: bool) -> AppResult<Url> {
+    let parse_err = if allow_http {
+        "URL must be a valid archiveofourown.org HTTP or HTTPS link."
+    } else {
+        "URL must be a valid https://archiveofourown.org link."
+    };
+    let parsed = Url::parse(raw.trim()).map_err(|_| AppError::Validation(parse_err.to_string()))?;
+    let scheme_ok = parsed.scheme() == "https" || (allow_http && parsed.scheme() == "http");
+    if !scheme_ok || !is_ao3_host(&parsed) {
+        let host_err = if allow_http {
+            "Only HTTP or HTTPS links on archiveofourown.org are permitted."
+        } else {
+            "Only HTTPS links on archiveofourown.org are permitted."
+        };
+        return Err(AppError::Validation(host_err.to_string()));
     }
     Ok(parsed)
+}
+
+pub(crate) fn validate_ao3_https_url(raw: &str) -> AppResult<Url> {
+    validate_ao3_url_with_http(raw, false)
 }
 
 fn extract_work_id_from_url(raw: &str) -> i32 {
@@ -398,7 +409,7 @@ pub fn import_parsed_html_to_project(
     ))
 }
 
-fn classify_ao3_page_kind(url: &str) -> (&'static str, bool, bool, bool) {
+pub fn classify_ao3_page_kind(url: &str) -> (&'static str, bool, bool, bool) {
     let lower = url.to_ascii_lowercase();
     if lower.contains("/users/login") {
         return ("login", false, false, false);
@@ -406,18 +417,44 @@ fn classify_ao3_page_kind(url: &str) -> (&'static str, bool, bool, bool) {
     if lower.contains("/skins/") {
         return ("skin", false, true, false);
     }
-    if lower.contains("/works/") && !lower.ends_with("/works") && !lower.contains("/works/search") {
-        let is_multi_single_chapter =
-            lower.contains("/chapters/") && !lower.contains("view_full_work=true");
-        return ("work", true, true, is_multi_single_chapter);
+    let path_part = lower
+        .split('#')
+        .next()
+        .unwrap_or(&lower)
+        .split('?')
+        .next()
+        .unwrap_or(&lower);
+    let path = if let Some((_, rest)) = path_part.split_once("://") {
+        rest.split_once('/').map(|(_, p)| p).unwrap_or("")
+    } else {
+        path_part.trim_start_matches('/')
+    };
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if let Some(works_pos) = segments.iter().position(|&s| s == "works") {
+        if let Some(&next_seg) = segments.get(works_pos + 1) {
+            let is_numeric_id =
+                !next_seg.is_empty() && next_seg.chars().all(|c| c.is_ascii_digit());
+            let is_excluded_subpath = segments[works_pos + 2..]
+                .iter()
+                .any(|&seg| matches!(seg, "edit" | "navigate" | "bookmarks"));
+            if is_numeric_id && !is_excluded_subpath {
+                // On AO3, Chapter 1 of a multi-chapter work uses /works/<id> with no /chapters/ segment.
+                let suggest_entire_work = !lower.contains("view_full_work=true");
+                return ("work", true, true, suggest_entire_work);
+            }
+            if next_seg == "new" || is_excluded_subpath {
+                return ("other", false, false, false);
+            }
+        }
+        return ("works-list", false, false, false);
     }
-    if lower.contains("/works") || lower.contains("/drafts") {
+    if lower.contains("/drafts") {
         return ("works-list", false, false, false);
     }
     ("other", false, false, false)
 }
 
-fn build_webview_status_dto(st: &Ao3WebviewState) -> Ao3WebviewStatusDto {
+pub(crate) fn build_webview_status_dto(st: &Ao3WebviewState) -> Ao3WebviewStatusDto {
     let (page_kind, can_import_work, can_import_skin, suggest_entire_work) =
         classify_ao3_page_kind(&st.current_url);
     let captured_preview = st
@@ -439,7 +476,7 @@ fn build_webview_status_dto(st: &Ao3WebviewState) -> Ao3WebviewStatusDto {
     }
 }
 
-fn emit_webview_status(app: &AppHandle, dto: &Ao3WebviewStatusDto) {
+pub(crate) fn emit_webview_status(app: &AppHandle, dto: &Ao3WebviewStatusDto) {
     let _ = app.emit_to("main", "ao3-webview-status", dto.clone());
     let _ = app.emit_to(AO3_CHROME_LABEL, "ao3-webview-status", dto.clone());
 }
@@ -862,238 +899,60 @@ pub async fn ao3_webview_open(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<Ao3WebviewStatusDto> {
-    let target_raw = start_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("https://archiveofourown.org/users/login");
-    let target_url = validate_ao3_https_url(target_raw)?;
-
-    if let Some(existing_win) = app.get_window(AO3_WINDOW_LABEL) {
-        let _ = existing_win.unminimize();
-        let _ = existing_win.set_focus();
-        if start_url.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
-            if let Some(wv) = app.get_webview(AO3_WEBVIEW_LABEL) {
-                let _ = wv.navigate(target_url.clone());
-            }
-        }
-        let mut guard = state.ao3_webview.lock();
-        guard.is_open = true;
-        if guard.current_url.is_empty() {
-            guard.current_url = target_url.to_string();
-        }
-        let dto = build_webview_status_dto(&guard);
-        emit_webview_status(&app, &dto);
-        return Ok(dto);
-    }
-
-    {
-        let mut guard = state.ao3_webview.lock();
-        guard.is_open = true;
-        guard.current_url = target_url.to_string();
-        guard.page_title = "Archive of Our Own".to_string();
-    }
-
-    let app_for_load = app.clone();
-    let app_for_title = app.clone();
-    let app_for_download = app.clone();
-    let app_for_events = app.clone();
-
-    let init_w = 1120.0;
-    let init_h = 760.0;
-
-    let parent_win = WindowBuilder::new(&app, AO3_WINDOW_LABEL)
-        .title("AO3 Browser Session (Ensemble)")
-        .inner_size(init_w, init_h)
-        .min_inner_size(800.0, 560.0)
-        .decorations(false)
-        .resizable(true)
-        .build()
-        .map_err(|e| AppError::Network(format!("Could not create AO3 browser window: {}", e)))?;
-
-    let chrome_builder = WebviewBuilder::new(
-        AO3_CHROME_LABEL,
-        WebviewUrl::App("index.html?window=ao3-browser".into()),
-    );
-    parent_win
-        .add_child(
-            chrome_builder,
-            LogicalPosition::new(0.0, 0.0),
-            LogicalSize::new(init_w, AO3_CHROME_HEIGHT),
-        )
-        .map_err(|e| AppError::Network(format!("Could not attach AO3 browser titlebar: {}", e)))?;
-
-    let content_builder = WebviewBuilder::new(AO3_WEBVIEW_LABEL, WebviewUrl::External(target_url))
-        .on_navigation(is_allowed_ao3_navigation)
-        .on_page_load(move |_wv, payload| {
-            let url_str = payload.url().to_string();
-            let st = app_for_load.state::<AppState>();
-            let dto = {
-                let mut guard = st.ao3_webview.lock();
-                guard.is_open = true;
-                guard.current_url = url_str;
-                build_webview_status_dto(&guard)
-            };
-            if matches!(payload.event(), PageLoadEvent::Started | PageLoadEvent::Finished) {
-                emit_webview_status(&app_for_load, &dto);
-            }
-        })
-        .on_document_title_changed(move |_wv, title| {
-            let st = app_for_title.state::<AppState>();
-            let dto = {
-                let mut guard = st.ao3_webview.lock();
-                guard.page_title = title;
-                build_webview_status_dto(&guard)
-            };
-            emit_webview_status(&app_for_title, &dto);
-        })
-        .on_download(move |_wv, event| {
-            let st = app_for_download.state::<AppState>();
-            match event {
-                DownloadEvent::Requested { url, destination } => {
-                    let is_html = destination
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
-                        .unwrap_or(false);
-                    if !is_ao3_host(&url) && !is_html {
-                        return false;
-                    }
-                    let temp_path = std::env::temp_dir()
-                        .join(format!("ensemble_ao3_dl_{}.html", Uuid::new_v4()));
-                    *destination = temp_path.clone();
-                    st.ao3_webview
-                        .lock()
-                        .pending_downloads
-                        .insert(url.to_string(), temp_path);
-                    true
-                }
-                DownloadEvent::Finished { url, path, success } => {
-                    let tracked = st
-                        .ao3_webview
-                        .lock()
-                        .pending_downloads
-                        .remove(url.as_str());
-                    let resolved = path.or(tracked);
-                    if success {
-                        if let Some(file_path) = resolved {
-                            if let Ok(bytes) = std::fs::read(&file_path) {
-                                let html = String::from_utf8_lossy(&bytes).into_owned();
-                                let filename = url
-                                    .path_segments()
-                                    .and_then(|mut s| s.next_back())
-                                    .filter(|n| !n.is_empty())
-                                    .unwrap_or("ao3-download.html")
-                                    .to_string();
-                                let dto = {
-                                    let mut guard = st.ao3_webview.lock();
-                                    guard.last_downloaded_html = Some(html);
-                                    guard.last_downloaded_filename = Some(filename);
-                                    build_webview_status_dto(&guard)
-                                };
-                                emit_webview_status(&app_for_download, &dto);
-                            }
-                            let _ = std::fs::remove_file(&file_path);
-                        }
-                    } else if let Some(file_path) = resolved {
-                        let _ = std::fs::remove_file(&file_path);
-                    }
-                    true
-                }
-                _ => true,
-            }
-        });
-
-    parent_win
-        .add_child(
-            content_builder,
-            LogicalPosition::new(0.0, AO3_CHROME_HEIGHT),
-            LogicalSize::new(init_w, init_h - AO3_CHROME_HEIGHT),
-        )
-        .map_err(|e| AppError::Network(format!("Could not open AO3 browser content view: {}", e)))?;
-
-    let win_for_events = parent_win.clone();
-    parent_win.on_window_event(move |event| match event {
-        WindowEvent::Resized(size) => {
-            let scale = win_for_events.scale_factor().unwrap_or(1.0);
-            let logical = size.to_logical::<f64>(scale);
-            let w = logical.width.max(300.0);
-            let h = logical.height.max(160.0);
-            if let Some(chrome_wv) = app_for_events.get_webview(AO3_CHROME_LABEL) {
-                let _ = chrome_wv.set_position(LogicalPosition::new(0.0, 0.0));
-                let _ = chrome_wv.set_size(LogicalSize::new(w, AO3_CHROME_HEIGHT));
-            }
-            if let Some(content_wv) = app_for_events.get_webview(AO3_WEBVIEW_LABEL) {
-                let _ = content_wv.set_position(LogicalPosition::new(0.0, AO3_CHROME_HEIGHT));
-                let _ = content_wv.set_size(LogicalSize::new(w, (h - AO3_CHROME_HEIGHT).max(100.0)));
-            }
-        }
-        WindowEvent::Destroyed => {
-            let st = app_for_events.state::<AppState>();
-            let dto = {
-                let mut guard = st.ao3_webview.lock();
-                guard.is_open = false;
-                guard.pending_downloads.clear();
-                build_webview_status_dto(&guard)
-            };
-            emit_webview_status(&app_for_events, &dto);
-        }
-        _ => {}
-    });
-
+    let _ = crate::commands::browser::open_or_focus_builtin_ao3(start_url, &app, &state).await?;
     let guard = state.ao3_webview.lock();
-    let dto = build_webview_status_dto(&guard);
-    emit_webview_status(&app, &dto);
-    Ok(dto)
+    Ok(build_webview_status_dto(&guard))
 }
 
 #[tauri::command]
-pub async fn ao3_webview_navigate(url: String, app: AppHandle) -> AppResult<()> {
-    let parsed = validate_ao3_https_url(&url)?;
-    let Some(wv) = app.get_webview(AO3_WEBVIEW_LABEL) else {
-        return Err(AppError::Validation(
-            "AO3 browser window is not open yet.".to_string(),
-        ));
-    };
-    wv.navigate(parsed)
-        .map_err(|e| AppError::Network(format!("Could not navigate AO3 browser: {}", e)))?;
-    if let Some(win) = app.get_window(AO3_WINDOW_LABEL) {
-        let _ = win.set_focus();
-    }
-    Ok(())
+pub async fn ao3_webview_navigate(
+    url: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    crate::commands::browser::browser_navigate(
+        crate::commands::browser::BUILTIN_AO3_SESSION_ID.to_string(),
+        url,
+        app,
+        state,
+    )
+    .await
 }
 
 #[tauri::command]
-pub async fn ao3_webview_history_back(app: AppHandle) -> AppResult<()> {
-    if let Some(wv) = app.get_webview(AO3_WEBVIEW_LABEL) {
-        wv.eval("window.history.back()")
-            .map_err(|e| AppError::Network(format!("Could not go back in AO3 browser: {}", e)))?;
-    }
-    Ok(())
+pub async fn ao3_webview_history_back(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    crate::commands::browser::browser_history_back(
+        crate::commands::browser::BUILTIN_AO3_SESSION_ID.to_string(),
+        app,
+        state,
+    )
+    .await
 }
 
 #[tauri::command]
-pub async fn ao3_webview_history_forward(app: AppHandle) -> AppResult<()> {
-    if let Some(wv) = app.get_webview(AO3_WEBVIEW_LABEL) {
-        wv.eval("window.history.forward()")
-            .map_err(|e| AppError::Network(format!("Could not go forward in AO3 browser: {}", e)))?;
-    }
-    Ok(())
+pub async fn ao3_webview_history_forward(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    crate::commands::browser::browser_history_forward(
+        crate::commands::browser::BUILTIN_AO3_SESSION_ID.to_string(),
+        app,
+        state,
+    )
+    .await
 }
 
 #[tauri::command]
-pub async fn ao3_webview_reload(app: AppHandle) -> AppResult<()> {
-    if let Some(wv) = app.get_webview(AO3_WEBVIEW_LABEL) {
-        wv.eval("window.location.reload()")
-            .map_err(|e| AppError::Network(format!("Could not reload AO3 browser: {}", e)))?;
-    }
-    Ok(())
-}
-
-pub(crate) fn close_ao3_webview_if_open(app: &AppHandle) {
-    if let Some(win) = app.get_window(AO3_WINDOW_LABEL) {
-        let _ = win.close();
-    }
+pub async fn ao3_webview_reload(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    crate::commands::browser::browser_reload(
+        crate::commands::browser::BUILTIN_AO3_SESSION_ID.to_string(),
+        app,
+        state,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1101,15 +960,14 @@ pub async fn ao3_webview_close(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<Ao3WebviewStatusDto> {
-    close_ao3_webview_if_open(&app);
-    let dto = {
-        let mut guard = state.ao3_webview.lock();
-        guard.is_open = false;
-        guard.pending_downloads.clear();
-        build_webview_status_dto(&guard)
-    };
-    emit_webview_status(&app, &dto);
-    Ok(dto)
+    let _ = crate::commands::browser::browser_close(
+        crate::commands::browser::BUILTIN_AO3_SESSION_ID.to_string(),
+        app,
+        state.clone(),
+    )
+    .await?;
+    let guard = state.ao3_webview.lock();
+    Ok(build_webview_status_dto(&guard))
 }
 
 #[tauri::command]
@@ -1146,7 +1004,8 @@ pub async fn ao3_webview_capture_work(
             payload.error
         )));
     }
-    validate_ao3_https_url(&payload.url)?;
+    let allow_http = ensemble_theme::AppSettings::load().flag_allow_http_builtin_browser;
+    validate_ao3_url_with_http(&payload.url, allow_http)?;
 
     let work_id = extract_work_id_from_url(&payload.url);
     let proj = import_parsed_html_to_project(
@@ -1193,7 +1052,8 @@ pub async fn ao3_webview_capture_skin(app: AppHandle) -> AppResult<String> {
             payload.error
         )));
     }
-    validate_ao3_https_url(&payload.url)?;
+    let allow_http = ensemble_theme::AppSettings::load().flag_allow_http_builtin_browser;
+    validate_ao3_url_with_http(&payload.url, allow_http)?;
 
     let extracted = Ao3Parser::extract_work_skin_css(&payload.css);
     if extracted.is_empty() {

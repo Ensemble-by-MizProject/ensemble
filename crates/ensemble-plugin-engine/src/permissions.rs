@@ -13,6 +13,12 @@ pub struct PluginPermissions {
     pub allow_storage: bool,
     pub allow_ui: bool,
     pub allow_network: bool,
+    #[serde(default)]
+    pub allow_editor_overlays: bool,
+    #[serde(default)]
+    pub allow_linter_diagnostics: bool,
+    #[serde(default)]
+    pub allow_browser: bool,
     /// Per-domain allow/deny map (domain -> true if allowed, false if denied)
     pub allowed_domains: BTreeMap<String, bool>,
 }
@@ -25,6 +31,9 @@ impl Default for PluginPermissions {
             allow_storage: false,
             allow_ui: true,
             allow_network: false,
+            allow_editor_overlays: false,
+            allow_linter_diagnostics: false,
+            allow_browser: false,
             allowed_domains: BTreeMap::new(),
         }
     }
@@ -356,6 +365,14 @@ pub struct PluginScanReport {
     pub uses_storage: bool,
     pub uses_ui: bool,
     pub uses_network: bool,
+    #[serde(default)]
+    pub uses_editor_overlays: bool,
+    #[serde(default)]
+    pub uses_linter_diagnostics: bool,
+    #[serde(default)]
+    pub uses_browser: bool,
+    #[serde(default)]
+    pub uses_clipboard_read: bool,
     pub detected_urls: Vec<String>,
     pub detected_domains: Vec<String>,
     pub url_security_findings: Vec<UrlSecurityAnalysis>,
@@ -377,6 +394,14 @@ pub struct PluginStaticSecurityAudit {
     pub uses_http_inspect: bool,
     pub uses_dynamic_urls: bool,
     pub uses_plugin_ipc: bool,
+    #[serde(default)]
+    pub uses_editor_overlays: bool,
+    #[serde(default)]
+    pub uses_linter_diagnostics: bool,
+    #[serde(default)]
+    pub uses_browser: bool,
+    #[serde(default)]
+    pub uses_clipboard_read: bool,
     pub runs_on_chapter_change: bool,
     pub runs_top_level_code: bool,
     pub toolbar_hooks: Vec<String>,
@@ -395,11 +420,16 @@ struct AuditWalkContext {
     uses_work_skin_write: bool,
     uses_storage: bool,
     uses_ui: bool,
+    uses_editor_overlays: bool,
+    uses_linter_diagnostics: bool,
+    uses_browser: bool,
+    uses_clipboard_read: bool,
     uses_http_get: bool,
     uses_http_post: bool,
     uses_http_inspect: bool,
     uses_dynamic_urls: bool,
     uses_plugin_ipc: bool,
+    browser_literal_urls: Vec<String>,
     runs_on_chapter_change: bool,
     runs_top_level_code: bool,
     toolbar_hooks: Vec<String>,
@@ -532,7 +562,15 @@ fn walk_ast_for_audit(node: &AstNode, ctx: &mut AuditWalkContext) {
                 if let AstNode::IdentifierExpr { name: ns, .. } = target.as_ref() {
                     if matches!(
                         ns.as_str(),
-                        "editor" | "storage" | "status" | "plugins" | "ui" | "http"
+                        "editor"
+                            | "storage"
+                            | "status"
+                            | "plugins"
+                            | "ui"
+                            | "http"
+                            | "linter"
+                            | "browser"
+                            | "clipboard"
                     ) {
                         ctx.detected_apis.insert(format!("{}.{}", ns, member));
                     }
@@ -540,6 +578,13 @@ fn walk_ast_for_audit(node: &AstNode, ctx: &mut AuditWalkContext) {
                     match ns.as_str() {
                         "editor" => {
                             if matches!(
+                                member.as_str(),
+                                "add_overlay" | "remove_overlay" | "clear_overlays"
+                            ) {
+                                ctx.uses_editor_overlays = true;
+                            } else if member == "get_clipboard" {
+                                ctx.uses_clipboard_read = true;
+                            } else if matches!(
                                 member.as_str(),
                                 "get_chapter_count"
                                     | "get_chapter_info"
@@ -558,6 +603,39 @@ fn walk_ast_for_audit(node: &AstNode, ctx: &mut AuditWalkContext) {
                                 || member == "replace_selection"
                             {
                                 ctx.uses_editor_write = true;
+                            }
+                        }
+                        "linter" => {
+                            if matches!(
+                                member.as_str(),
+                                "report_error"
+                                    | "report_warning"
+                                    | "add_diagnostic"
+                                    | "clear_diagnostics"
+                            ) {
+                                ctx.uses_linter_diagnostics = true;
+                            }
+                        }
+                        "browser" => {
+                            if member == "open" {
+                                ctx.uses_browser = true;
+                                if let Some(AstNode::StringExpr { value, .. }) = arguments.first() {
+                                    let trimmed = value.trim();
+                                    if !trimmed.is_empty()
+                                        && !ctx.browser_literal_urls.iter().any(|u| u == trimmed)
+                                    {
+                                        ctx.browser_literal_urls.push(trimmed.to_string());
+                                    }
+                                } else {
+                                    ctx.uses_dynamic_urls = true;
+                                }
+                            } else if member == "close" {
+                                ctx.uses_browser = true;
+                            }
+                        }
+                        "clipboard" => {
+                            if matches!(member.as_str(), "read" | "get_text") {
+                                ctx.uses_clipboard_read = true;
                             }
                         }
                         "storage" => ctx.uses_storage = true,
@@ -634,6 +712,9 @@ impl PluginScanner {
         static HTTP_CALL_RE: Lazy<Regex> = Lazy::new(|| {
             Regex::new(r#"http\.(?:get|post|inspect_link)\s*\(\s*["']([^"']+)["']"#).unwrap()
         });
+        static BROWSER_CALL_RE: Lazy<Regex> = Lazy::new(|| {
+            Regex::new(r#"browser\.open\s*\(\s*["']([^"']+)["']"#).unwrap()
+        });
         static DOMAIN_RE: Lazy<Regex> = Lazy::new(|| {
             Regex::new(
                 r#"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:com|org|net|io|dev|app|edu|gov|co|me|info|ai|xyz|gg|tv|cc|uk|jp|de|fr|ru|cn|au|ca|br|in)\b"#,
@@ -680,6 +761,37 @@ impl PluginScanner {
             report.uses_ui = true;
         }
 
+        // 3b. Read-only editor overlays detection
+        if source_code.contains("editor.add_overlay")
+            || source_code.contains("editor.remove_overlay")
+            || source_code.contains("editor.clear_overlays")
+        {
+            report.uses_editor_overlays = true;
+        }
+
+        // 3c. Linter diagnostics detection
+        if source_code.contains("linter.report_error")
+            || source_code.contains("linter.report_warning")
+            || source_code.contains("linter.add_diagnostic")
+            || source_code.contains("linter.clear_diagnostics")
+        {
+            report.uses_linter_diagnostics = true;
+        }
+
+        // 3d. Sandboxed browser detection
+        if source_code.contains("browser.open") || source_code.contains("browser.close") {
+            report.uses_browser = true;
+            report.uses_network = true;
+        }
+
+        // 3e. Clipboard read detection
+        if source_code.contains("clipboard.read")
+            || source_code.contains("clipboard.get_text")
+            || source_code.contains("editor.get_clipboard")
+        {
+            report.uses_clipboard_read = true;
+        }
+
         // 4. Network & URL / Domain detection
         if source_code.contains("http.") {
             report.uses_network = true;
@@ -696,6 +808,14 @@ impl PluginScanner {
             }
         }
         for caps in HTTP_CALL_RE.captures_iter(source_code) {
+            if let Some(m) = caps.get(1) {
+                let target = m.as_str().trim().to_string();
+                if !target.is_empty() && !candidate_urls.contains(&target) {
+                    candidate_urls.push(target);
+                }
+            }
+        }
+        for caps in BROWSER_CALL_RE.captures_iter(source_code) {
             if let Some(m) = caps.get(1) {
                 let target = m.as_str().trim().to_string();
                 if !target.is_empty() && !candidate_urls.contains(&target) {
@@ -778,9 +898,36 @@ impl PluginScanner {
         if ctx.uses_ui {
             scan_report.uses_ui = true;
         }
+        if ctx.uses_editor_overlays {
+            scan_report.uses_editor_overlays = true;
+        }
+        if ctx.uses_linter_diagnostics {
+            scan_report.uses_linter_diagnostics = true;
+        }
+        if ctx.uses_browser {
+            scan_report.uses_browser = true;
+            scan_report.uses_network = true;
+        }
+        if ctx.uses_clipboard_read {
+            scan_report.uses_clipboard_read = true;
+        }
         if ctx.uses_http_get || ctx.uses_http_post {
             scan_report.uses_network = true;
         }
+        for url_str in &ctx.browser_literal_urls {
+            if !scan_report.detected_urls.contains(url_str) {
+                scan_report.detected_urls.push(url_str.clone());
+                let analysis = analyze_url_security(url_str);
+                if !analysis.raw_host.is_empty() && !analysis.has_homograph_or_non_ascii {
+                    let host_lower = analysis.raw_host.to_lowercase();
+                    if !scan_report.detected_domains.contains(&host_lower) {
+                        scan_report.detected_domains.push(host_lower);
+                    }
+                }
+                scan_report.url_security_findings.push(analysis);
+            }
+        }
+        scan_report.detected_domains.sort();
 
         let has_url_violation = scan_report
             .url_security_findings
@@ -795,6 +942,18 @@ impl PluginScanner {
         if has_url_violation {
             risk_reasons.push(
                 "Contains non-HTTPS or deceptive Unicode/IDN links that the sandbox blocks."
+                    .to_string(),
+            );
+        }
+        if scan_report.uses_clipboard_read {
+            risk_reasons.push(
+                "Attempts to read clipboard data; Ensemble blocks OS clipboard reads and returns null unless you explicitly supply text."
+                    .to_string(),
+            );
+        }
+        if scan_report.uses_browser {
+            risk_reasons.push(
+                "Requests the sandboxed browser pane; browser access is off by default, HTTPS-only, and enforces no redirects."
                     .to_string(),
             );
         }
@@ -827,6 +986,17 @@ impl PluginScanner {
         if scan_report.uses_editor_write && !ctx.uses_work_skin_write {
             risk_reasons.push("Can modify chapter HTML or chapter titles.".to_string());
         }
+        if scan_report.uses_editor_overlays {
+            risk_reasons.push(
+                "Can display read-only highlight, badge, or callout overlays over editor prose without modifying your manuscript."
+                    .to_string(),
+            );
+        }
+        if scan_report.uses_linter_diagnostics {
+            risk_reasons.push(
+                "Can report read-only error or warning diagnostics in the linter panel.".to_string(),
+            );
+        }
         if ctx.runs_on_chapter_change {
             risk_reasons.push(
                 "Registers an @on_chapter_change hook that runs automatically when switching chapters."
@@ -840,9 +1010,13 @@ impl PluginScanner {
         let risk_level = if !syntax_valid
             || has_url_violation
             || (scan_report.uses_editor_read && ctx.uses_http_post)
+            || (scan_report.uses_clipboard_read
+                && (requests_outbound_http || scan_report.uses_browser))
         {
             "alert".to_string()
         } else if requests_outbound_http
+            || scan_report.uses_browser
+            || scan_report.uses_clipboard_read
             || scan_report.uses_editor_write
             || ctx.uses_multi_chapter_read
             || ctx.uses_work_skin_write
@@ -868,8 +1042,16 @@ impl PluginScanner {
                 || !ctx.toolbar_hooks.is_empty()
                 || !ctx.context_menu_hooks.is_empty(),
             allow_network: false,
+            allow_editor_overlays: scan_report.uses_editor_overlays,
+            allow_linter_diagnostics: scan_report.uses_linter_diagnostics,
+            allow_browser: false,
             allowed_domains,
         };
+
+        let uses_editor_overlays = scan_report.uses_editor_overlays;
+        let uses_linter_diagnostics = scan_report.uses_linter_diagnostics;
+        let uses_browser = scan_report.uses_browser;
+        let uses_clipboard_read = scan_report.uses_clipboard_read;
 
         PluginStaticSecurityAudit {
             sha256_hex,
@@ -886,6 +1068,10 @@ impl PluginScanner {
             uses_http_inspect: ctx.uses_http_inspect,
             uses_dynamic_urls: ctx.uses_dynamic_urls,
             uses_plugin_ipc: ctx.uses_plugin_ipc,
+            uses_editor_overlays,
+            uses_linter_diagnostics,
+            uses_browser,
+            uses_clipboard_read,
             runs_on_chapter_change: ctx.runs_on_chapter_change,
             runs_top_level_code: ctx.runs_top_level_code,
             toolbar_hooks: ctx.toolbar_hooks,

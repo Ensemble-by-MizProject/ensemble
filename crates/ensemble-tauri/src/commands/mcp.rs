@@ -165,6 +165,9 @@ pub fn set_mcp_enabled(
         tm.update_settings(|s| {
             s.allow_mcp_access = enabled;
             s.mcp_enabled = enabled;
+            if !enabled {
+                s.mcp_warning_acknowledged = false;
+            }
         });
         tm.settings().clone()
     };
@@ -182,7 +185,7 @@ pub fn acknowledge_mcp_warning(
     let updated_settings = {
         let mut tm = ThemeManager::instance();
         tm.update_settings(|s| {
-            s.mcp_warning_acknowledged = true;
+            s.mcp_warning_acknowledged = enable_mcp;
             s.allow_mcp_access = enable_mcp;
             s.mcp_enabled = enable_mcp;
         });
