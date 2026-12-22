@@ -5,11 +5,13 @@ import { Icon } from "../ui/Icon";
 import { ModalDialog } from "../ui/ModalDialog";
 import { SelectField, type SelectOption } from "../ui/SelectField";
 import { EmptyStateCard } from "../ui/StateCards";
+import { TagAutocompleteInput } from "../ui/TagAutocompleteInput";
 
 export interface ProjectPropertiesModalProps {
   open: boolean;
   onClose: () => void;
   metadata: ProjectMetadataDto | null;
+  autocompleteEnabled?: boolean;
   onSave: (updated: Partial<ProjectMetadataDto>) => Promise<void> | void;
 }
 
@@ -39,13 +41,6 @@ const AO3_CATEGORIES: string[] = [
   "Other",
 ];
 
-function splitCommaTags(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item, idx, arr) => item.length > 0 && arr.indexOf(item) === idx);
-}
-
 function toggleListValue(list: string[], value: string): string[] {
   return list.includes(value)
     ? list.filter((item) => item !== value)
@@ -56,6 +51,7 @@ export function ProjectPropertiesModal({
   open,
   onClose,
   metadata,
+  autocompleteEnabled = true,
   onSave,
 }: ProjectPropertiesModalProps) {
   const baseId = useId();
@@ -73,10 +69,10 @@ export function ProjectPropertiesModal({
   const [rating, setRating] = useState("Not Rated");
   const [archiveWarnings, setArchiveWarnings] = useState<string[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
-  const [fandomsText, setFandomsText] = useState("");
-  const [relationshipsText, setRelationshipsText] = useState("");
-  const [charactersText, setCharactersText] = useState("");
-  const [tagsText, setTagsText] = useState("");
+  const [fandoms, setFandoms] = useState<string[]>([]);
+  const [relationships, setRelationships] = useState<string[]>([]);
+  const [characters, setCharacters] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
   const [titleError, setTitleError] = useState("");
   const [submitError, setSubmitError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -92,10 +88,10 @@ export function ProjectPropertiesModal({
     );
     setArchiveWarnings(metadata.archiveWarnings ?? []);
     setCategories(metadata.categories ?? []);
-    setFandomsText((metadata.fandoms ?? []).join(", "));
-    setRelationshipsText((metadata.relationships ?? []).join(", "));
-    setCharactersText((metadata.characters ?? []).join(", "));
-    setTagsText((metadata.tags ?? []).join(", "));
+    setFandoms(metadata.fandoms ?? []);
+    setRelationships(metadata.relationships ?? []);
+    setCharacters(metadata.characters ?? []);
+    setTags(metadata.tags ?? []);
     setTitleError("");
     setSubmitError("");
     setSaving(false);
@@ -121,10 +117,10 @@ export function ProjectPropertiesModal({
         rating,
         archiveWarnings,
         categories,
-        fandoms: splitCommaTags(fandomsText),
-        relationships: splitCommaTags(relationshipsText),
-        characters: splitCommaTags(charactersText),
-        tags: splitCommaTags(tagsText),
+        fandoms,
+        relationships,
+        characters,
+        tags,
       });
       onClose();
     } catch (err) {
@@ -296,67 +292,53 @@ export function ProjectPropertiesModal({
           </div>
 
           <div className="modal-grid-2">
-            <div className="form-field">
-              <label htmlFor={fandomsInputId} className="form-field__label">
-                Fandoms
-              </label>
-              <input
-                id={fandomsInputId}
-                type="text"
-                className="form-input"
-                value={fandomsText}
-                onChange={(e) => setFandomsText(e.target.value)}
-                placeholder="Original Work, Fandom Name"
-              />
-              <span className="form-field__helper">Separate multiple fandoms with commas.</span>
-            </div>
+            <TagAutocompleteInput
+              id={fandomsInputId}
+              label="Fandoms"
+              kind="fandom"
+              values={fandoms}
+              onChange={setFandoms}
+              autocompleteEnabled={autocompleteEnabled}
+              placeholder="Original Work, Fandom Name"
+              hint="Press Enter or comma to add custom fandoms."
+            />
 
-            <div className="form-field">
-              <label htmlFor={relationshipsInputId} className="form-field__label">
-                Relationships
-              </label>
-              <input
-                id={relationshipsInputId}
-                type="text"
-                className="form-input"
-                value={relationshipsText}
-                onChange={(e) => setRelationshipsText(e.target.value)}
-                placeholder="Character A/Character B, Character C & Character D"
-              />
-              <span className="form-field__helper">Separate relationships with commas.</span>
-            </div>
+            <TagAutocompleteInput
+              id={relationshipsInputId}
+              label="Relationships"
+              kind="relationship"
+              values={relationships}
+              onChange={setRelationships}
+              fandomContext={fandoms}
+              autocompleteEnabled={autocompleteEnabled}
+              placeholder="Character A/Character B, Character C & Character D"
+              hint="Use / for romantic and & for platonic relationships."
+            />
           </div>
 
           <div className="modal-grid-2">
-            <div className="form-field">
-              <label htmlFor={charactersInputId} className="form-field__label">
-                Characters
-              </label>
-              <input
-                id={charactersInputId}
-                type="text"
-                className="form-input"
-                value={charactersText}
-                onChange={(e) => setCharactersText(e.target.value)}
-                placeholder="Character A, Character B"
-              />
-              <span className="form-field__helper">Separate character names with commas.</span>
-            </div>
+            <TagAutocompleteInput
+              id={charactersInputId}
+              label="Characters"
+              kind="character"
+              values={characters}
+              onChange={setCharacters}
+              fandomContext={fandoms}
+              autocompleteEnabled={autocompleteEnabled}
+              placeholder="Character A, Character B"
+              hint="Prioritizes characters from selected fandoms."
+            />
 
-            <div className="form-field">
-              <label htmlFor={tagsInputId} className="form-field__label">
-                Additional Tags
-              </label>
-              <input
-                id={tagsInputId}
-                type="text"
-                className="form-input"
-                value={tagsText}
-                onChange={(e) => setTagsText(e.target.value)}
-                placeholder="Slow Burn, Alternate Universe"
-              />
-              <span className="form-field__helper">Separate freeform tags with commas.</span>
-            </div>
+            <TagAutocompleteInput
+              id={tagsInputId}
+              label="Additional Tags"
+              kind="freeform"
+              values={tags}
+              onChange={setTags}
+              autocompleteEnabled={autocompleteEnabled}
+              placeholder="Slow Burn, Alternate Universe"
+              hint="Press Enter or comma to add freeform tags."
+            />
           </div>
         </form>
       )}

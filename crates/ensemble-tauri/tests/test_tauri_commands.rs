@@ -436,6 +436,12 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::system::get_help_topics",
         "commands::system::get_about_info",
         "commands::system::open_external_reference_url",
+        // Public wrangling records cache & AO3-style autocomplete
+        "commands::wrangling::get_wrangling_cache_status",
+        "commands::wrangling::check_wrangling_updates",
+        "commands::wrangling::sync_wrangling_cache",
+        "commands::wrangling::clear_wrangling_cache",
+        "commands::wrangling::search_wrangling_tags",
     ]
     .into_iter()
     .map(str::to_string)
@@ -633,6 +639,8 @@ fn experimental_flags_default_to_false_for_legacy_settings_json() {
     assert!(!parsed.flag_allow_http_plugins);
     assert!(parsed.flag_auto_snapshot_automation);
     assert!(!parsed.flag_cli_plugin_installer);
+    assert!(parsed.wrangling_autocomplete_enabled);
+    assert!(!parsed.flag_guided_new_project_wizard);
 }
 
 #[test]

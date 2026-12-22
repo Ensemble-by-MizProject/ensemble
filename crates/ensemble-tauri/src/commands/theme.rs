@@ -82,6 +82,10 @@ pub struct AppSettingsDto {
     pub flag_auto_snapshot_automation: bool,
     #[serde(default)]
     pub flag_cli_plugin_installer: bool,
+    #[serde(default = "default_true")]
+    pub wrangling_autocomplete_enabled: bool,
+    #[serde(default)]
+    pub flag_guided_new_project_wizard: bool,
     pub prose_font: String,
     pub code_font: String,
     pub prose_font_size: u32,
@@ -517,6 +521,8 @@ fn build_theme_state(tm: &ThemeManager) -> ThemeStateDto {
             flag_allow_http_plugins: s.flag_allow_http_plugins,
             flag_auto_snapshot_automation: s.flag_auto_snapshot_automation,
             flag_cli_plugin_installer: s.flag_cli_plugin_installer,
+            wrangling_autocomplete_enabled: s.wrangling_autocomplete_enabled,
+            flag_guided_new_project_wizard: s.flag_guided_new_project_wizard,
             prose_font: prefs.prose_font,
             code_font: prefs.code_font,
             prose_font_size: prefs.prose_font_size,
@@ -614,6 +620,8 @@ pub fn update_app_settings(
             s.flag_allow_http_plugins = settings.flag_allow_http_plugins;
             s.flag_auto_snapshot_automation = settings.flag_auto_snapshot_automation;
             s.flag_cli_plugin_installer = settings.flag_cli_plugin_installer;
+            s.wrangling_autocomplete_enabled = settings.wrangling_autocomplete_enabled;
+            s.flag_guided_new_project_wizard = settings.flag_guided_new_project_wizard;
         });
 
         (build_theme_state(&tm), tm.settings().clone())
@@ -662,6 +670,8 @@ pub fn reset_app_settings(
             s.flag_allow_http_plugins = defaults.flag_allow_http_plugins;
             s.flag_auto_snapshot_automation = defaults.flag_auto_snapshot_automation;
             s.flag_cli_plugin_installer = defaults.flag_cli_plugin_installer;
+            s.wrangling_autocomplete_enabled = defaults.wrangling_autocomplete_enabled;
+            s.flag_guided_new_project_wizard = defaults.flag_guided_new_project_wizard;
         });
 
         (build_theme_state(&tm), tm.settings().clone())

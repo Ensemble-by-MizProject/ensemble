@@ -1358,3 +1358,189 @@
   background-color: var(--color-accent-on-primary);
   color: var(--color-accent-primary);
 }
+
+/* AO3-Style Wrangling Tag Autocomplete Input */
+.tag-ac__control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 5px 8px;
+  background-color: var(--color-surface-base);
+  border: 1px solid var(--color-border-outline);
+  border-radius: var(--radius-sm);
+  cursor: text;
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+}
+
+.tag-ac__control.is-open,
+.tag-ac__control:focus-within {
+  border-color: var(--color-focus-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-focus-ring) 30%, transparent);
+}
+
+.tag-ac__control.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.tag-ac__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 6px 2px 9px;
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent-tonal-bg);
+  color: var(--color-accent-on-tonal);
+  border: 1px solid color-mix(in srgb, var(--color-accent-text) 35%, transparent);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.tag-ac__chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-ac__chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.tag-ac__chip-remove:hover {
+  background-color: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.tag-ac__chip-remove:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.tag-ac__input {
+  flex: 1 1 140px;
+  min-width: 100px;
+  height: 26px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  outline: none;
+}
+
+.tag-ac__menu {
+  position: fixed;
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  overflow-y: auto;
+  background-color: var(--color-surface-container-high);
+  border: 1px solid var(--color-border-outline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.tag-ac__option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 17px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tag-ac__option:hover,
+.tag-ac__option.is-active {
+  background-color: var(--color-accent-tonal-bg);
+  color: var(--color-accent-on-tonal);
+}
+
+.tag-ac__option.is-custom {
+  justify-content: flex-start;
+  border-top: 1px solid var(--color-border-subtle);
+  margin-top: 2px;
+  padding-top: 8px;
+  color: var(--color-accent-text);
+  font-weight: 600;
+}
+
+.tag-ac__option-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.tag-ac__option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-ac__match {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.tag-ac__option-alias {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.tag-ac__option.is-active .tag-ac__option-alias {
+  color: var(--color-accent-on-tonal);
+  opacity: 0.85;
+}
+
+.tag-ac__fandom-pill {
+  flex-shrink: 0;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background-color: var(--color-surface-base);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.tag-ac__fandom-pill.is-matched {
+  border-color: var(--color-accent-text);
+  color: var(--color-accent-text);
+}
+
+.tag-ac__empty {
+  padding: 10px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  text-align: center;
+}

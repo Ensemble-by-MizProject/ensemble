@@ -5,6 +5,7 @@ pub mod session;
 pub mod skill_fetcher;
 pub mod types;
 pub mod updater;
+pub mod wrangling;
 
 pub use client::{Ao3AuthServer, Ao3Client};
 pub use marketplace_comments::{

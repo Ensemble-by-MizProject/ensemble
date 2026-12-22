@@ -79,6 +79,10 @@ pub struct AppSettings {
     pub flag_auto_snapshot_automation: bool,
     #[serde(default)]
     pub flag_cli_plugin_installer: bool,
+    #[serde(default = "default_true")]
+    pub wrangling_autocomplete_enabled: bool,
+    #[serde(default)]
+    pub flag_guided_new_project_wizard: bool,
 }
 
 fn default_true() -> bool {
@@ -115,6 +119,8 @@ impl Default for AppSettings {
             flag_allow_http_plugins: false,
             flag_auto_snapshot_automation: true,
             flag_cli_plugin_installer: false,
+            wrangling_autocomplete_enabled: true,
+            flag_guided_new_project_wizard: false,
         }
     }
 }

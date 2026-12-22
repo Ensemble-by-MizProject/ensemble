@@ -101,12 +101,14 @@ pub struct AppState {
     pub deleted_chapters_undo: Arc<Mutex<Vec<DeletedChapterEntry>>>,
     pub approved_paths: Arc<Mutex<ApprovedPathStore>>,
     pub staged_remote_skills: Arc<Mutex<Option<StagedRemoteSkillInspection>>>,
+    pub wrangling_index: Arc<Mutex<ensemble_net::wrangling::LoadedWranglingIndex>>,
 }
 
 impl AppState {
     pub fn new(handler: Arc<McpHandler>, mcp_server: Arc<McpServer>, mcp_port: u16) -> Self {
         let mut plugin_manager = PluginManager::new();
         plugin_manager.initialize_and_load_all();
+        let wrangling_index = ensemble_net::wrangling::WranglingCacheStore::open_default().load_index();
 
         Self {
             handler,
@@ -122,6 +124,7 @@ impl AppState {
             deleted_chapters_undo: Arc::new(Mutex::new(Vec::new())),
             approved_paths: Arc::new(Mutex::new(ApprovedPathStore::default())),
             staged_remote_skills: Arc::new(Mutex::new(None)),
+            wrangling_index: Arc::new(Mutex::new(wrangling_index)),
         }
     }
 

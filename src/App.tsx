@@ -43,6 +43,7 @@ import { SkillsScreen, type SkillsScreenTab } from "./screens/SkillsScreen";
 import { MarketplaceScreen, type MarketplaceTab } from "./screens/MarketplaceScreen";
 import { LoreScreen } from "./screens/LoreScreen";
 import { ProjectPropertiesModal } from "./components/modals/ProjectPropertiesModal";
+import { NewProjectWizardModal } from "./components/modals/NewProjectWizardModal";
 import { SnapshotsModal } from "./components/modals/SnapshotsModal";
 import { TaskManagerModal } from "./components/modals/TaskManagerModal";
 import { ImageEmbedModal } from "./components/modals/ImageEmbedModal";
@@ -75,6 +76,7 @@ type PendingUnsavedAction =
   | { kind: "open-recent"; path: string };
 type ActiveModal =
   | "none"
+  | "new-project-wizard"
   | "properties"
   | "snapshots"
   | "task-manager"
@@ -151,6 +153,8 @@ const DEFAULT_THEME_STATE: ThemeStateDto = {
     flagAllowHttpPlugins: false,
     flagAutoSnapshotAutomation: true,
     flagCliPluginInstaller: false,
+    wranglingAutocompleteEnabled: true,
+    flagGuidedNewProjectWizard: false,
     proseFont: "Literata",
     codeFont: "IBM Plex Mono",
     proseFontSize: 16,
@@ -794,6 +798,10 @@ export function App() {
             return;
           }
           case "new-project": {
+            if (themeState.settings.flagGuidedNewProjectWizard) {
+              setActiveModal("new-project-wizard");
+              return;
+            }
             const ws = await api.createNewProject();
             applyWorkspace(ws, true);
             showToast("Created new project", "success");
@@ -2007,10 +2015,26 @@ export function App() {
       />
 
       {/* Modals */}
+      <NewProjectWizardModal
+        open={activeModal === "new-project-wizard"}
+        onClose={() => setActiveModal("none")}
+        autocompleteEnabled={themeState.settings.wranglingAutocompleteEnabled}
+        onCreate={async ({ metadata, firstChapterTitle }) => {
+          await api.createNewProject();
+          let ws = await api.updateProjectMetadata(metadata);
+          if (firstChapterTitle && firstChapterTitle !== "Chapter 1") {
+            ws = await api.renameChapter(0, firstChapterTitle);
+          }
+          applyWorkspace(ws, true);
+          showToast(`Created ${metadata.title || "new project"}`, "success");
+        }}
+      />
+
       <ProjectPropertiesModal
         open={activeModal === "properties"}
         onClose={() => setActiveModal("none")}
         metadata={workspace.metadata}
+        autocompleteEnabled={themeState.settings.wranglingAutocompleteEnabled}
         onSave={async (updated: Partial<ProjectMetadataDto>) => {
           const ws = await api.updateProjectMetadata(updated);
           applyWorkspace(ws, false);

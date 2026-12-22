@@ -145,6 +145,8 @@ export interface AppSettingsDto {
   flagAllowHttpPlugins: boolean;
   flagAutoSnapshotAutomation: boolean;
   flagCliPluginInstaller: boolean;
+  wranglingAutocompleteEnabled: boolean;
+  flagGuidedNewProjectWizard: boolean;
   proseFont: string;
   codeFont: string;
   proseFontSize: number;
@@ -928,4 +930,35 @@ export interface AboutInfoDto {
   description: string;
   repository: string;
   mcpPort: number;
+}
+
+export type WranglingTagKind = "fandom" | "character" | "relationship" | "freeform";
+
+export interface WranglingTotalsDto {
+  fandoms: number;
+  characters: number;
+  relationships: number;
+  freeforms: number;
+}
+
+export interface WranglingCacheStatusDto {
+  source: "release-cache" | "bundled-starter" | string;
+  installedTag: string | null;
+  latestAvailableTag: string | null;
+  updateAvailable: boolean;
+  lastCheckedAt: string | null;
+  lastSyncedAt: string | null;
+  cacheBytes: number;
+  shardCount: number;
+  totals: WranglingTotalsDto;
+  issueRequestUrl: string;
+  repository: string;
+}
+
+export interface WranglingSuggestionDto {
+  name: string;
+  kind: WranglingTagKind;
+  fandoms: string[];
+  matchedAlias: string | null;
+  fandomMatched: boolean;
 }

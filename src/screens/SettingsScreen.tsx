@@ -3,6 +3,7 @@ import { api } from "../lib/tauri";
 import { InsecureHttpWarningModal } from "../components/modals/InsecureHttpWarningModal";
 import { Button } from "../components/ui/Button";
 import { Icon } from "../components/ui/Icon";
+import { M3LoadingIndicator } from "../components/ui/M3LoadingIndicator";
 import { SelectField, type SelectOption } from "../components/ui/SelectField";
 import { EmptyStateCard } from "../components/ui/StateCards";
 import { SwitchControl } from "../components/ui/SwitchControl";
@@ -14,6 +15,7 @@ import type {
   McpStatusDto,
   McpTestResultDto,
   ThemeStateDto,
+  WranglingCacheStatusDto,
 } from "../types/ipc";
 
 export interface SettingsScreenProps {
@@ -45,6 +47,7 @@ export type SettingsCategoryId =
   | "preview"
   | "mcp"
   | "plugins"
+  | "wrangling"
   | "shortcuts"
   | "flags";
 
@@ -85,6 +88,12 @@ const CATEGORIES: CategoryMeta[] = [
     label: "Plugins & Security",
     icon: "shield",
     keywords: "plugins sandbox er forbid unsafe code domain quarantine memory cap api access marketplace",
+  },
+  {
+    id: "wrangling",
+    label: "Wrangling",
+    icon: "local_offer",
+    keywords: "wrangling fandom character ship relationship tag autocomplete cache index json release github request",
   },
   {
     id: "shortcuts",
@@ -279,6 +288,9 @@ export function SettingsScreen({
   const [testingMcp, setTestingMcp] = useState(false);
   const [mcpTestResult, setMcpTestResult] = useState<McpTestResultDto | null>(null);
   const [mcpTestError, setMcpTestError] = useState<string | null>(null);
+  const [wranglingStatus, setWranglingStatus] = useState<WranglingCacheStatusDto | null>(null);
+  const [wranglingBusy, setWranglingBusy] = useState<"check" | "sync" | "clear" | null>(null);
+  const [wranglingMsg, setWranglingMsg] = useState<{ tone: "info" | "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     setActiveCategory(initialCategory);
@@ -299,6 +311,99 @@ export function SettingsScreen({
       cancelled = true;
     };
   }, [activeCategory, themeState.settings.experimentalFlagsAcknowledged]);
+
+  useEffect(() => {
+    if (activeCategory !== "wrangling" && searchQuery.trim().length === 0) return;
+    let cancelled = false;
+    void api
+      .getWranglingCacheStatus()
+      .then((status) => {
+        if (!cancelled) setWranglingStatus(status);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setWranglingMsg({
+            tone: "error",
+            text: err instanceof Error ? err.message : String(err),
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCategory, searchQuery]);
+
+  const handleWranglingCheck = async () => {
+    setWranglingBusy("check");
+    setWranglingMsg(null);
+    try {
+      const status = await api.checkWranglingUpdates();
+      setWranglingStatus(status);
+      if (status.updateAvailable && status.latestAvailableTag) {
+        setWranglingMsg({
+          tone: "info",
+          text: `Approved JSON release ${status.latestAvailableTag} is available.`,
+        });
+      } else if (status.latestAvailableTag) {
+        setWranglingMsg({
+          tone: "success",
+          text: `Up to date with approved release ${status.latestAvailableTag}.`,
+        });
+      } else {
+        setWranglingMsg({
+          tone: "info",
+          text: "Checked wrangling release index. Using built-in starter dataset.",
+        });
+      }
+    } catch (err) {
+      setWranglingMsg({
+        tone: "error",
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setWranglingBusy(null);
+    }
+  };
+
+  const handleWranglingSync = async () => {
+    setWranglingBusy("sync");
+    setWranglingMsg(null);
+    try {
+      const status = await api.syncWranglingCache();
+      setWranglingStatus(status);
+      setWranglingMsg({
+        tone: "success",
+        text: `Cached verified JSON release ${status.installedTag ?? "latest"} (${status.shardCount} shards).`,
+      });
+    } catch (err) {
+      setWranglingMsg({
+        tone: "error",
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setWranglingBusy(null);
+    }
+  };
+
+  const handleWranglingClear = async () => {
+    setWranglingBusy("clear");
+    setWranglingMsg(null);
+    try {
+      const status = await api.clearWranglingCache();
+      setWranglingStatus(status);
+      setWranglingMsg({
+        tone: "info",
+        text: "Cleared local wrangling cache. Reverted to built-in starter index.",
+      });
+    } catch (err) {
+      setWranglingMsg({
+        tone: "error",
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setWranglingBusy(null);
+    }
+  };
 
   const handleRunMcpTest = async () => {
     setTestingMcp(true);
@@ -410,6 +515,13 @@ export function SettingsScreen({
       )
     : activeCategory === "plugins";
 
+  const showWrangling = isSearching
+    ? matchesFilter(
+        normalizedQuery,
+        "wrangling fandom character ship relationship tag autocomplete cache index json release github request",
+      )
+    : activeCategory === "wrangling";
+
   const filteredShortcuts = useMemo(() => {
     if (!isSearching) return KEYBOARD_SHORTCUTS;
     return KEYBOARD_SHORTCUTS.filter((item) =>
@@ -448,6 +560,7 @@ export function SettingsScreen({
     showPreviewSkins ||
     showMcpServer ||
     showPluginsSecurity ||
+    showWrangling ||
     showShortcuts ||
     showFlags;
 
@@ -1159,6 +1272,170 @@ export function SettingsScreen({
               </section>
             )}
 
+            {showWrangling && (
+              <section className="settings-card" aria-labelledby="settings-heading-wrangling">
+                <div className="settings-card__header">
+                  <div>
+                    <h2 id="settings-heading-wrangling" className="settings-card__title">
+                      Wrangling &amp; Tag Autocomplete
+                    </h2>
+                    <p className="settings-card__subtitle">
+                      Manage the local JSON-only wrangling cache used for AO3-style fandom, character,
+                      relationship, and tag suggestions.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="settings-switch-list">
+                  <SwitchControl
+                    label="Enable AO3-Style Tag Autocomplete"
+                    description="Suggest canonical fandoms, characters, relationships, and additional tags while typing in Project Properties and the New Project Wizard."
+                    checked={themeState.settings.wranglingAutocompleteEnabled}
+                    onChange={(checked) => updateSetting("wranglingAutocompleteEnabled", checked)}
+                  />
+                </div>
+
+                <div className="settings-security-well" role="note">
+                  <Icon name="verified_user" size={18} className="settings-security-well__icon" />
+                  <div className="settings-security-well__body">
+                    <div className="settings-security-well__title">
+                      Strict JSON-Only Tag-Based Release Policy
+                    </div>
+                    <p className="settings-security-well__desc">
+                      Updates are fetched exclusively from approved SemVer GitHub Releases (never
+                      mutable branches). Every shard must be valid UTF-8 <code>.json</code> verified
+                      by SHA-256; all other file types are blocked.
+                    </p>
+                  </div>
+                </div>
+
+                {wranglingStatus && (
+                  <div className="security-summary-stats" aria-label="Cached wrangling entry counts">
+                    <div className="security-summary-stat">
+                      <span className="security-summary-stat__value">
+                        {wranglingStatus.totals.fandoms}
+                      </span>
+                      <span className="security-summary-stat__label">Fandoms</span>
+                    </div>
+                    <div className="security-summary-stat">
+                      <span className="security-summary-stat__value">
+                        {wranglingStatus.totals.characters}
+                      </span>
+                      <span className="security-summary-stat__label">Characters</span>
+                    </div>
+                    <div className="security-summary-stat">
+                      <span className="security-summary-stat__value">
+                        {wranglingStatus.totals.relationships}
+                      </span>
+                      <span className="security-summary-stat__label">Ships</span>
+                    </div>
+                    <div className="security-summary-stat">
+                      <span className="security-summary-stat__value">
+                        {wranglingStatus.totals.freeforms}
+                      </span>
+                      <span className="security-summary-stat__label">Tags</span>
+                    </div>
+                  </div>
+                )}
+
+                {wranglingStatus && (
+                  <p className="settings-card__subtitle">
+                    Active source:{" "}
+                    <strong>
+                      {wranglingStatus.source === "release-cache"
+                        ? `Release Cache (${wranglingStatus.installedTag ?? "unknown"})`
+                        : "Built-in Starter Index"}
+                    </strong>
+                    {wranglingStatus.latestAvailableTag
+                      ? ` · Latest release: ${wranglingStatus.latestAvailableTag}`
+                      : ""}
+                    {wranglingStatus.cacheBytes > 0
+                      ? ` · Cache size: ${(wranglingStatus.cacheBytes / 1024).toFixed(1)} KB`
+                      : ""}
+                    {wranglingStatus.lastCheckedAt
+                      ? ` · Checked ${new Date(wranglingStatus.lastCheckedAt).toLocaleString()}`
+                      : ""}
+                  </p>
+                )}
+
+                {wranglingBusy && (
+                  <div className="settings-inline-loading" role="status">
+                    <M3LoadingIndicator size="compact" label="Updating wrangling index" />
+                    <span>
+                      {wranglingBusy === "check"
+                        ? "Checking SemVer GitHub Releases..."
+                        : wranglingBusy === "sync"
+                          ? "Downloading and verifying JSON shards..."
+                          : "Clearing local wrangling cache..."}
+                    </span>
+                  </div>
+                )}
+
+                {wranglingMsg && (
+                  <div
+                    className={`modal-alert ${wranglingMsg.tone === "error" ? "is-error" : ""}`}
+                    role={wranglingMsg.tone === "error" ? "alert" : "status"}
+                  >
+                    <Icon
+                      name={
+                        wranglingMsg.tone === "error"
+                          ? "error"
+                          : wranglingMsg.tone === "success"
+                            ? "check_circle"
+                            : "info"
+                      }
+                      size={18}
+                    />
+                    <span>{wranglingMsg.text}</span>
+                  </div>
+                )}
+
+                <div className="settings-actions-row">
+                  <Button
+                    variant="outlined"
+                    icon="refresh"
+                    disabled={wranglingBusy !== null}
+                    onClick={() => void handleWranglingCheck()}
+                  >
+                    Check for Updates
+                  </Button>
+                  <Button
+                    variant="primary"
+                    icon="download"
+                    disabled={wranglingBusy !== null}
+                    onClick={() => void handleWranglingSync()}
+                  >
+                    Download / Update Cache
+                  </Button>
+                  <Button
+                    variant="text"
+                    icon="delete_sweep"
+                    disabled={
+                      wranglingBusy !== null || wranglingStatus?.source !== "release-cache"
+                    }
+                    onClick={() => void handleWranglingClear()}
+                  >
+                    Clear Local Cache
+                  </Button>
+                </div>
+
+                <div className="settings-actions-row">
+                  <Button
+                    variant="outlined"
+                    icon="open_in_new"
+                    onClick={() =>
+                      void api.openExternalReferenceUrl(
+                        wranglingStatus?.issueRequestUrl ??
+                          "https://github.com/Ensemble-by-MizProject/ensemble-public-wrangling-records/issues/new/choose",
+                      )
+                    }
+                  >
+                    Request Fandom or Character on GitHub
+                  </Button>
+                </div>
+              </section>
+            )}
+
             {showFlags && (
               <section className="settings-card" aria-labelledby="settings-heading-flags">
                 <div className="settings-card__header">
@@ -1277,6 +1554,12 @@ export function SettingsScreen({
                         checked={themeState.settings.flagCliPluginInstaller}
                         onChange={(checked) => updateSetting("flagCliPluginInstaller", checked)}
                       />
+                      <SwitchControl
+                        label="Guided New Project Wizard"
+                        description="Use a step-by-step Material 3 Expressive setup wizard (rating, warnings, fandoms, characters, relationships, and tags) when creating a new project."
+                        checked={themeState.settings.flagGuidedNewProjectWizard}
+                        onChange={(checked) => updateSetting("flagGuidedNewProjectWizard", checked)}
+                      />
                     </div>
 
                     <div className="flags-http-section" role="region" aria-labelledby="flags-http-heading">
@@ -1325,6 +1608,7 @@ export function SettingsScreen({
                             flagAllowHttpPlugins: false,
                             flagAutoSnapshotAutomation: true,
                             flagCliPluginInstaller: false,
+                            flagGuidedNewProjectWizard: false,
                           })
                         }
                       >
@@ -1348,6 +1632,7 @@ export function SettingsScreen({
                             flagAllowHttpPlugins: false,
                             flagAutoSnapshotAutomation: true,
                             flagCliPluginInstaller: false,
+                            flagGuidedNewProjectWizard: false,
                           });
                         }}
                       >

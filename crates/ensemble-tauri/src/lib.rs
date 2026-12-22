@@ -390,6 +390,11 @@ pub fn run() {
             commands::system::get_help_topics,
             commands::system::get_about_info,
             commands::system::open_external_reference_url,
+            commands::wrangling::get_wrangling_cache_status,
+            commands::wrangling::check_wrangling_updates,
+            commands::wrangling::sync_wrangling_cache,
+            commands::wrangling::clear_wrangling_cache,
+            commands::wrangling::search_wrangling_tags,
         ])
         .run(tauri::generate_context!());
 

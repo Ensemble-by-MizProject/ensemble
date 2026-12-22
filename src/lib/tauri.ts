@@ -6,6 +6,9 @@ import {
 } from "@tauri-apps/plugin-clipboard-manager";
 import type {
   AboutInfoDto,
+  WranglingCacheStatusDto,
+  WranglingSuggestionDto,
+  WranglingTagKind,
   AccountSkillSyncResultDto,
   AgentActivityDto,
   Ao3AuthStatusDto,
@@ -162,6 +165,8 @@ const browserFallbackState: {
     flagAllowHttpPlugins: false,
     flagAutoSnapshotAutomation: true,
     flagCliPluginInstaller: false,
+    wranglingAutocompleteEnabled: true,
+    flagGuidedNewProjectWizard: false,
     proseFont: "Literata",
     codeFont: "IBM Plex Mono",
     proseFontSize: 16,
@@ -229,6 +234,8 @@ const browserFallbackState: {
       flagAllowHttpPlugins: false,
       flagAutoSnapshotAutomation: true,
       flagCliPluginInstaller: false,
+      wranglingAutocompleteEnabled: true,
+      flagGuidedNewProjectWizard: false,
       proseFont: "Literata",
       codeFont: "IBM Plex Mono",
       proseFontSize: 16,
@@ -2691,5 +2698,133 @@ export const api = {
       return listen<MizProjectAccountStatusDto>("account-status-changed", (e) => cb(e.payload));
     }
     return () => {};
+  },
+
+  async getWranglingCacheStatus(): Promise<WranglingCacheStatusDto> {
+    if (isTauriRuntime()) return invoke("get_wrangling_cache_status");
+    const starter = (await import("../../crates/ensemble-net/resources/wrangling_starter.json")).default;
+    return {
+      source: "bundled-starter",
+      installedTag: null,
+      latestAvailableTag: null,
+      updateAvailable: false,
+      lastCheckedAt: null,
+      lastSyncedAt: null,
+      cacheBytes: 0,
+      shardCount: 0,
+      totals: {
+        fandoms: starter.fandoms.length,
+        characters: starter.characters.length,
+        relationships: starter.relationships.length,
+        freeforms: starter.freeforms.length,
+      },
+      issueRequestUrl:
+        "https://github.com/Ensemble-by-MizProject/ensemble-public-wrangling-records/issues/new/choose",
+      repository: "Ensemble-by-MizProject/ensemble-public-wrangling-records",
+    };
+  },
+
+  async checkWranglingUpdates(): Promise<WranglingCacheStatusDto> {
+    if (isTauriRuntime()) return invoke("check_wrangling_updates");
+    const status = await api.getWranglingCacheStatus();
+    return {
+      ...status,
+      lastCheckedAt: new Date().toISOString(),
+    };
+  },
+
+  async syncWranglingCache(): Promise<WranglingCacheStatusDto> {
+    if (isTauriRuntime()) return invoke("sync_wrangling_cache");
+    throw new Error("Downloading wrangling release caches requires the Ensemble desktop app.");
+  },
+
+  async clearWranglingCache(): Promise<WranglingCacheStatusDto> {
+    if (isTauriRuntime()) return invoke("clear_wrangling_cache");
+    return api.getWranglingCacheStatus();
+  },
+
+  async searchWranglingTags(
+    kind: WranglingTagKind,
+    query: string,
+    fandoms?: string[],
+    limit = 15,
+  ): Promise<WranglingSuggestionDto[]> {
+    if (isTauriRuntime()) {
+      return invoke("search_wrangling_tags", {
+        kind,
+        query,
+        fandoms: fandoms ?? [],
+        limit,
+      });
+    }
+    const starter = (await import("../../crates/ensemble-net/resources/wrangling_starter.json")).default;
+    const pool =
+      kind === "fandom"
+        ? starter.fandoms
+        : kind === "character"
+          ? starter.characters
+          : kind === "relationship"
+            ? starter.relationships
+            : starter.freeforms;
+    const q = query.trim().toLowerCase();
+    const ctx = (fandoms ?? []).map((f) => f.trim().toLowerCase()).filter(Boolean);
+    const boostFandom = ctx.length > 0 && (kind === "character" || kind === "relationship");
+
+    const scored: { score: number; idx: number; item: WranglingSuggestionDto }[] = [];
+    pool.forEach((entry, idx) => {
+      const nameLower = entry.name.toLowerCase();
+      const fandomMatched =
+        boostFandom && entry.fandoms.some((f) => ctx.includes(f.trim().toLowerCase()));
+      if (!q) {
+        if (boostFandom && !fandomMatched) return;
+        scored.push({
+          score: fandomMatched ? 0 : 10,
+          idx,
+          item: {
+            name: entry.name,
+            kind,
+            fandoms: entry.fandoms,
+            matchedAlias: null,
+            fandomMatched,
+          },
+        });
+        return;
+      }
+      let matchedAlias: string | null = null;
+      let textScore: number | null = null;
+      if (nameLower === q) textScore = 0;
+      else if (nameLower.startsWith(q)) textScore = 10;
+      else if (nameLower.split(/[^a-z0-9]+/i).some((w) => w.startsWith(q))) textScore = 20;
+      else {
+        const prefixAlias = entry.aliases.find((a) => a.toLowerCase().startsWith(q));
+        if (prefixAlias) {
+          matchedAlias = prefixAlias;
+          textScore = 30;
+        } else if (nameLower.includes(q)) {
+          textScore = 40;
+        } else {
+          const subAlias = entry.aliases.find((a) => a.toLowerCase().includes(q));
+          if (subAlias) {
+            matchedAlias = subAlias;
+            textScore = 50;
+          }
+        }
+      }
+      if (textScore !== null) {
+        scored.push({
+          score: (fandomMatched ? -100 : 0) + textScore,
+          idx,
+          item: {
+            name: entry.name,
+            kind,
+            fandoms: entry.fandoms,
+            matchedAlias,
+            fandomMatched,
+          },
+        });
+      }
+    });
+    scored.sort((a, b) => a.score - b.score || a.idx - b.idx);
+    return scored.slice(0, Math.min(40, Math.max(1, limit))).map((s) => s.item);
   },
 };
