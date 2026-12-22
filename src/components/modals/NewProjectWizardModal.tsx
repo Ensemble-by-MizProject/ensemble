@@ -49,6 +49,21 @@ function toggleValue(list: string[], value: string): string[] {
     : [...list, value];
 }
 
+function toggleWarning(list: string[], value: string): string[] {
+  if (list.includes(value)) {
+    return list.filter((item) => item !== value);
+  }
+  const CNTUAW = "Creator Chose Not To Use Archive Warnings";
+  const NAWA = "No Archive Warnings Apply";
+  let next = [...list, value];
+  if (value === NAWA) {
+    next = next.filter((item) => item !== CNTUAW);
+  } else if (value === CNTUAW) {
+    next = next.filter((item) => item !== NAWA);
+  }
+  return next;
+}
+
 export function NewProjectWizardModal({
   open,
   onClose,
@@ -303,7 +318,7 @@ export function NewProjectWizardModal({
                         type="button"
                         aria-pressed={selected}
                         className={`wizard-toggle-chip${selected ? " is-selected" : ""}`}
-                        onClick={() => setArchiveWarnings((prev) => toggleValue(prev, warn))}
+                        onClick={() => setArchiveWarnings((prev) => toggleWarning(prev, warn))}
                       >
                         {selected && <Icon name="check" size={14} />}
                         <span>{warn}</span>

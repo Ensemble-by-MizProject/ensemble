@@ -153,15 +153,17 @@ export function TagAutocompleteInput({
     return () => document.removeEventListener("mousedown", onMouseDown);
   }, [open]);
 
-  const addTag = (raw: string) => {
+  const addTag = (raw: string, refocus = true) => {
     const clean = raw.trim();
     if (!clean) return;
-    if (!values.some((v) => v.toLowerCase() === clean.toLowerCase())) {
+    if (!values.some((v) => v.trim().toLowerCase() === clean.toLowerCase())) {
       onChange([...values, clean]);
     }
     setQuery("");
     setActiveIndex(0);
-    inputRef.current?.focus();
+    if (refocus) {
+      inputRef.current?.focus();
+    }
   };
 
   const removeTag = (target: string) => {
@@ -170,14 +172,24 @@ export function TagAutocompleteInput({
   };
 
   const trimmedQuery = query.trim();
-  const hasExactMatch =
+  const alreadySelected =
     trimmedQuery.length > 0 &&
-    (suggestions.some((s) => s.name.toLowerCase() === trimmedQuery.toLowerCase()) ||
-      values.some((v) => v.toLowerCase() === trimmedQuery.toLowerCase()));
-  const showAddCustomOption = trimmedQuery.length > 0 && !hasExactMatch;
+    values.some((v) => v.trim().toLowerCase() === trimmedQuery.toLowerCase());
+  const exactSuggestionMatch =
+    trimmedQuery.length > 0 &&
+    suggestions.some((s) => s.name.toLowerCase() === trimmedQuery.toLowerCase());
+  const showAddCustomOption =
+    trimmedQuery.length > 0 && !alreadySelected && !exactSuggestionMatch;
   const totalOptions = suggestions.length + (showAddCustomOption ? 1 : 0);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    const isPlainComma =
+      (event.key === "," || event.code === "Comma") &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey;
+
     if (event.key === "ArrowDown") {
       if (!open && autocompleteEnabled) {
         setOpen(true);
@@ -192,17 +204,29 @@ export function TagAutocompleteInput({
         event.preventDefault();
         setActiveIndex((prev) => (prev - 1 + totalOptions) % totalOptions);
       }
-    } else if (event.key === "Enter" || event.key === ",") {
-      if (event.key === "," && !trimmedQuery) {
-        event.preventDefault();
-        return;
+    } else if (isPlainComma) {
+      event.preventDefault();
+      if (!trimmedQuery) return;
+      if (alreadySelected) {
+        setQuery("");
+        setActiveIndex(0);
+      } else {
+        addTag(trimmedQuery);
       }
-      if (open && suggestions.length > 0 && activeIndex < suggestions.length && event.key === "Enter") {
+    } else if (event.key === "Enter") {
+      if (trimmedQuery) {
+        event.preventDefault();
+        if (open && suggestions.length > 0 && activeIndex < suggestions.length) {
+          addTag(suggestions[activeIndex].name);
+        } else if (alreadySelected) {
+          setQuery("");
+          setActiveIndex(0);
+        } else {
+          addTag(trimmedQuery);
+        }
+      } else if (open && suggestions.length > 0 && activeIndex < suggestions.length) {
         event.preventDefault();
         addTag(suggestions[activeIndex].name);
-      } else if (trimmedQuery) {
-        event.preventDefault();
-        addTag(trimmedQuery);
       }
     } else if (event.key === "Backspace" && !query && values.length > 0) {
       onChange(values.slice(0, -1));
@@ -239,7 +263,7 @@ export function TagAutocompleteInput({
   };
 
   const portalMenu =
-    open && autocompleteEnabled && coords && (totalOptions > 0 || loading)
+    open && autocompleteEnabled && coords && (totalOptions > 0 || loading || alreadySelected)
       ? createPortal(
           <div
             ref={menuRef}
@@ -255,12 +279,15 @@ export function TagAutocompleteInput({
               maxHeight: coords.maxHeight,
             }}
           >
-            {loading && suggestions.length === 0 ? (
+            {loading && suggestions.length === 0 && !alreadySelected ? (
               <div className="tag-ac__empty">Searching wrangling index...</div>
             ) : (
               <>
                 {suggestions.map((item, idx) => {
                   const isActive = idx === activeIndex;
+                  const isExact =
+                    trimmedQuery.length > 0 &&
+                    item.name.toLowerCase() === trimmedQuery.toLowerCase();
                   return (
                     <button
                       key={`${item.kind}-${item.name}`}
@@ -284,16 +311,27 @@ export function TagAutocompleteInput({
                           </span>
                         )}
                       </span>
-                      {item.fandoms.length > 0 && (
-                        <span
-                          className={`tag-ac__fandom-pill${item.fandomMatched ? " is-matched" : ""}`}
-                        >
-                          {item.fandoms[0]}
-                        </span>
-                      )}
+                      <span className="tag-ac__option-badges">
+                        {item.fandoms.length > 0 && (
+                          <span
+                            className={`tag-ac__fandom-pill${item.fandomMatched ? " is-matched" : ""}`}
+                          >
+                            {item.fandoms[0]}
+                          </span>
+                        )}
+                        {isExact && (
+                          <span className="tag-ac__add-badge">+ Add</span>
+                        )}
+                      </span>
                     </button>
                   );
                 })}
+                {alreadySelected && (
+                  <div className="tag-ac__already-added" role="status">
+                    <Icon name="check_circle" size={16} />
+                    <span>Already added: {trimmedQuery}</span>
+                  </div>
+                )}
                 {showAddCustomOption && (
                   <button
                     type="button"
@@ -360,9 +398,33 @@ export function TagAutocompleteInput({
           onFocus={() => {
             if (autocompleteEnabled) setOpen(true);
           }}
+          onBlur={(e) => {
+            const next = e.relatedTarget as Node | null;
+            if (next && (menuRef.current?.contains(next) || containerRef.current?.contains(next))) {
+              return;
+            }
+            if (trimmedQuery && !alreadySelected) {
+              addTag(trimmedQuery, false);
+            }
+            setOpen(false);
+          }}
           onChange={(e) => handleInputChange(e.target.value)}
           onKeyDown={handleKeyDown}
         />
+        {trimmedQuery.length > 0 && !alreadySelected && !disabled && (
+          <button
+            type="button"
+            className="tag-ac__inline-add"
+            aria-label={`Add ${trimmedQuery}`}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              addTag(trimmedQuery);
+            }}
+          >
+            <Icon name="add" size={14} />
+            <span>Add</span>
+          </button>
+        )}
       </div>
       {hint && (
         <span id={hintId} className="form-field__hint">

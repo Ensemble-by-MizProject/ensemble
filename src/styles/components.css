@@ -1544,3 +1544,61 @@
   color: var(--color-text-secondary);
   text-align: center;
 }
+
+.tag-ac__inline-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 9px;
+  margin-left: auto;
+  border: 1px solid color-mix(in srgb, var(--color-accent-text) 45%, transparent);
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent-tonal-bg);
+  color: var(--color-accent-on-tonal);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tag-ac__inline-add:hover {
+  background-color: var(--color-accent-primary);
+  border-color: var(--color-accent-primary);
+  color: var(--color-accent-on-primary);
+}
+
+.tag-ac__inline-add:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.tag-ac__option-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tag-ac__add-badge {
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent-primary);
+  color: var(--color-accent-on-primary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.tag-ac__already-added {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
