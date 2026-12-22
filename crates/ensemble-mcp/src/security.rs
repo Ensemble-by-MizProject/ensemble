@@ -30,6 +30,10 @@ pub enum McpAccessMode {
     ReadOnly,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpSecurityConfig {
@@ -38,6 +42,8 @@ pub struct McpSecurityConfig {
     pub allow_disk_reload: bool,
     pub require_chapter_revision: bool,
     pub http_enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_snapshot_on_write: bool,
 }
 
 impl Default for McpSecurityConfig {
@@ -48,6 +54,7 @@ impl Default for McpSecurityConfig {
             allow_disk_reload: false,
             require_chapter_revision: false,
             http_enabled: false,
+            auto_snapshot_on_write: true,
         }
     }
 }

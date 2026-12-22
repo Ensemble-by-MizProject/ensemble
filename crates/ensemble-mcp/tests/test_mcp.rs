@@ -961,7 +961,7 @@ fn test_installer_unified_key_and_harness_detection() {
     fs::create_dir_all(home.join(".gemini/antigravity/skills")).expect("ag dir");
     fs::create_dir_all(home.join(".agents")).expect("agents dir");
 
-    assert_eq!(BUNDLED_SKILLS.len(), 12);
+    assert_eq!(BUNDLED_SKILLS.len(), 13);
     for skill in BUNDLED_SKILLS {
         assert!(
             skill.markdown.starts_with("---\n") || skill.markdown.starts_with("---\r\n")
@@ -975,6 +975,7 @@ fn test_installer_unified_key_and_harness_detection() {
                 | "ensemble-original-worldbuilding"
                 | "ensemble-mature-gore"
                 | "ensemble-mature-relationships"
+                | "ensemble-lore-graph"
         ) {
             assert!(
                 !skill.markdown.contains('—'),
@@ -2002,7 +2003,7 @@ fn test_agentic_filename_echoes_cleaned_path_and_approval_emits_progress() {
 
 #[test]
 fn test_all_bundled_skills_pass_security_validation_and_include_rule_of_thumb() {
-    assert_eq!(BUNDLED_SKILLS.len(), 12);
+    assert_eq!(BUNDLED_SKILLS.len(), 13);
     for skill in BUNDLED_SKILLS {
         let report = validate_skill_markdown("SKILL.md", skill.markdown);
         assert!(
@@ -2012,6 +2013,14 @@ fn test_all_bundled_skills_pass_security_validation_and_include_rule_of_thumb() 
             report.findings
         );
     }
+
+    let lore_graph = BUNDLED_SKILLS
+        .iter()
+        .find(|s| s.slug == "ensemble-lore-graph")
+        .expect("ensemble-lore-graph present");
+    assert_eq!(lore_graph.uri, "ensemble://guide/lore-graph");
+    assert!(lore_graph.markdown.contains(".grph"));
+    assert!(lore_graph.markdown.contains("update_lore_graph"));
 
     let indexing = BUNDLED_SKILLS
         .iter()
@@ -2250,10 +2259,10 @@ fn test_import_validated_skill_enforces_rules_on_disk() {
         clean_body
     );
 
-    // 4. Listing skills includes all 12 bundled skills + the imported local skill,
+    // 4. Listing skills includes all 13 bundled skills + the imported local skill,
     // and uninstalling removes only local skills while protecting bundled skills.
     let listed = list_available_skills(&root_dir);
-    assert_eq!(listed.len(), 13);
+    assert_eq!(listed.len(), 14);
     let custom = listed
         .iter()
         .find(|s| s.slug == "dialogue-polish")
@@ -2264,7 +2273,7 @@ fn test_import_validated_skill_enforces_rules_on_disk() {
     assert!(uninstall_local_skill(&root_dir, "ensemble-studio").is_err());
     assert!(uninstall_local_skill(&root_dir, "dialogue-polish").is_ok());
     assert!(!installed_file.exists());
-    assert_eq!(list_available_skills(&root_dir).len(), 12);
+    assert_eq!(list_available_skills(&root_dir).len(), 13);
 }
 
 #[test]

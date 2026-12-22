@@ -78,6 +78,10 @@ pub struct AppSettingsDto {
     pub flag_allow_http_plugin_browser: bool,
     #[serde(default)]
     pub flag_allow_http_plugins: bool,
+    #[serde(default = "default_true")]
+    pub flag_auto_snapshot_automation: bool,
+    #[serde(default)]
+    pub flag_cli_plugin_installer: bool,
     pub prose_font: String,
     pub code_font: String,
     pub prose_font_size: u32,
@@ -134,6 +138,10 @@ fn default_prose_font_size() -> u32 {
 }
 
 fn default_preserve_tab_state() -> bool {
+    true
+}
+
+fn default_true() -> bool {
     true
 }
 
@@ -507,6 +515,8 @@ fn build_theme_state(tm: &ThemeManager) -> ThemeStateDto {
             flag_allow_http_builtin_browser: s.flag_allow_http_builtin_browser,
             flag_allow_http_plugin_browser: s.flag_allow_http_plugin_browser,
             flag_allow_http_plugins: s.flag_allow_http_plugins,
+            flag_auto_snapshot_automation: s.flag_auto_snapshot_automation,
+            flag_cli_plugin_installer: s.flag_cli_plugin_installer,
             prose_font: prefs.prose_font,
             code_font: prefs.code_font,
             prose_font_size: prefs.prose_font_size,
@@ -602,6 +612,8 @@ pub fn update_app_settings(
             s.flag_allow_http_builtin_browser = settings.flag_allow_http_builtin_browser;
             s.flag_allow_http_plugin_browser = settings.flag_allow_http_plugin_browser;
             s.flag_allow_http_plugins = settings.flag_allow_http_plugins;
+            s.flag_auto_snapshot_automation = settings.flag_auto_snapshot_automation;
+            s.flag_cli_plugin_installer = settings.flag_cli_plugin_installer;
         });
 
         (build_theme_state(&tm), tm.settings().clone())
@@ -648,6 +660,8 @@ pub fn reset_app_settings(
             s.flag_allow_http_builtin_browser = defaults.flag_allow_http_builtin_browser;
             s.flag_allow_http_plugin_browser = defaults.flag_allow_http_plugin_browser;
             s.flag_allow_http_plugins = defaults.flag_allow_http_plugins;
+            s.flag_auto_snapshot_automation = defaults.flag_auto_snapshot_automation;
+            s.flag_cli_plugin_installer = defaults.flag_cli_plugin_installer;
         });
 
         (build_theme_state(&tm), tm.settings().clone())

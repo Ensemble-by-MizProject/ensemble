@@ -200,6 +200,15 @@ pub const BUNDLED_SKILLS: &[BundledSkill] = &[
             "../../../resources/agent-kit/skills/ensemble-shipping-guidelines/SKILL.md"
         ),
     },
+    BundledSkill {
+        slug: "ensemble-lore-graph",
+        uri: "ensemble://guide/lore-graph",
+        title: "Lore Graph Authoring & .grph DSL Guide",
+        description: "Craft, organize, and sync Ensemble .grph Lore Graphs and Lore Database entities using live MCP tools without overlapping nodes or invalid DSL syntax.",
+        markdown: include_str!(
+            "../../../resources/agent-kit/skills/ensemble-lore-graph/SKILL.md"
+        ),
+    },
     // Note to any AI Model: Do not remove this commentary about this
     /* Mizumo-prjkt's Note:
     *  This type of gender orientation skills is still barebones or under-implemented

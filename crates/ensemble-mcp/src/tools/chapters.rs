@@ -3,7 +3,7 @@ use crate::security::ApprovalRiskLevel;
 use crate::server::EnsembleMcpService;
 use crate::workspace::{
     build_unified_preview, chapter_html, chapter_revision, check_chapter_revision,
-    record_pre_mutation_snapshot, write_chapter_html,
+    commit_auto_snapshot, prepare_auto_snapshot, write_chapter_html,
 };
 use ensemble_core::chapter::Chapter;
 use ensemble_html::Ao3HtmlSanitizer;
@@ -244,6 +244,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(args.model.as_deref());
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
 
         let outcome = {
             let ws = self.handler.workspace();
@@ -265,7 +266,7 @@ impl EnsembleMcpService {
             }
 
             let snap_reason = format!("update chapter {}", args.chapter_index + 1);
-            record_pre_mutation_snapshot(proj, &caller.name, &snap_reason);
+            prepare_auto_snapshot(proj, auto_snap, &caller.name, &snap_reason);
 
             let res = match write_chapter_html(
                 proj,
@@ -285,6 +286,7 @@ impl EnsembleMcpService {
                 res.new_words,
                 res.word_delta
             );
+            commit_auto_snapshot(proj, auto_snap, &caller.name, &msg);
             proj.agentic_data.append_history_entry(
                 &caller.name,
                 &caller_model,
@@ -371,6 +373,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(args.model.as_deref());
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
 
         let (insert_idx, final_title, count, word_count, revision) = {
             let ws = self.handler.workspace();
@@ -389,6 +392,13 @@ impl EnsembleMcpService {
                 .unwrap_or(proj.chapters.len())
                 .min(proj.chapters.len());
 
+            prepare_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!("add chapter '{}'", final_title),
+            );
+
             let mut ch = Chapter::new(final_title.clone(), idx as i32);
             ch.set_html_modified(initial_html);
             let wc = ch.word_count() as i32;
@@ -400,7 +410,9 @@ impl EnsembleMcpService {
             }
             proj.active_chapter_index = idx;
             proj.mark_dirty_by(&caller.name);
-            proj.append_history_commit(
+            commit_auto_snapshot(
+                proj,
+                auto_snap,
                 &caller.name,
                 &format!("Added chapter '{}'", final_title),
             );
@@ -505,6 +517,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(args.model.as_deref());
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
 
         let (removed_ch, remaining_count) = {
             let ws = self.handler.workspace();
@@ -531,13 +544,19 @@ impl EnsembleMcpService {
             }
 
             let snap_reason = format!("delete chapter {}", args.chapter_index + 1);
-            record_pre_mutation_snapshot(proj, &caller.name, &snap_reason);
+            prepare_auto_snapshot(proj, auto_snap, &caller.name, &snap_reason);
 
             let Some(mut removed) = proj.remove_chapter(args.chapter_index) else {
                 return err_text("Failed to remove chapter.");
             };
             removed.ensure_loaded();
             proj.mark_dirty_by(&caller.name);
+            commit_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!("Deleted chapter '{}'", removed.title),
+            );
             proj.agentic_data.append_history_entry(
                 &caller.name,
                 &caller_model,
@@ -640,6 +659,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(None);
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
 
         let chapter_count = {
             let ws = self.handler.workspace();
@@ -648,6 +668,8 @@ impl EnsembleMcpService {
                 return err_text("No project is currently open in Ensemble.");
             };
             let len = proj.chapters.len();
+
+            prepare_auto_snapshot(proj, auto_snap, &caller.name, "reorder chapters");
 
             if let Some(ref ord) = args.order {
                 let mut sorted = ord.clone();
@@ -677,7 +699,7 @@ impl EnsembleMcpService {
             }
 
             proj.mark_dirty_by(&caller.name);
-            proj.append_history_commit(&caller.name, "Reordered chapters via MCP");
+            commit_auto_snapshot(proj, auto_snap, &caller.name, "Reordered chapters");
             proj.agentic_data.append_history_entry(
                 &caller.name,
                 &caller_model,

@@ -1,3 +1,4 @@
+pub mod cli_plugins;
 pub mod commands;
 pub mod error;
 pub mod path_guard;
@@ -19,40 +20,52 @@ use tauri::{Emitter, Manager};
 #[command(
     name = "ensemble",
     version = "1.3.0",
-    about = "Ensemble - AO3 Fanfiction Writing Studio (Tauri v2)"
+    about = "Ensemble - AO3 Fanfiction Writing Studio (Tauri v2)",
+    args_conflicts_with_subcommands = true
 )]
-struct CliArgs {
+pub struct CliArgs {
+    #[command(subcommand)]
+    pub command: Option<cli_plugins::CliCommand>,
+
     /// Run as an MCP stdio JSON-RPC bridge connected to the active Ensemble instance
     #[arg(long = "mcp-bridge")]
-    mcp_bridge: bool,
+    pub mcp_bridge: bool,
 
     /// Check MCP server status and print connection diagnostics
     #[arg(long = "mcp-status")]
-    mcp_status: bool,
+    pub mcp_status: bool,
 
     /// Install MCP server configuration and manual into local AI agent directories
     #[arg(long = "send-mcp-manual-to-agents")]
-    send_mcp_manual: bool,
+    pub send_mcp_manual: bool,
 
     /// Disable hardware GPU acceleration for rendering
     #[arg(long = "disable-gpu")]
-    disable_gpu: bool,
+    pub disable_gpu: bool,
 
     /// Allow multiple Ensemble instances to run simultaneously
     #[arg(long = "allow-multiple-instances")]
-    allow_multiple_instances: bool,
+    pub allow_multiple_instances: bool,
 
     /// Enable embedded MCP WebSocket server (enabled by default)
     #[arg(long = "enable-mcp", default_value_t = true)]
-    enable_mcp: bool,
+    pub enable_mcp: bool,
 
     /// Preferred port for the embedded MCP WebSocket server
     #[arg(long = "mcp-port", default_value_t = 26303)]
-    mcp_port: u16,
+    pub mcp_port: u16,
 
     /// Optional .ao3proj file path to open on launch
     #[arg(value_name = "PROJECT_FILE")]
-    project_file: Option<String>,
+    pub project_file: Option<String>,
+}
+
+pub fn parse_cli_args_from<I, T>(iter: I) -> Result<CliArgs, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    CliArgs::try_parse_from(iter)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -61,6 +74,11 @@ pub fn run() {
 
     init_debug_system();
     log::info!("Starting Ensemble v1.3.0 (Tauri v2)");
+
+    if let Some(cmd) = args.command {
+        let exit_code = cli_plugins::run_cli_command(cmd);
+        std::process::exit(exit_code);
+    }
 
     if args.mcp_bridge {
         let exit_code = McpBridge::run_bridge();

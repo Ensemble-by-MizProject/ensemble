@@ -114,8 +114,12 @@ export function LoreScreen({
   onWorkspaceDirty,
 }: LoreScreenProps) {
   const baseId = useId();
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const inspectorLabelRef = useRef<HTMLInputElement | null>(null);
+  const hasAutoFittedRef = useRef(false);
+  const latestDragPosRef = useRef<{ nodeId: string; x: number; y: number } | null>(null);
+  const justDraggedNodeRef = useRef(false);
   const [activeTab, setActiveTab] = useState<LoreTabId>("entities");
 
   const [lore, setLore] = useState<LoreWorkspaceDto | null>(null);
@@ -145,8 +149,13 @@ export function LoreScreen({
   const [showDslPane, setShowDslPane] = useState(true);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedConnectorId, setSelectedConnectorId] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(1);
-  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [stageSize, setStageSize] = useState({ width: 800, height: 480 });
+  const [camera, setCamera] = useState<{ x: number; y: number; zoom: number }>({
+    x: 0,
+    y: 0,
+    zoom: 1,
+  });
+  const [isInteracting, setIsInteracting] = useState(false);
   const [connectMode, setConnectMode] = useState(false);
   const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
   const [dragOffsets, setDragOffsets] = useState<Record<string, { x: number; y: number }>>({});
@@ -154,21 +163,36 @@ export function LoreScreen({
     | {
         kind: "node";
         nodeId: string;
-        startSvgX: number;
-        startSvgY: number;
+        startClientX: number;
+        startClientY: number;
         origX: number;
         origY: number;
+        zoomAtStart: number;
         moved: boolean;
       }
     | {
         kind: "pan";
         startClientX: number;
         startClientY: number;
-        origPanX: number;
-        origPanY: number;
+        origCamX: number;
+        origCamY: number;
+        zoomAtStart: number;
       }
     | null
   >(null);
+
+  const lockPageSelection = useCallback((active: boolean) => {
+    document.body.classList.toggle("is-lore-dragging", active);
+    if (active) {
+      window.getSelection()?.removeAllRanges();
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      document.body.classList.remove("is-lore-dragging");
+    };
+  }, []);
 
   // Selected node inline inspector state
   const [nodeLabel, setNodeLabel] = useState("");
@@ -380,42 +404,156 @@ export function LoreScreen({
     return map;
   }, [displayedNodes]);
 
-  const baseBounds = useMemo(() => {
-    const nodes = lore?.graph.nodes ?? [];
-    if (nodes.length === 0) {
-      return { minX: 0, minY: 0, baseW: 720, baseH: 420 };
-    }
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    nodes.forEach((n) => {
-      minX = Math.min(minX, n.x);
-      minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x + n.width);
-      maxY = Math.max(maxY, n.y + n.height);
-    });
-    const pad = 64;
-    return {
-      minX: minX - pad,
-      minY: minY - pad,
-      baseW: Math.max(640, maxX - (minX - pad) + pad),
-      baseH: Math.max(380, maxY - (minY - pad) + pad),
-    };
-  }, [lore?.graph.nodes]);
+  const fitViewToNodes = useCallback(
+    (nodes: LoreGraphNodeDto[], sizeOverride?: { width: number; height: number }) => {
+      const size = sizeOverride ?? stageSize;
+      const w = Math.max(1, size.width);
+      const h = Math.max(1, size.height);
+      if (nodes.length === 0) {
+        setCamera({ x: 0, y: 0, zoom: 1 });
+        return;
+      }
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      nodes.forEach((n) => {
+        minX = Math.min(minX, n.x);
+        minY = Math.min(minY, n.y);
+        maxX = Math.max(maxX, n.x + n.width);
+        maxY = Math.max(maxY, n.y + n.height);
+      });
+      const pad = 64;
+      const boxW = Math.max(1, maxX - minX + pad * 2);
+      const boxH = Math.max(1, maxY - minY + pad * 2);
+      const fitZoom = Math.min(1, Math.max(0.5, Math.min(w / boxW, h / boxH)));
+      const centerX = (minX + maxX) / 2;
+      const centerY = (minY + maxY) / 2;
+      setCamera({
+        x: centerX - w / (2 * fitZoom),
+        y: centerY - h / (2 * fitZoom),
+        zoom: Number(fitZoom.toFixed(4)),
+      });
+    },
+    [stageSize],
+  );
 
-  const svgViewBox = useMemo(() => {
-    const scaledW = baseBounds.baseW / zoom;
-    const scaledH = baseBounds.baseH / zoom;
-    const cx = baseBounds.minX + baseBounds.baseW / 2 + panOffset.x;
-    const cy = baseBounds.minY + baseBounds.baseH / 2 + panOffset.y;
-    return {
-      minX: cx - scaledW / 2,
-      minY: cy - scaledH / 2,
-      width: scaledW,
-      height: scaledH,
+  // Measure the graph stage in CSS pixels so camera world units stay 1:1 with screen pixels.
+  useEffect(() => {
+    if (activeTab !== "graph") return;
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+
+    const updateSize = (width: number, height: number) => {
+      const nextW = Math.max(1, Math.round(width));
+      const nextH = Math.max(1, Math.round(height));
+      setStageSize((prev) =>
+        prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH },
+      );
     };
-  }, [baseBounds, zoom, panOffset]);
+
+    const rect = stageEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      updateSize(rect.width, rect.height);
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      updateSize(entry.contentRect.width, entry.contentRect.height);
+    });
+    observer.observe(stageEl);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [activeTab, displayedNodes.length]);
+
+  // Attach a non-passive wheel listener so zooming never scrolls parent containers.
+  useEffect(() => {
+    if (activeTab !== "graph") return;
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.deltaY === 0) return;
+
+      const rect = stageEl.getBoundingClientRect();
+      const localX = event.clientX - rect.left;
+      const localY = event.clientY - rect.top;
+      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+
+      setCamera((prev) => {
+        const nextZoom = Math.min(2.5, Math.max(0.35, prev.zoom * factor));
+        const worldX = prev.x + localX / prev.zoom;
+        const worldY = prev.y + localY / prev.zoom;
+        return {
+          x: worldX - localX / nextZoom,
+          y: worldY - localY / nextZoom,
+          zoom: Number(nextZoom.toFixed(4)),
+        };
+      });
+    };
+
+    stageEl.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      stageEl.removeEventListener("wheel", handleWheel);
+    };
+  }, [activeTab, displayedNodes.length]);
+
+  // Reset auto-fit gate when project closes or switches.
+  useEffect(() => {
+    if (!hasProject) {
+      hasAutoFittedRef.current = false;
+    }
+  }, [hasProject]);
+
+  // Auto-fit once when a non-empty graph is first opened on the Graph tab.
+  useEffect(() => {
+    if (activeTab !== "graph" || hasAutoFittedRef.current) return;
+    const nodes = lore?.graph.nodes ?? [];
+    if (nodes.length === 0) return;
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    const rect = stageEl.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) return;
+    const measured = {
+      width: Math.max(1, Math.round(rect.width)),
+      height: Math.max(1, Math.round(rect.height)),
+    };
+    hasAutoFittedRef.current = true;
+    fitViewToNodes(nodes, measured);
+  }, [activeTab, lore?.graph.nodes, fitViewToNodes]);
+
+  const zoomAtViewportCenter = useCallback(
+    (delta: number) => {
+      const cx = stageSize.width / 2;
+      const cy = stageSize.height / 2;
+      setCamera((prev) => {
+        const nextZoom = Math.min(2.5, Math.max(0.35, prev.zoom + delta));
+        const worldX = prev.x + cx / prev.zoom;
+        const worldY = prev.y + cy / prev.zoom;
+        return {
+          x: worldX - cx / nextZoom,
+          y: worldY - cy / nextZoom,
+          zoom: Number(nextZoom.toFixed(4)),
+        };
+      });
+    },
+    [stageSize.height, stageSize.width],
+  );
+
+  const svgViewBox = useMemo(
+    () => ({
+      minX: camera.x,
+      minY: camera.y,
+      width: stageSize.width / camera.zoom,
+      height: stageSize.height / camera.zoom,
+    }),
+    [camera, stageSize],
+  );
 
   const selectedNode = selectedNodeId ? graphNodesById.get(selectedNodeId) ?? null : null;
   const selectedConnector = useMemo(
@@ -563,9 +701,8 @@ export function LoreScreen({
     setActionError("");
     try {
       const updated = await api.autoLayoutLoreGraph();
-      setPanOffset({ x: 0, y: 0 });
-      setZoom(1);
       applyLoreGraphUpdate(updated);
+      fitViewToNodes(updated.graph.nodes);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -578,74 +715,95 @@ export function LoreScreen({
     node: LoreGraphNodeDto,
   ) => {
     if (event.button !== 0 || connectMode) return;
+    event.preventDefault();
     event.stopPropagation();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const svgPt = clientPointToSvg(event.clientX, event.clientY);
+    try {
+      svgRef.current?.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore pointer capture errors from synthetic events.
+    }
+    latestDragPosRef.current = null;
     dragSessionRef.current = {
       kind: "node",
       nodeId: node.id,
-      startSvgX: svgPt.x,
-      startSvgY: svgPt.y,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
       origX: node.x,
       origY: node.y,
+      zoomAtStart: camera.zoom,
       moved: false,
     };
+    setIsInteracting(true);
+    lockPageSelection(true);
   };
 
   const handleSvgPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 0) return;
     if (event.target !== event.currentTarget) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    try {
+      svgRef.current?.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore pointer capture errors from synthetic events.
+    }
     dragSessionRef.current = {
       kind: "pan",
       startClientX: event.clientX,
       startClientY: event.clientY,
-      origPanX: panOffset.x,
-      origPanY: panOffset.y,
+      origCamX: camera.x,
+      origCamY: camera.y,
+      zoomAtStart: camera.zoom,
     };
+    setIsInteracting(true);
+    lockPageSelection(true);
   };
 
   const handleSvgPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     const sess = dragSessionRef.current;
     if (!sess) return;
+    event.preventDefault();
     if (sess.kind === "node") {
-      const pt = clientPointToSvg(event.clientX, event.clientY);
-      const dx = pt.x - sess.startSvgX;
-      const dy = pt.y - sess.startSvgY;
+      const dx = (event.clientX - sess.startClientX) / sess.zoomAtStart;
+      const dy = (event.clientY - sess.startClientY) / sess.zoomAtStart;
       if (Math.hypot(dx, dy) > 2) {
         sess.moved = true;
       }
       if (sess.moved) {
         const nextX = Math.round((sess.origX + dx) * 10) / 10;
         const nextY = Math.round((sess.origY + dy) * 10) / 10;
+        latestDragPosRef.current = { nodeId: sess.nodeId, x: nextX, y: nextY };
         setDragOffsets((prev) => ({ ...prev, [sess.nodeId]: { x: nextX, y: nextY } }));
       }
     } else if (sess.kind === "pan") {
-      const svg = svgRef.current;
-      if (!svg) return;
-      const rect = svg.getBoundingClientRect();
-      const scale = Math.max(
-        svgViewBox.width / Math.max(rect.width, 1),
-        svgViewBox.height / Math.max(rect.height, 1),
-      );
-      const dx = (event.clientX - sess.startClientX) * scale;
-      const dy = (event.clientY - sess.startClientY) * scale;
-      setPanOffset({
-        x: Math.round((sess.origPanX - dx) * 10) / 10,
-        y: Math.round((sess.origPanY - dy) * 10) / 10,
-      });
+      const dx = (event.clientX - sess.startClientX) / sess.zoomAtStart;
+      const dy = (event.clientY - sess.startClientY) / sess.zoomAtStart;
+      setCamera((prev) => ({
+        ...prev,
+        x: Math.round((sess.origCamX - dx) * 10) / 10,
+        y: Math.round((sess.origCamY - dy) * 10) / 10,
+      }));
     }
   };
 
-  const handleSvgPointerUp = async (event: ReactPointerEvent<SVGSVGElement>) => {
+  const endPointerSession = async (event: ReactPointerEvent<SVGSVGElement>, cancelled: boolean) => {
     const sess = dragSessionRef.current;
     dragSessionRef.current = null;
+    setIsInteracting(false);
+    lockPageSelection(false);
     if (!sess) return;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    const latestPos = latestDragPosRef.current;
+    latestDragPosRef.current = null;
     if (sess.kind === "node" && sess.moved) {
-      const finalPos = dragOffsets[sess.nodeId];
+      justDraggedNodeRef.current = true;
+      const finalPos =
+        !cancelled && latestPos && latestPos.nodeId === sess.nodeId
+          ? { x: latestPos.x, y: latestPos.y }
+          : !cancelled
+            ? dragOffsets[sess.nodeId]
+            : undefined;
       if (finalPos) {
         try {
           const updated = await api.moveLoreGraphNode(sess.nodeId, finalPos.x, finalPos.y);
@@ -659,12 +817,30 @@ export function LoreScreen({
             return next;
           });
         }
+      } else {
+        setDragOffsets((prev) => {
+          const next = { ...prev };
+          delete next[sess.nodeId];
+          return next;
+        });
       }
     }
   };
 
+  const handleSvgPointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    void endPointerSession(event, false);
+  };
+
+  const handleSvgPointerCancel = (event: ReactPointerEvent<SVGSVGElement>) => {
+    void endPointerSession(event, true);
+  };
+
   const handleNodeClick = (event: ReactMouseEvent<SVGGElement>, node: LoreGraphNodeDto) => {
     event.stopPropagation();
+    if (justDraggedNodeRef.current) {
+      justDraggedNodeRef.current = false;
+      return;
+    }
     if (connectMode) {
       if (!connectSourceId) {
         setConnectSourceId(node.id);
@@ -810,7 +986,7 @@ export function LoreScreen({
         </div>
       </header>
 
-      <div className="lore-screen__body">
+      <div className={`lore-screen__body${activeTab === "graph" ? " is-graph-tab" : ""}`}>
         {!hasProject ? (
           <div className="lore-screen__center-state">
             <EmptyStateCard
@@ -1222,23 +1398,20 @@ export function LoreScreen({
                         size="sm"
                         icon="zoom_out"
                         aria-label="Zoom out graph"
-                        onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+                        onClick={() => zoomAtViewportCenter(-0.15)}
                       />
-                      <span className="lore-graph-zoom-pct">{Math.round(zoom * 100)}%</span>
+                      <span className="lore-graph-zoom-pct">{Math.round(camera.zoom * 100)}%</span>
                       <Button
                         variant="icon"
                         size="sm"
                         icon="zoom_in"
                         aria-label="Zoom in graph"
-                        onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
+                        onClick={() => zoomAtViewportCenter(0.15)}
                       />
                       <Button
                         variant="outlined"
                         size="sm"
-                        onClick={() => {
-                          setZoom(1);
-                          setPanOffset({ x: 0, y: 0 });
-                        }}
+                        onClick={() => fitViewToNodes(lore.graph.nodes)}
                       >
                         Reset View
                       </Button>
@@ -1286,14 +1459,8 @@ export function LoreScreen({
                     />
                   ) : (
                     <div
-                      className={`lore-svg-stage${connectMode ? " is-connect-mode" : ""}`}
-                      onWheel={(e) => {
-                        if (e.ctrlKey || Math.abs(e.deltaY) > 0) {
-                          e.preventDefault();
-                          const step = e.deltaY < 0 ? 0.1 : -0.1;
-                          setZoom((z) => Math.min(2, Math.max(0.5, Number((z + step).toFixed(2)))));
-                        }
-                      }}
+                      ref={stageRef}
+                      className={`lore-svg-stage${connectMode ? " is-connect-mode" : ""}${isInteracting ? " is-dragging" : ""}`}
                     >
                       <svg
                         ref={svgRef}
@@ -1303,7 +1470,8 @@ export function LoreScreen({
                         aria-label={`Interactive Lore Graph: ${lore.graph.title}. Drag nodes to reposition, double-click canvas to add a node, or use arrow keys on a focused node.`}
                         onPointerDown={handleSvgPointerDown}
                         onPointerMove={handleSvgPointerMove}
-                        onPointerUp={(e) => void handleSvgPointerUp(e)}
+                        onPointerUp={handleSvgPointerUp}
+                        onPointerCancel={handleSvgPointerCancel}
                         onDoubleClick={(e) => {
                           if (e.target !== e.currentTarget) return;
                           const pt = clientPointToSvg(e.clientX, e.clientY);

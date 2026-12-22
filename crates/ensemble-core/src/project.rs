@@ -257,6 +257,39 @@ impl Ao3Project {
             state.insert(ch_key, ch_content);
         }
 
+        let default_graph = &self.lore.default_graph;
+        if !default_graph.nodes.is_empty()
+            || !default_graph.connectors.is_empty()
+            || !default_graph.boxes.is_empty()
+            || !default_graph.followups.is_empty()
+        {
+            state.insert("lore/graphs/data.grph".to_string(), default_graph.to_dsl());
+        }
+
+        for (name, graph) in &self.lore.named_graphs {
+            state.insert(format!("lore/graphs/{}.grph", name), graph.to_dsl());
+        }
+
+        if !self.lore.entities.is_empty()
+            || !self.lore.history_events.is_empty()
+            || !self.lore.conflicts.is_empty()
+            || !self.lore.resolved_conflicts.is_empty()
+            || !self.lore.plans.is_empty()
+            || !self.lore.references.is_empty()
+        {
+            let lore_snapshot = serde_json::json!({
+                "entities": self.lore.entities,
+                "historyEvents": self.lore.history_events,
+                "conflicts": self.lore.conflicts,
+                "resolvedConflicts": self.lore.resolved_conflicts,
+                "plans": self.lore.plans,
+                "references": self.lore.references,
+            });
+            if let Ok(pretty) = serde_json::to_string_pretty(&lore_snapshot) {
+                state.insert("lore/lore_data.json".to_string(), pretty);
+            }
+        }
+
         state
     }
 
@@ -404,6 +437,35 @@ impl Ao3Project {
 
     pub fn snapshot_diff(&self, hash: &str) -> String {
         self.snapshot_diffs.get(hash).cloned().unwrap_or_default()
+    }
+
+    /// Captures a baseline commit before an automated plugin or MCP mutation
+    /// only when the current project state differs from the last snapshot.
+    pub fn ensure_pre_automation_baseline(
+        &mut self,
+        actor_label: &str,
+        action_summary: &str,
+    ) -> Option<String> {
+        let current = self.current_project_state();
+        if self.last_snapshot_state == current {
+            return None;
+        }
+        let msg = format!("Baseline before {}: {}", actor_label, action_summary);
+        Some(self.append_history_commit("Baseline", &msg))
+    }
+
+    /// Captures a post-mutation commit after an automated plugin or MCP edit
+    /// only when the project state actually changed from the last snapshot.
+    pub fn commit_post_automation_snapshot(
+        &mut self,
+        actor: &str,
+        message: &str,
+    ) -> Option<String> {
+        let current = self.current_project_state();
+        if self.last_snapshot_state == current {
+            return None;
+        }
+        Some(self.append_history_commit(actor, message))
     }
 }
 

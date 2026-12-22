@@ -458,6 +458,35 @@ pub fn record_pre_mutation_snapshot(proj: &mut Ao3Project, actor: &str, reason: 
     proj.append_history_commit(actor, &msg)
 }
 
+/// Captures a baseline snapshot before an automated MCP write when auto-snapshotting is enabled.
+pub fn prepare_auto_snapshot(
+    proj: &mut Ao3Project,
+    enabled: bool,
+    actor: &str,
+    reason: &str,
+) -> Option<String> {
+    if !enabled {
+        return None;
+    }
+    let actor_label = format!("MCP ({})", actor);
+    proj.ensure_pre_automation_baseline(&actor_label, reason)
+}
+
+/// Captures a post-change snapshot after an automated MCP write when auto-snapshotting is enabled.
+pub fn commit_auto_snapshot(
+    proj: &mut Ao3Project,
+    enabled: bool,
+    actor: &str,
+    summary: &str,
+) -> Option<String> {
+    if !enabled {
+        return None;
+    }
+    let actor_tag = format!("MCP ({})", actor);
+    let msg = format!("[Auto · MCP] {}: {}", actor, summary);
+    proj.commit_post_automation_snapshot(&actor_tag, &msg)
+}
+
 pub fn normalize_agentic_filename(file: &str) -> String {
     let cleaned = ensemble_core::agentic::AgenticData::sanitize_path(file.trim());
     let key_norm = cleaned

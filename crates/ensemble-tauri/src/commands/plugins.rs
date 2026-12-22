@@ -662,6 +662,48 @@ fn apply_pending_actions(
     let mut browser_session_opened: Option<String> = None;
     let mut extra_errors: Vec<String> = Vec::new();
 
+    let mut mutating_labels: Vec<&'static str> = Vec::new();
+    let mut mutating_plugin_id: Option<String> = None;
+    for act in &actions {
+        let label = match act.action_type {
+            PluginActionType::SetChapterHtml => Some("Replace chapter HTML"),
+            PluginActionType::InsertHtmlAtCursor => Some("Insert HTML"),
+            PluginActionType::ReplaceSelection => Some("Replace selection"),
+            PluginActionType::SetWorkSkinCss => Some("Update Work Skin CSS"),
+            PluginActionType::SetChapterTitle => Some("Rename chapter"),
+            _ => None,
+        };
+        if let Some(lbl) = label {
+            if mutating_plugin_id.is_none() {
+                mutating_plugin_id = Some(act.source_plugin_id.clone());
+            }
+            if !mutating_labels.contains(&lbl) {
+                mutating_labels.push(lbl);
+            }
+        }
+    }
+
+    let auto_snapshot_plugin = if !mutating_labels.is_empty()
+        && ensemble_theme::AppSettings::load().flag_auto_snapshot_automation
+    {
+        let pid = mutating_plugin_id.unwrap_or_else(|| "plugin".to_string());
+        let display_name = state
+            .plugin_manager
+            .lock()
+            .plugins()
+            .into_iter()
+            .find(|p| p.id == pid)
+            .map(|p| p.name)
+            .unwrap_or_else(|| pid.clone());
+        let summary = mutating_labels.join(", ");
+        state.handler.with_project_mut(|proj| {
+            proj.ensure_pre_automation_baseline(&format!("Plugin ({})", display_name), &summary);
+        });
+        Some((display_name, summary))
+    } else {
+        None
+    };
+
     for act in actions {
         let pid = act.source_plugin_id.clone();
         match act.action_type {
@@ -1074,6 +1116,14 @@ fn apply_pending_actions(
     }
 
     if workspace_modified {
+        if let Some((plugin_name, summary)) = auto_snapshot_plugin {
+            state.handler.with_project_mut(|proj| {
+                proj.commit_post_automation_snapshot(
+                    &format!("Plugin ({})", plugin_name),
+                    &format!("[Auto · Plugin] {}: {}", plugin_name, summary),
+                );
+            });
+        }
         let _ = app.emit("workspace-updated", ());
     }
     if overlays_updated || diagnostics_updated {

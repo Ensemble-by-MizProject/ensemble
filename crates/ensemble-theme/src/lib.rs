@@ -75,6 +75,14 @@ pub struct AppSettings {
     pub flag_allow_http_plugin_browser: bool,
     #[serde(default)]
     pub flag_allow_http_plugins: bool,
+    #[serde(default = "default_true")]
+    pub flag_auto_snapshot_automation: bool,
+    #[serde(default)]
+    pub flag_cli_plugin_installer: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -105,6 +113,8 @@ impl Default for AppSettings {
             flag_allow_http_builtin_browser: false,
             flag_allow_http_plugin_browser: false,
             flag_allow_http_plugins: false,
+            flag_auto_snapshot_automation: true,
+            flag_cli_plugin_installer: false,
         }
     }
 }

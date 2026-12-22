@@ -687,6 +687,215 @@
   background-color: color-mix(in srgb, var(--color-status-danger) 12%, transparent);
 }
 
+/* Dedicated Permissions Master-Detail Tab */
+.permissions-master-detail {
+  display: grid;
+  grid-template-columns: minmax(240px, 310px) minmax(0, 1fr);
+  gap: var(--space-lg);
+  align-items: start;
+}
+
+.permissions-list-pane,
+.permissions-detail-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding: var(--space-lg);
+  background-color: var(--color-surface-container);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+
+.permissions-pane-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--color-accent-text);
+}
+
+.permissions-pane-header__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.permissions-plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.permissions-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background-color: var(--color-surface-base);
+  color: var(--color-text-primary);
+  text-align: left;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: background-color var(--motion-fast), border-color var(--motion-fast);
+}
+
+.permissions-list-item:hover {
+  background-color: var(--color-surface-container-high);
+}
+
+.permissions-list-item.is-active {
+  background-color: var(--color-accent-tonal-bg);
+  border-color: var(--color-accent-text);
+  color: var(--color-accent-on-tonal);
+}
+
+.permissions-list-item:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.permissions-list-item__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.permissions-list-item__name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.permissions-list-item__version {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.permissions-list-item.is-active .permissions-list-item__version,
+.permissions-list-item.is-active .permissions-list-item__caps {
+  color: var(--color-accent-on-tonal);
+  opacity: 0.9;
+}
+
+.permissions-list-item__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+}
+
+.permissions-list-item__caps {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.permissions-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+  padding-bottom: var(--space-md);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.permissions-detail-header__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.permissions-detail-header__title-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+}
+
+.permissions-detail-header__name {
+  margin: 0;
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.permissions-detail-header__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+}
+
+.permissions-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.permissions-detail-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.permissions-detail-section__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+.security-summary-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+  gap: var(--space-sm);
+}
+
+.security-summary-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-base);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.security-summary-stat__value {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 22px;
+  color: var(--color-text-primary);
+}
+
+.security-summary-stat__label {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+@media (max-width: 860px) {
+  .permissions-master-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Security & Permissions Tab */
 .plugins-security-grid {
   display: grid;

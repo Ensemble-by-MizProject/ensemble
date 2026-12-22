@@ -3,7 +3,7 @@ use crate::security::ApprovalRiskLevel;
 use crate::server::EnsembleMcpService;
 use crate::workspace::{
     build_safe_image_embed_html, build_unified_preview, chapter_html, check_chapter_revision,
-    record_pre_mutation_snapshot, write_chapter_html,
+    commit_auto_snapshot, prepare_auto_snapshot, write_chapter_html,
 };
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -223,6 +223,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(args.model.as_deref());
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
 
         let outcome = {
             let ws = self.handler.workspace();
@@ -230,16 +231,23 @@ impl EnsembleMcpService {
             let Some(proj) = guard.project.as_mut() else {
                 return err_text("No project is currently open in Ensemble.");
             };
-            record_pre_mutation_snapshot(
+            prepare_auto_snapshot(
                 proj,
+                auto_snap,
                 &caller.name,
-                &format!("insert_image_embed chapter {}", args.chapter_index + 1),
+                &format!("insert image in chapter {}", args.chapter_index + 1),
             );
             let out = match write_chapter_html(proj, args.chapter_index, updated_html, None) {
                 Ok(o) => o,
                 Err(e) => return err_text(e),
             };
             proj.mark_dirty_by(&caller.name);
+            commit_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!("Embedded image in Chapter {}", args.chapter_index + 1),
+            );
             proj.agentic_data.append_history_entry(
                 &caller.name,
                 &caller_model,

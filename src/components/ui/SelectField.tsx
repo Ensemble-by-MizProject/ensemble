@@ -1,4 +1,14 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 
 export interface SelectOption {
@@ -42,6 +52,7 @@ export function SelectField({
   const messageId = `${fieldId}-message`;
 
   const [open, setOpen] = useState(false);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
   const [activeIndex, setActiveIndex] = useState<number>(() =>
     Math.max(
       0,
@@ -53,6 +64,66 @@ export function SelectField({
   const listRef = useRef<HTMLDivElement>(null);
 
   const selectedOption = options.find((o) => o.value === value);
+
+  const updateMenuPosition = useCallback(() => {
+    const triggerEl = triggerRef.current;
+    if (!triggerEl) return;
+    const rect = triggerEl.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const gap = 4;
+    const margin = 10;
+
+    const spaceBelow = vh - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
+    const estimatedH = Math.min(240, Math.max(44, options.length * 38 + 10));
+    const openUp = spaceBelow < Math.min(estimatedH, 180) && spaceAbove > spaceBelow;
+
+    const width = Math.min(Math.max(rect.width, 160), Math.max(160, vw - margin * 2));
+    const left = Math.min(Math.max(margin, rect.left), Math.max(margin, vw - width - margin));
+
+    if (openUp) {
+      setMenuStyle({
+        position: "fixed",
+        left,
+        width,
+        bottom: vh - rect.top + gap,
+        top: undefined,
+        maxHeight: Math.max(100, Math.min(240, spaceAbove - gap)),
+      });
+    } else {
+      setMenuStyle({
+        position: "fixed",
+        left,
+        width,
+        top: rect.bottom + gap,
+        bottom: undefined,
+        maxHeight: Math.max(100, Math.min(240, spaceBelow - gap)),
+      });
+    }
+  }, [options.length]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuStyle(null);
+      return;
+    }
+    updateMenuPosition();
+
+    const handleScroll = (event: Event) => {
+      const target = event.target as Node | null;
+      if (target && listRef.current?.contains(target)) return;
+      updateMenuPosition();
+    };
+    const handleResize = () => updateMenuPosition();
+
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [open, updateMenuPosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -167,45 +238,51 @@ export function SelectField({
           />
         </button>
 
-        {open && (
-          <div
-            ref={listRef}
-            id={listboxId}
-            role="listbox"
-            aria-labelledby={labelId}
-            className="select-field__listbox"
-          >
-            {options.map((opt, idx) => {
-              const isSelected = opt.value === value;
-              const isActive = idx === activeIndex;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  disabled={opt.disabled}
-                  className={`select-field__option${isSelected ? " is-selected" : ""}${isActive ? " is-focused" : ""}`}
-                  onMouseEnter={() => !opt.disabled && setActiveIndex(idx)}
-                  onClick={() => {
-                    if (opt.disabled) return;
-                    onChange(opt.value);
-                    setOpen(false);
-                    triggerRef.current?.focus();
-                  }}
-                >
-                  <span className="select-field__option-text">
-                    <span className="select-field__option-label">{opt.label}</span>
-                    {opt.description && (
-                      <span className="select-field__option-desc">{opt.description}</span>
+        {open &&
+          menuStyle &&
+          createPortal(
+            <div
+              ref={listRef}
+              id={listboxId}
+              role="listbox"
+              aria-labelledby={labelId}
+              className="select-field__listbox is-portal"
+              style={menuStyle}
+            >
+              {options.map((opt, idx) => {
+                const isSelected = opt.value === value;
+                const isActive = idx === activeIndex;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    disabled={opt.disabled}
+                    className={`select-field__option${isSelected ? " is-selected" : ""}${isActive ? " is-focused" : ""}`}
+                    onMouseEnter={() => !opt.disabled && setActiveIndex(idx)}
+                    onClick={() => {
+                      if (opt.disabled) return;
+                      onChange(opt.value);
+                      setOpen(false);
+                      triggerRef.current?.focus();
+                    }}
+                  >
+                    <span className="select-field__option-text">
+                      <span className="select-field__option-label">{opt.label}</span>
+                      {opt.description && (
+                        <span className="select-field__option-desc">{opt.description}</span>
+                      )}
+                    </span>
+                    {isSelected && (
+                      <Icon name="check" size={16} className="select-field__option-check" />
                     )}
-                  </span>
-                  {isSelected && <Icon name="check" size={16} className="select-field__option-check" />}
-                </button>
-              );
-            })}
-          </div>
-        )}
+                  </button>
+                );
+              })}
+            </div>,
+            document.body,
+          )}
       </div>
 
       {hasError ? (

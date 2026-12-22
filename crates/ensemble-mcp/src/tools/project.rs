@@ -2,8 +2,9 @@ use super::{authorize_write, check_read, emit_tool_activity, err_text, ok_json, 
 use crate::security::ApprovalRiskLevel;
 use crate::server::EnsembleMcpService;
 use crate::workspace::{
-    build_unified_preview, chapter_html, compute_snapshot_diff, default_new_project_title_or_now,
-    parse_history_commits, record_pre_mutation_snapshot, total_word_count,
+    build_unified_preview, chapter_html, commit_auto_snapshot, compute_snapshot_diff,
+    default_new_project_title_or_now, parse_history_commits, prepare_auto_snapshot,
+    total_word_count,
 };
 use ensemble_core::project::Ao3Project;
 use ensemble_core::serializer::ProjectSerializer;
@@ -211,6 +212,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(args.model.as_deref());
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
         let len = args.css.len();
 
         {
@@ -219,10 +221,11 @@ impl EnsembleMcpService {
             let Some(proj) = guard.project.as_mut() else {
                 return err_text("No project is currently open in Ensemble.");
             };
-            record_pre_mutation_snapshot(proj, &caller.name, "set_workskin_css");
+            prepare_auto_snapshot(proj, auto_snap, &caller.name, "update Work Skin CSS");
             proj.work_skin_css = args.css;
             let summary = format!("Updated Work Skin CSS ({} bytes)", len);
             proj.mark_dirty_by(&caller.name);
+            commit_auto_snapshot(proj, auto_snap, &caller.name, &summary);
             proj.agentic_data.append_history_entry(
                 &caller.name,
                 &caller_model,
@@ -667,6 +670,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(None);
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
 
         let res_payload = {
             let ws = self.handler.workspace();
@@ -674,6 +678,8 @@ impl EnsembleMcpService {
             let Some(proj) = guard.project.as_mut() else {
                 return err_text("No project is currently open in Ensemble.");
             };
+
+            prepare_auto_snapshot(proj, auto_snap, &caller.name, "update project metadata");
 
             if let Some(t) = args.title {
                 proj.title = t.trim().to_string();
@@ -717,6 +723,7 @@ impl EnsembleMcpService {
 
             default_new_project_title_or_now(proj);
             proj.mark_dirty_by(&caller.name);
+            commit_auto_snapshot(proj, auto_snap, &caller.name, "Updated project metadata");
             proj.agentic_data.append_history_entry(
                 &caller.name,
                 &caller_model,

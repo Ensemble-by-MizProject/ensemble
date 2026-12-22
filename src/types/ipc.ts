@@ -143,6 +143,8 @@ export interface AppSettingsDto {
   flagAllowHttpBuiltinBrowser: boolean;
   flagAllowHttpPluginBrowser: boolean;
   flagAllowHttpPlugins: boolean;
+  flagAutoSnapshotAutomation: boolean;
+  flagCliPluginInstaller: boolean;
   proseFont: string;
   codeFont: string;
   proseFontSize: number;

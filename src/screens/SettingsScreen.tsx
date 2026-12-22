@@ -1265,6 +1265,18 @@ export function SettingsScreen({
                         checked={themeState.settings.flagDeepLinkSkillInstall}
                         onChange={(checked) => updateSetting("flagDeepLinkSkillInstall", checked)}
                       />
+                      <SwitchControl
+                        label="Automatic Snapshots on Plugin & MCP Edits"
+                        description="Automatically record baseline and post-change revision snapshots whenever a plugin or MCP agent modifies chapters, Work Skin CSS, metadata, or Lore."
+                        checked={themeState.settings.flagAutoSnapshotAutomation}
+                        onChange={(checked) => updateSetting("flagAutoSnapshotAutomation", checked)}
+                      />
+                      <SwitchControl
+                        label="CLI Plugin & Skill Installer"
+                        description="Allow running 'ensemble plugin install/uninstall' (including '--local' directory paths and GitHub skill bundles) from your terminal."
+                        checked={themeState.settings.flagCliPluginInstaller}
+                        onChange={(checked) => updateSetting("flagCliPluginInstaller", checked)}
+                      />
                     </div>
 
                     <div className="flags-http-section" role="region" aria-labelledby="flags-http-heading">
@@ -1311,6 +1323,8 @@ export function SettingsScreen({
                             flagAllowHttpBuiltinBrowser: false,
                             flagAllowHttpPluginBrowser: false,
                             flagAllowHttpPlugins: false,
+                            flagAutoSnapshotAutomation: true,
+                            flagCliPluginInstaller: false,
                           })
                         }
                       >
@@ -1332,6 +1346,8 @@ export function SettingsScreen({
                             flagAllowHttpBuiltinBrowser: false,
                             flagAllowHttpPluginBrowser: false,
                             flagAllowHttpPlugins: false,
+                            flagAutoSnapshotAutomation: true,
+                            flagCliPluginInstaller: false,
                           });
                         }}
                       >

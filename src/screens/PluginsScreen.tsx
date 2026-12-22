@@ -31,7 +31,7 @@ import { SplitPillButton } from "../components/ui/SplitPillButton";
 import { SwitchControl } from "../components/ui/SwitchControl";
 import "../styles/plugins.css";
 
-export type PluginsScreenTab = "installed" | "samples" | "security";
+export type PluginsScreenTab = "installed" | "samples" | "permissions" | "security";
 
 type CategoryFilter = "All Samples" | "Formatting" | "AO3 Export" | "Lore & Notes" | "Work Skins";
 
@@ -124,6 +124,7 @@ export function PluginsScreen({
   const repoInputRef = useRef<HTMLInputElement>(null);
 
   const [activeTab, setActiveTab] = useState<PluginsScreenTab>(initialTab);
+  const [selectedPermissionPluginId, setSelectedPermissionPluginId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("All Samples");
 
@@ -255,6 +256,68 @@ export function PluginsScreen({
 
   const activeInstallCount = Object.keys(installingMap).length;
   const quarantinedCount = quarantinedPlugins.length;
+
+  const permissionCounts = useMemo(() => {
+    let overlays = 0;
+    let diagnostics = 0;
+    let browser = 0;
+    let network = 0;
+    for (const plugin of plugins) {
+      if (plugin.permissions.allowEditorOverlays) overlays += 1;
+      if (plugin.permissions.allowLinterDiagnostics) diagnostics += 1;
+      if (plugin.permissions.allowBrowser) browser += 1;
+      if (plugin.permissions.allowNetwork) network += 1;
+    }
+    return { overlays, diagnostics, browser, network };
+  }, [plugins]);
+
+  const effectivePermissionPluginId = useMemo(() => {
+    if (filteredInstalled.length === 0) return null;
+    if (
+      selectedPermissionPluginId &&
+      filteredInstalled.some((p) => p.id === selectedPermissionPluginId)
+    ) {
+      return selectedPermissionPluginId;
+    }
+    return filteredInstalled[0].id;
+  }, [filteredInstalled, selectedPermissionPluginId]);
+
+  const selectedPermissionPlugin = useMemo(
+    () => filteredInstalled.find((p) => p.id === effectivePermissionPluginId) ?? null,
+    [filteredInstalled, effectivePermissionPluginId],
+  );
+
+  const countActiveCapabilities = (plugin: PluginInfoDto): number => {
+    let count = 0;
+    if (plugin.permissions.allowEditorOverlays) count += 1;
+    if (plugin.permissions.allowLinterDiagnostics) count += 1;
+    if (plugin.permissions.allowBrowser) count += 1;
+    if (plugin.permissions.allowNetwork) count += 1;
+    return count;
+  };
+
+  const handlePermissionListKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    idx: number,
+  ) => {
+    if (filteredInstalled.length === 0) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      const next = filteredInstalled[(idx + 1) % filteredInstalled.length];
+      setSelectedPermissionPluginId(next.id);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      const prev =
+        filteredInstalled[(idx - 1 + filteredInstalled.length) % filteredInstalled.length];
+      setSelectedPermissionPluginId(prev.id);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setSelectedPermissionPluginId(filteredInstalled[0].id);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setSelectedPermissionPluginId(filteredInstalled[filteredInstalled.length - 1].id);
+    }
+  };
 
   const openSecurityReview = useCallback(async (req: SecurityReviewRequest) => {
     setReviewRequest(req);
@@ -585,7 +648,8 @@ export function PluginsScreen({
   const tabs: { id: PluginsScreenTab; label: string; icon: string }[] = [
     { id: "installed", label: `Installed (${plugins.length})`, icon: "extension" },
     { id: "samples", label: `Samples (${catalog.length})`, icon: "science" },
-    { id: "security", label: "Security & Permissions", icon: "verified_user" },
+    { id: "permissions", label: `Permissions (${plugins.length})`, icon: "tune" },
+    { id: "security", label: "Sandbox & Security", icon: "shield" },
   ];
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
@@ -1200,14 +1264,12 @@ export function PluginsScreen({
                               <Button
                                 variant="outlined"
                                 size="sm"
-                                icon="verified_user"
+                                icon="tune"
                                 disabled={isBusy}
-                                onClick={() =>
-                                  void openSecurityReview({
-                                    mode: "edit",
-                                    pluginId: plugin.id,
-                                  })
-                                }
+                                onClick={() => {
+                                  setSelectedPermissionPluginId(plugin.id);
+                                  setActiveTab("permissions");
+                                }}
                               >
                                 Permissions
                               </Button>
@@ -1226,6 +1288,279 @@ export function PluginsScreen({
                           </article>
                         );
                       })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === "permissions" && (
+                <div
+                  id="plugins-panel-permissions"
+                  role="tabpanel"
+                  aria-labelledby="plugins-tab-permissions"
+                  className="plugins-panel"
+                >
+                  {plugins.length === 0 ? (
+                    <EmptyStateCard
+                      icon="tune"
+                      title="No plugins installed"
+                      description="Install a local .er script or bundled sample to configure per-plugin capabilities and approved HTTPS domains."
+                      actionLabel="Browse Samples"
+                      actionIcon="science"
+                      onAction={() => setActiveTab("samples")}
+                      secondaryLabel="Install Local .er"
+                      onSecondary={() => void handleInstallLocal()}
+                    />
+                  ) : filteredInstalled.length === 0 ? (
+                    <EmptyStateCard
+                      icon="search_off"
+                      title="No matching plugins"
+                      description="No installed plugins match your current filter."
+                      actionLabel="Clear Filter"
+                      actionIcon="close"
+                      onAction={() => setSearchQuery("")}
+                    />
+                  ) : (
+                    <div className="permissions-master-detail">
+                      <aside className="permissions-list-pane" aria-label="Installed plugins">
+                        <div className="permissions-pane-header">
+                          <Icon name="extension" size={16} />
+                          <h2 className="permissions-pane-header__title">
+                            Plugins ({filteredInstalled.length})
+                          </h2>
+                        </div>
+                        <div className="permissions-plugin-list" role="listbox" aria-label="Select a plugin to configure permissions">
+                          {filteredInstalled.map((plugin, idx) => {
+                            const selected = plugin.id === effectivePermissionPluginId;
+                            const capCount = countActiveCapabilities(plugin);
+                            return (
+                              <button
+                                key={`perm-nav-${plugin.id}`}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                aria-current={selected ? "true" : undefined}
+                                className={`permissions-list-item${selected ? " is-active" : ""}`}
+                                onClick={() => setSelectedPermissionPluginId(plugin.id)}
+                                onKeyDown={(e) => handlePermissionListKeyDown(e, idx)}
+                              >
+                                <div className="permissions-list-item__top">
+                                  <span className="permissions-list-item__name">{plugin.name}</span>
+                                  <span className="permissions-list-item__version">v{plugin.version}</span>
+                                </div>
+                                <div className="permissions-list-item__meta">
+                                  <span
+                                    className={`plugin-status-pill ${
+                                      plugin.quarantined
+                                        ? "is-danger"
+                                        : plugin.enabled
+                                          ? "is-success"
+                                          : "is-muted"
+                                    }`}
+                                  >
+                                    {plugin.quarantined
+                                      ? "Quarantined"
+                                      : plugin.enabled
+                                        ? "Enabled"
+                                        : "Disabled"}
+                                  </span>
+                                  <span className="permissions-list-item__caps">
+                                    {capCount === 0
+                                      ? "Sandbox only"
+                                      : `${capCount} ${capCount === 1 ? "capability" : "capabilities"} active`}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </aside>
+
+                      <section className="permissions-detail-pane" aria-label="Selected plugin permissions">
+                        {selectedPermissionPlugin ? (
+                          <>
+                            <div className="permissions-detail-header">
+                              <div className="permissions-detail-header__identity">
+                                <div className="permissions-detail-header__title-row">
+                                  <h2 className="permissions-detail-header__name">
+                                    {selectedPermissionPlugin.name}
+                                  </h2>
+                                  <span className="installed-plugin-card__version">
+                                    v{selectedPermissionPlugin.version}
+                                  </span>
+                                </div>
+                                <div className="installed-plugin-card__submeta">
+                                  <span>By {selectedPermissionPlugin.author || "Unknown"}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    Peak {formatMemoryBytes(selectedPermissionPlugin.peakMemoryBytes)} / 64 MB
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="permissions-detail-header__actions">
+                                <SwitchControl
+                                  label={selectedPermissionPlugin.enabled ? "Enabled" : "Disabled"}
+                                  checked={selectedPermissionPlugin.enabled}
+                                  disabled={
+                                    busyPluginId === selectedPermissionPlugin.id ||
+                                    selectedPermissionPlugin.quarantined
+                                  }
+                                  onChange={(checked) =>
+                                    void handleToggleEnabled(selectedPermissionPlugin.id, checked)
+                                  }
+                                />
+                                <Button
+                                  variant="outlined"
+                                  size="sm"
+                                  icon="verified_user"
+                                  disabled={busyPluginId === selectedPermissionPlugin.id}
+                                  onClick={() =>
+                                    void openSecurityReview({
+                                      mode: "edit",
+                                      pluginId: selectedPermissionPlugin.id,
+                                    })
+                                  }
+                                >
+                                  Full Security Review
+                                </Button>
+                              </div>
+                            </div>
+
+                            {selectedPermissionPlugin.quarantined && (
+                              <div className="installed-plugin-card__alert" role="alert">
+                                <Icon name="gpp_maybe" size={16} />
+                                <span>
+                                  {selectedPermissionPlugin.quarantineReason ||
+                                    selectedPermissionPlugin.lastError ||
+                                    "Quarantined due to a sandbox policy violation."}
+                                </span>
+                              </div>
+                            )}
+
+                            <div className="permissions-detail-section">
+                              <h3 className="permissions-detail-section__title">Declared Scopes</h3>
+                              <div className="plugin-card__scopes">
+                                {selectedPermissionPlugin.scopes.map((scope) => (
+                                  <span
+                                    key={`perm-scope-${selectedPermissionPlugin.id}-${scope.label}`}
+                                    className={`plugin-scope-chip is-${scope.kind}`}
+                                  >
+                                    <Icon name={getScopeIcon(scope.kind)} size={13} />
+                                    <span>{scope.label}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="permissions-detail-section">
+                              <h3 className="permissions-detail-section__title">
+                                Runtime Capabilities
+                              </h3>
+                              <div className="security-perm-toggles">
+                                <SwitchControl
+                                  label="Rich Text Overlays"
+                                  description="Allow this plugin to render non-destructive inline annotations over the Rich Text editor."
+                                  checked={selectedPermissionPlugin.permissions.allowEditorOverlays}
+                                  disabled={busyPluginId === selectedPermissionPlugin.id}
+                                  onChange={(checked) =>
+                                    void handleQuickPermissionToggle(
+                                      selectedPermissionPlugin,
+                                      "allowEditorOverlays",
+                                      checked,
+                                    )
+                                  }
+                                />
+                                <SwitchControl
+                                  label="Linter Diagnostics"
+                                  description="Allow this plugin to contribute warnings and notes in the Diagnostics Plugins tab."
+                                  checked={selectedPermissionPlugin.permissions.allowLinterDiagnostics}
+                                  disabled={busyPluginId === selectedPermissionPlugin.id}
+                                  onChange={(checked) =>
+                                    void handleQuickPermissionToggle(
+                                      selectedPermissionPlugin,
+                                      "allowLinterDiagnostics",
+                                      checked,
+                                    )
+                                  }
+                                />
+                                <SwitchControl
+                                  label="In-App Browser (HTTPS, No-Redirect)"
+                                  description={
+                                    selectedPermissionPlugin.permissions.allowNetwork
+                                      ? "Scoped strictly to approved HTTPS domains with redirects blocked."
+                                      : "Requires outbound HTTPS access and approved domains."
+                                  }
+                                  checked={selectedPermissionPlugin.permissions.allowBrowser}
+                                  disabled={
+                                    busyPluginId === selectedPermissionPlugin.id ||
+                                    (!selectedPermissionPlugin.permissions.allowNetwork &&
+                                      !selectedPermissionPlugin.permissions.allowBrowser)
+                                  }
+                                  onChange={(checked) =>
+                                    void handleQuickPermissionToggle(
+                                      selectedPermissionPlugin,
+                                      "allowBrowser",
+                                      checked,
+                                    )
+                                  }
+                                />
+                              </div>
+                            </div>
+
+                            <div className="permissions-detail-section">
+                              <div className="permissions-detail-section__head">
+                                <h3 className="permissions-detail-section__title">
+                                  Approved HTTPS Domains
+                                </h3>
+                                <span className="plugin-status-pill is-muted">
+                                  {selectedPermissionPlugin.permissions.allowNetwork
+                                    ? "Outbound HTTPS On"
+                                    : "Outbound HTTPS Off"}
+                                </span>
+                              </div>
+                              {selectedPermissionPlugin.allowedDomains.length === 0 ? (
+                                <div className="security-well">
+                                  <Icon name="wifi_off" size={16} />
+                                  <span>
+                                    No outbound HTTPS domains approved for this plugin.
+                                  </span>
+                                </div>
+                              ) : (
+                                <ul className="security-domain-list">
+                                  {selectedPermissionPlugin.allowedDomains.map((domain) => (
+                                    <li
+                                      key={`sel-dom-${selectedPermissionPlugin.id}-${domain}`}
+                                      className="security-domain-item"
+                                    >
+                                      <code className="security-domain-item__host">{domain}</code>
+                                      <span className="security-domain-item__plugins">
+                                        {selectedPermissionPlugin.permissions.allowNetwork
+                                          ? "Allowed when plugin runs"
+                                          : "Blocked until Outbound HTTPS is enabled in Full Security Review"}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+
+                            <div className="security-well" role="note">
+                              <Icon name="content_paste_off" size={16} />
+                              <span>
+                                System clipboard reads always return <code>null</code> unless you
+                                paste text directly.
+                              </span>
+                            </div>
+                          </>
+                        ) : (
+                          <EmptyStateCard
+                            compact
+                            icon="tune"
+                            title="Select a plugin"
+                            description="Choose an installed plugin from the list to inspect and edit its permissions."
+                          />
+                        )}
+                      </section>
                     </div>
                   )}
                 </div>
@@ -1259,104 +1594,52 @@ export function PluginsScreen({
                   <div className="plugins-security-grid">
                   <section className="security-card">
                     <div className="security-card__header">
-                      <Icon name="policy" size={18} />
-                      <h2 className="security-card__title">Active Plugin Permissions</h2>
+                      <Icon name="tune" size={18} />
+                      <h2 className="security-card__title">Per-Plugin Permissions Summary</h2>
                     </div>
-                    {plugins.length === 0 ? (
-                      <EmptyStateCard
-                        compact
-                        icon="verified_user"
-                        title="No active plugin permissions"
-                        description="Install a plugin to inspect its declared scopes and runtime resource usage."
-                      />
-                    ) : (
-                      <ul className="security-perm-list">
-                        {plugins.map((plugin) => (
-                          <li key={`perm-${plugin.id}`} className="security-perm-item">
-                            <div className="security-perm-item__top">
-                              <span className="security-perm-item__name">{plugin.name}</span>
-                              <div className="security-perm-item__right">
-                                <span className="security-perm-item__meta">
-                                  Peak {formatMemoryBytes(plugin.peakMemoryBytes)} / 64 MB ·{" "}
-                                  {plugin.enabled ? "Enabled" : "Disabled"}
-                                </span>
-                                <Button
-                                  variant="text"
-                                  size="sm"
-                                  icon="verified_user"
-                                  onClick={() =>
-                                    void openSecurityReview({
-                                      mode: "edit",
-                                      pluginId: plugin.id,
-                                    })
-                                  }
-                                >
-                                  Review
-                                </Button>
-                              </div>
-                            </div>
-                            <div className="plugin-card__scopes">
-                              {plugin.scopes.map((scope) => (
-                                <span
-                                  key={`sec-${plugin.id}-${scope.label}`}
-                                  className={`plugin-scope-chip is-${scope.kind}`}
-                                >
-                                  <Icon name={getScopeIcon(scope.kind)} size={13} />
-                                  <span>{scope.label}</span>
-                                </span>
-                              ))}
-                            </div>
-                            <div className="security-perm-toggles">
-                              <SwitchControl
-                                label="Rich Text Overlays"
-                                checked={plugin.permissions.allowEditorOverlays}
-                                disabled={busyPluginId === plugin.id}
-                                onChange={(checked) =>
-                                  void handleQuickPermissionToggle(
-                                    plugin,
-                                    "allowEditorOverlays",
-                                    checked,
-                                  )
-                                }
-                              />
-                              <SwitchControl
-                                label="Linter Diagnostics"
-                                checked={plugin.permissions.allowLinterDiagnostics}
-                                disabled={busyPluginId === plugin.id}
-                                onChange={(checked) =>
-                                  void handleQuickPermissionToggle(
-                                    plugin,
-                                    "allowLinterDiagnostics",
-                                    checked,
-                                  )
-                                }
-                              />
-                              <SwitchControl
-                                label="In-App Browser (HTTPS, No-Redirect)"
-                                description={
-                                  plugin.permissions.allowNetwork
-                                    ? "Scoped strictly to approved HTTPS domains with redirects blocked."
-                                    : "Requires outbound HTTPS access and approved domains."
-                                }
-                                checked={plugin.permissions.allowBrowser}
-                                disabled={
-                                  busyPluginId === plugin.id ||
-                                  (!plugin.permissions.allowNetwork &&
-                                    !plugin.permissions.allowBrowser)
-                                }
-                                onChange={(checked) =>
-                                  void handleQuickPermissionToggle(
-                                    plugin,
-                                    "allowBrowser",
-                                    checked,
-                                  )
-                                }
-                              />
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                    <p className="security-card__desc">
+                      Manage capability toggles and approved HTTPS domains per plugin on the
+                      dedicated Permissions page.
+                    </p>
+                    <div className="security-summary-stats">
+                      <div className="security-summary-stat">
+                        <span className="security-summary-stat__value">{plugins.length}</span>
+                        <span className="security-summary-stat__label">Installed</span>
+                      </div>
+                      <div className="security-summary-stat">
+                        <span className="security-summary-stat__value">
+                          {permissionCounts.overlays}
+                        </span>
+                        <span className="security-summary-stat__label">Overlays</span>
+                      </div>
+                      <div className="security-summary-stat">
+                        <span className="security-summary-stat__value">
+                          {permissionCounts.diagnostics}
+                        </span>
+                        <span className="security-summary-stat__label">Diagnostics</span>
+                      </div>
+                      <div className="security-summary-stat">
+                        <span className="security-summary-stat__value">
+                          {permissionCounts.browser}
+                        </span>
+                        <span className="security-summary-stat__label">Browser</span>
+                      </div>
+                      <div className="security-summary-stat">
+                        <span className="security-summary-stat__value">
+                          {permissionCounts.network}
+                        </span>
+                        <span className="security-summary-stat__label">HTTPS</span>
+                      </div>
+                    </div>
+                    <div>
+                      <Button
+                        variant="outlined"
+                        icon="tune"
+                        onClick={() => setActiveTab("permissions")}
+                      >
+                        Manage Plugin Permissions
+                      </Button>
+                    </div>
                   </section>
 
                   <section className="security-card">

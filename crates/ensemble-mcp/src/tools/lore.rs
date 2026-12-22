@@ -1,6 +1,7 @@
 use super::{authorize_write, check_read, err_text, ok_json, WriteAuthSpec};
 use crate::security::ApprovalRiskLevel;
 use crate::server::EnsembleMcpService;
+use crate::workspace::{commit_auto_snapshot, prepare_auto_snapshot};
 use chrono::Utc;
 use ensemble_core::lore::{LoreConflict, LoreEntity, LoreHistoryEvent, LorePlan, LoreReference};
 use ensemble_core::lore_graph::{LoreGraph, LoreGraphNode};
@@ -271,6 +272,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(args.model.as_deref());
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
         let node_count = target_graph.nodes.len();
         let conn_count = target_graph.connectors.len();
         let box_count = target_graph.boxes.len();
@@ -281,12 +283,27 @@ impl EnsembleMcpService {
             let Some(proj) = guard.project.as_mut() else {
                 return err_text("No project is currently open in Ensemble.");
             };
+            prepare_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!("update lore graph '{}'", graph_name),
+            );
             if graph_name.is_empty() || graph_name == "data" {
                 proj.lore.default_graph = target_graph;
             } else {
                 proj.lore.named_graphs.insert(graph_name.clone(), target_graph);
             }
             proj.mark_dirty_by(&caller.name);
+            commit_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!(
+                    "Updated lore graph '{}' ({} nodes, {} connectors)",
+                    graph_name, node_count, conn_count
+                ),
+            );
             proj.agentic_data.append_history_entry(
                 &caller.name,
                 &caller_model,
@@ -391,6 +408,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(args.model.as_deref());
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
 
         let (out_label, out_type, out_x, out_y) = {
             let ws = self.handler.workspace();
@@ -398,6 +416,15 @@ impl EnsembleMcpService {
             let Some(proj) = guard.project.as_mut() else {
                 return err_text("No project is currently open in Ensemble.");
             };
+            if proj.lore.graph(&graph_name).is_none() {
+                return err_text(format!("Lore graph '{}' not found.", graph_name));
+            }
+            prepare_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!("upsert lore node '{}'", id),
+            );
             let Some(graph) = proj.lore.graph_mut(&graph_name) else {
                 return err_text(format!("Lore graph '{}' not found.", graph_name));
             };
@@ -441,6 +468,12 @@ impl EnsembleMcpService {
             let out = (node.label.clone(), node.node_type.clone(), node.x, node.y);
             graph.add_or_update_node(node);
             proj.mark_dirty_by(&caller.name);
+            commit_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!("Upserted lore node '{}' in '{}'", id, graph_name),
+            );
             proj.agentic_data.append_history_entry(
                 &caller.name,
                 &caller_model,
@@ -546,6 +579,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(args.model.as_deref());
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
 
         {
             let ws = self.handler.workspace();
@@ -553,11 +587,26 @@ impl EnsembleMcpService {
             let Some(proj) = guard.project.as_mut() else {
                 return err_text("No project is currently open in Ensemble.");
             };
+            if proj.lore.graph(&graph_name).is_none() {
+                return err_text(format!("Lore graph '{}' not found.", graph_name));
+            }
+            prepare_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!("connect lore nodes '{}' and '{}'", from_id, to_id),
+            );
             let Some(graph) = proj.lore.graph_mut(&graph_name) else {
                 return err_text(format!("Lore graph '{}' not found.", graph_name));
             };
             graph.connect_nodes(&from_id, &to_id, &arrow, &label, &style, &color);
             proj.mark_dirty_by(&caller.name);
+            commit_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!("Connected '{}' {} '{}' in '{}'", from_id, arrow, to_id, graph_name),
+            );
             proj.agentic_data.append_history_entry(
                 &caller.name,
                 &caller_model,
@@ -639,6 +688,7 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(args.model.as_deref());
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
 
         {
             let ws = self.handler.workspace();
@@ -646,11 +696,26 @@ impl EnsembleMcpService {
             let Some(proj) = guard.project.as_mut() else {
                 return err_text("No project is currently open in Ensemble.");
             };
+            if proj.lore.graph(&graph_name).is_none() {
+                return err_text(format!("Lore graph '{}' not found.", graph_name));
+            }
+            prepare_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!("move lore node '{}'", node_id),
+            );
             let Some(graph) = proj.lore.graph_mut(&graph_name) else {
                 return err_text(format!("Lore graph '{}' not found.", graph_name));
             };
             graph.update_node_position(&node_id, args.x, args.y);
             proj.mark_dirty_by(&caller.name);
+            commit_auto_snapshot(
+                proj,
+                auto_snap,
+                &caller.name,
+                &format!("Moved lore node '{}' to ({}, {})", node_id, args.x, args.y),
+            );
             proj.agentic_data.append_history_entry(
                 &caller.name,
                 &caller_model,
@@ -974,12 +1039,20 @@ impl EnsembleMcpService {
 
         let caller = self.caller_session();
         let caller_model = self.resolve_caller_model(args.model.as_deref());
+        let auto_snap = self.handler.security().config().auto_snapshot_on_write;
 
         let ws = self.handler.workspace();
         let mut guard = ws.lock();
         let Some(proj) = guard.project.as_mut() else {
             return err_text("No project is currently open in Ensemble.");
         };
+
+        prepare_auto_snapshot(
+            proj,
+            auto_snap,
+            &caller.name,
+            &format!("lore action '{}'", action),
+        );
 
         let lore = &mut proj.lore;
         let history_summary: String;
@@ -1213,6 +1286,7 @@ impl EnsembleMcpService {
         res.insert("historyCount".to_string(), json!(lore.history_events.len()));
 
         proj.mark_dirty_by(&caller.name);
+        commit_auto_snapshot(proj, auto_snap, &caller.name, &history_summary);
         proj.agentic_data.append_history_entry(
             &caller.name,
             &caller_model,

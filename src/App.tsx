@@ -149,6 +149,8 @@ const DEFAULT_THEME_STATE: ThemeStateDto = {
     flagAllowHttpBuiltinBrowser: false,
     flagAllowHttpPluginBrowser: false,
     flagAllowHttpPlugins: false,
+    flagAutoSnapshotAutomation: true,
+    flagCliPluginInstaller: false,
     proseFont: "Literata",
     codeFont: "IBM Plex Mono",
     proseFontSize: 16,
@@ -2020,6 +2022,12 @@ export function App() {
         open={activeModal === "snapshots"}
         onClose={() => setActiveModal("none")}
         hasProject={workspace.hasProject}
+        autoSnapshotEnabled={themeState.settings.flagAutoSnapshotAutomation}
+        onOpenFlags={() => {
+          setActiveModal("none");
+          setSettingsCategory("flags");
+          setView("settings");
+        }}
         onSnapshotCreated={() => {
           setSnapshotCount((c) => c + 1);
           showToast("Saved revision snapshot", "success");

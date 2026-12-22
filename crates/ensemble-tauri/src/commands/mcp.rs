@@ -83,6 +83,7 @@ pub(crate) fn security_config_from_settings(s: &AppSettings) -> McpSecurityConfi
         allow_disk_reload: s.mcp_allow_disk_reload,
         require_chapter_revision: s.mcp_require_chapter_revision,
         http_enabled: s.allow_mcp_access && s.mcp_http_enabled,
+        auto_snapshot_on_write: s.flag_auto_snapshot_automation,
     }
 }
 

@@ -1203,12 +1203,10 @@
   color: var(--color-text-secondary);
 }
 
-.select-field__listbox {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 95;
+.select-field__listbox,
+.select-field__listbox.is-portal {
+  position: fixed;
+  z-index: 1400;
   max-height: 240px;
   overflow-y: auto;
   padding: 4px;

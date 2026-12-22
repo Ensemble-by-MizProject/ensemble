@@ -10,7 +10,48 @@ export interface SnapshotsModalProps {
   open: boolean;
   onClose: () => void;
   hasProject: boolean;
+  autoSnapshotEnabled?: boolean;
+  onOpenFlags?: () => void;
   onSnapshotCreated?: (snapshot: SnapshotSummaryDto) => void;
+}
+
+type SnapshotSourceKind = "manual" | "plugin" | "mcp" | "baseline";
+type SnapshotFilter = "all" | "manual" | "plugin" | "mcp";
+
+const SNAPSHOT_FILTERS: { id: SnapshotFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "manual", label: "Manual" },
+  { id: "plugin", label: "Plugin" },
+  { id: "mcp", label: "MCP" },
+];
+
+function classifySnapshotSource(snap: SnapshotSummaryDto): SnapshotSourceKind {
+  const msg = snap.message || "";
+  const author = snap.author || "";
+  if (msg.startsWith("[Auto · Plugin]") || author.startsWith("Plugin (")) {
+    return "plugin";
+  }
+  if (msg.startsWith("[Auto · MCP]") || author.startsWith("MCP (")) {
+    return "mcp";
+  }
+  if (msg.startsWith("Baseline before ") || author === "Baseline" || author.startsWith("Baseline <")) {
+    return "baseline";
+  }
+  return "manual";
+}
+
+function getSourceBadgeLabel(kind: SnapshotSourceKind): string {
+  switch (kind) {
+    case "plugin":
+      return "Plugin";
+    case "mcp":
+      return "MCP";
+    case "baseline":
+      return "Baseline";
+    case "manual":
+    default:
+      return "Manual";
+  }
 }
 
 type DiffLineKind = "add" | "del" | "hunk" | "meta" | "context";
@@ -41,11 +82,14 @@ export function SnapshotsModal({
   open,
   onClose,
   hasProject,
+  autoSnapshotEnabled = true,
+  onOpenFlags,
   onSnapshotCreated,
 }: SnapshotsModalProps) {
   const messageInputId = useId();
 
   const [snapshots, setSnapshots] = useState<SnapshotSummaryDto[]>([]);
+  const [sourceFilter, setSourceFilter] = useState<SnapshotFilter>("all");
   const [loadingList, setLoadingList] = useState(false);
   const [listError, setListError] = useState("");
 
@@ -149,6 +193,12 @@ export function SnapshotsModal({
   };
 
   const diffLines = diff?.diffText ? diff.diffText.split("\n") : [];
+  const filteredSnapshots = snapshots.filter((snap) => {
+    if (sourceFilter === "all") return true;
+    const kind = classifySnapshotSource(snap);
+    if (sourceFilter === "manual") return kind === "manual" || kind === "baseline";
+    return kind === sourceFilter;
+  });
 
   return (
     <ModalDialog
@@ -159,9 +209,24 @@ export function SnapshotsModal({
       icon="history"
       size="xl"
       footer={
-        <Button variant="outlined" onClick={onClose}>
-          Close
-        </Button>
+        <div className="snapshots-footer-row">
+          <div className="snapshots-auto-status" role="status">
+            <span
+              className={`snapshot-source-pill ${autoSnapshotEnabled ? "is-plugin" : "is-manual"}`}
+            >
+              <Icon name={autoSnapshotEnabled ? "history" : "history_toggle_off"} size={13} />
+              <span>Auto-Snapshots: {autoSnapshotEnabled ? "On" : "Off"}</span>
+            </span>
+            {onOpenFlags && (
+              <Button variant="text" size="sm" icon="flag" onClick={onOpenFlags}>
+                Configure in Flags
+              </Button>
+            )}
+          </div>
+          <Button variant="outlined" onClick={onClose}>
+            Close
+          </Button>
+        </div>
       }
     >
       {!hasProject ? (
@@ -209,7 +274,8 @@ export function SnapshotsModal({
             <section className="snapshots-list-pane" aria-label="Saved snapshots">
               <div className="snapshots-pane-header">
                 <h3 className="snapshots-pane-header__title">
-                  Saved Checkpoints ({snapshots.length})
+                  Saved Checkpoints ({filteredSnapshots.length}
+                  {sourceFilter !== "all" ? ` / ${snapshots.length}` : ""})
                 </h3>
                 <Button
                   variant="icon"
@@ -220,6 +286,25 @@ export function SnapshotsModal({
                   disabled={loadingList}
                 />
               </div>
+
+              {snapshots.length > 0 && (
+                <div className="snapshots-filter-bar" role="group" aria-label="Filter snapshots by source">
+                  {SNAPSHOT_FILTERS.map((chip) => {
+                    const active = sourceFilter === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        aria-pressed={active}
+                        className={`snapshots-filter-chip${active ? " is-active" : ""}`}
+                        onClick={() => setSourceFilter(chip.id)}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {loadingList && snapshots.length === 0 ? (
                 <LoadingStateCard title="Loading snapshots..." compact />
@@ -237,10 +322,18 @@ export function SnapshotsModal({
                   description="No snapshots yet. Save a snapshot before major edits."
                   compact
                 />
+              ) : filteredSnapshots.length === 0 ? (
+                <EmptyStateCard
+                  icon="filter_alt_off"
+                  title={`No ${sourceFilter} snapshots`}
+                  description="No checkpoints match the selected source filter."
+                  compact
+                />
               ) : (
                 <div className="snapshots-list" role="list">
-                  {snapshots.map((snap) => {
+                  {filteredSnapshots.map((snap) => {
                     const isActive = snap.hash === selectedHash;
+                    const sourceKind = classifySnapshotSource(snap);
                     return (
                       <button
                         key={snap.hash}
@@ -255,7 +348,12 @@ export function SnapshotsModal({
                           <span className="snapshot-item__hash">{snap.hash.slice(0, 8)}</span>
                         </div>
                         <div className="snapshot-item__meta">
-                          <span>{snap.author || "Anonymous"}</span>
+                          <span className="snapshot-item__author-wrap">
+                            <span className={`snapshot-source-pill is-${sourceKind}`}>
+                              {getSourceBadgeLabel(sourceKind)}
+                            </span>
+                            <span className="snapshot-item__author">{snap.author || "Anonymous"}</span>
+                          </span>
                           <span>{formatSnapshotDate(snap.date)}</span>
                         </div>
                       </button>
