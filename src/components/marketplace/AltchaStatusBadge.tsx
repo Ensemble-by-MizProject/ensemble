@@ -19,12 +19,12 @@ export function AltchaStatusBadge({ status, errorMessage }: AltchaStatusBadgePro
 
   const label =
     status === "solving"
-      ? "Verifying proof-of-work..."
+      ? "Verifying..."
       : status === "verified"
-        ? "ALTCHA verified"
+        ? "Verified"
         : status === "error"
-          ? errorMessage || "ALTCHA verification failed"
-          : "Protected by silent ALTCHA";
+          ? errorMessage || "Verification failed"
+          : "Bot protection active";
 
   return (
     <span
