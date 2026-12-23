@@ -2,9 +2,10 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use chrono::Utc;
 use ensemble_net::wrangling::{
-    fetch_wrangling_manifest_for_tag, probe_latest_wrangling_release_tag, LoadedWranglingIndex,
-    WranglingCacheStore, WranglingSuggestion, WranglingTagKind, WranglingTotals,
-    DEFAULT_WRANGLING_REPO_NAME, DEFAULT_WRANGLING_REPO_OWNER, WRANGLING_ISSUE_URL,
+    fetch_wrangling_manifest_for_tag, probe_latest_wrangling_release_tag_optional,
+    LoadedWranglingIndex, WranglingCacheStore, WranglingSuggestion, WranglingTagKind,
+    WranglingTotals, DEFAULT_WRANGLING_REPO_NAME, DEFAULT_WRANGLING_REPO_OWNER,
+    WRANGLING_ISSUE_URL,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -62,32 +63,38 @@ pub fn get_wrangling_cache_status(state: State<'_, AppState>) -> AppResult<Wrang
 pub async fn check_wrangling_updates(
     state: State<'_, AppState>,
 ) -> AppResult<WranglingCacheStatusDto> {
-    let discovered = probe_latest_wrangling_release_tag(
+    let discovered_opt = probe_latest_wrangling_release_tag_optional(
         DEFAULT_WRANGLING_REPO_OWNER,
         DEFAULT_WRANGLING_REPO_NAME,
     )
     .await
     .map_err(AppError::Network)?;
 
-    // Ensure an approved GitHub Release actually published manifest.json for this tag.
-    fetch_wrangling_manifest_for_tag(
-        DEFAULT_WRANGLING_REPO_OWNER,
-        DEFAULT_WRANGLING_REPO_NAME,
-        &discovered.tag,
-    )
-    .await
-    .map_err(AppError::Network)?;
+    let resolved_tag = match discovered_opt {
+        None => None,
+        Some(discovered) => match fetch_wrangling_manifest_for_tag(
+            DEFAULT_WRANGLING_REPO_OWNER,
+            DEFAULT_WRANGLING_REPO_NAME,
+            &discovered.tag,
+        )
+        .await
+        {
+            Ok(_) => Some(discovered.tag),
+            Err(err) if err.contains("HTTP 404") => None,
+            Err(err) => return Err(AppError::Network(err)),
+        },
+    };
 
     let now = Utc::now().to_rfc3339();
     let store = WranglingCacheStore::open_default();
     let mut meta = store.load_meta();
-    meta.latest_available_tag = Some(discovered.tag.clone());
+    meta.latest_available_tag = resolved_tag.clone();
     meta.last_checked_at = Some(now.clone());
     meta.last_error = None;
     store.save_meta(&meta).map_err(AppError::Project)?;
 
     let mut idx = state.wrangling_index.lock();
-    idx.latest_available_tag = Some(discovered.tag);
+    idx.latest_available_tag = resolved_tag;
     idx.last_checked_at = Some(now);
     Ok(build_status_dto(&idx))
 }
@@ -96,6 +103,19 @@ pub async fn check_wrangling_updates(
 pub async fn sync_wrangling_cache(
     state: State<'_, AppState>,
 ) -> AppResult<WranglingCacheStatusDto> {
+    let discovered_opt = probe_latest_wrangling_release_tag_optional(
+        DEFAULT_WRANGLING_REPO_OWNER,
+        DEFAULT_WRANGLING_REPO_NAME,
+    )
+    .await
+    .map_err(AppError::Network)?;
+    if discovered_opt.is_none() {
+        return Err(AppError::Validation(
+            "No public wrangling release tag (vX.Y.Z) has been published yet. Ensemble will continue using the built-in starter dataset."
+                .to_string(),
+        ));
+    }
+
     let store = WranglingCacheStore::open_default();
     let fresh = store
         .sync_from_github_release(DEFAULT_WRANGLING_REPO_OWNER, DEFAULT_WRANGLING_REPO_NAME)

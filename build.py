@@ -633,6 +633,103 @@ class EnsembleBuilder:
             return self.package_inno(dist_dir)
         return 0
 
+    def package_macos(self) -> int:
+        bdir = self.config.resolved_build_dir()
+        out_dir = self.config.resolved_output_dir()
+        app_bundle = bdir / "Ensemble.app"
+        contents_dir = app_bundle / "Contents"
+        macos_dir = contents_dir / "MacOS"
+        resources_dir = contents_dir / "Resources"
+
+        self.log(f"[MACOS-PKG] Staging experimental macOS app bundle into {app_bundle}...")
+        if app_bundle.exists():
+            shutil.rmtree(app_bundle, ignore_errors=True)
+        macos_dir.mkdir(parents=True, exist_ok=True)
+        resources_dir.mkdir(parents=True, exist_ok=True)
+
+        profile_dir = "release" if self._is_release_profile() else "debug"
+        candidates = [
+            bdir / "ensemble",
+            out_dir / "ensemble",
+            REPO_ROOT / "target" / profile_dir / "ensemble",
+        ]
+        exe_src = next((p for p in candidates if p.exists()), None)
+        if not exe_src:
+            self.log("[ERROR] Could not find compiled ensemble binary for macOS packaging.")
+            return 1
+
+        exe_dst = macos_dir / "ensemble"
+        shutil.copy2(exe_src, exe_dst)
+        exe_dst.chmod(exe_dst.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+
+        icns_src = REPO_ROOT / "crates" / "ensemble-tauri" / "icons" / "icon.icns"
+        if icns_src.exists():
+            shutil.copy2(icns_src, resources_dir / "icon.icns")
+
+        full_ver = self.config.full_version()
+        info_plist = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>Ensemble</string>
+  <key>CFBundleName</key>
+  <string>Ensemble</string>
+  <key>CFBundleIdentifier</key>
+  <string>org.ensemble.Ensemble</string>
+  <key>CFBundleExecutable</key>
+  <string>ensemble</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>{full_ver}</string>
+  <key>CFBundleVersion</key>
+  <string>{full_ver}</string>
+  <key>CFBundleIconFile</key>
+  <string>icon.icns</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+"""
+        (contents_dir / "Info.plist").write_text(info_plist, encoding="utf-8")
+
+        arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
+        variant_suffix = "-debug" if self.config.build_type.lower() == "debug" else ""
+        archive_stem = f"Ensemble-{full_ver}-macos-{arch}{variant_suffix}"
+        tar_path = out_dir / f"{archive_stem}.tar.gz"
+        ret = self.run_cmd(["tar", "-czf", str(tar_path), "-C", str(bdir), "Ensemble.app"])
+        if ret != 0:
+            self.log("[ERROR] Failed creating macOS .tar.gz archive.")
+            return ret
+        self.log(f"[SUCCESS] macOS archive created: {tar_path}")
+
+        hdiutil = shutil.which("hdiutil")
+        if hdiutil:
+            dmg_path = out_dir / f"{archive_stem}.dmg"
+            if dmg_path.exists():
+                try:
+                    dmg_path.unlink()
+                except OSError:
+                    pass
+            dmg_ret = self.run_cmd([
+                hdiutil,
+                "create",
+                "-volname",
+                "Ensemble",
+                "-srcfolder",
+                str(app_bundle),
+                "-ov",
+                "-format",
+                "UDZO",
+                str(dmg_path),
+            ])
+            if dmg_ret == 0:
+                self.log(f"[SUCCESS] macOS disk image created: {dmg_path}")
+            else:
+                self.log("[WARN] hdiutil DMG creation failed; .tar.gz archive is still available.")
+        return 0
+
     # ------------------------------------------------------------------
     # Inno Setup
     # ------------------------------------------------------------------
@@ -806,6 +903,8 @@ class EnsembleBuilder:
                 ret = self.package_linux()
             elif self.config.target == "windows":
                 ret = self.package_windows()
+            elif self.config.target == "macos":
+                ret = self.package_macos()
             if ret != 0:
                 return ret
 
@@ -1581,7 +1680,7 @@ Note: flag values beginning with '-' must use the '=' form, e.g. --cxxflags="-O2
     )
 
     parser.add_argument("shorthand", nargs="*", help="Optional shorthand commands (e.g. debug, release, test, clean, appimage, win, installer)")
-    parser.add_argument("--target", "-t", choices=["linux", "windows", "appimage"], default="linux", help="Target platform / package format")
+    parser.add_argument("--target", "-t", choices=["linux", "windows", "appimage", "macos"], default="linux", help="Target platform / package format")
     parser.add_argument("--build-type", "-b", choices=["Debug", "Release", "RelWithDebInfo", "MinSizeRel"], default="Debug", help="Cargo build profile configuration")
     parser.add_argument("--build-dir", default="", help="Path to staging/packaging build directory")
     parser.add_argument("--output-dir", "-o", default="", help="Output directory for binaries / packages")
@@ -1651,6 +1750,9 @@ def main():
             target = "linux"
         elif low in ("appimage", "--appimage"):
             target = "appimage"
+            run_package = True
+        elif low in ("mac", "macos", "darwin", "--macos"):
+            target = "macos"
             run_package = True
         elif low in ("clean", "--clean"):
             run_clean = True

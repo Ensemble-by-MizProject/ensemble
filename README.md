@@ -36,7 +36,7 @@
   - **Opt-in Streamable HTTP:** Disabled by default; enables `http://127.0.0.1:26303/mcp` with a rotatable 256-bit Bearer token and strict `Origin` header validation to block cross-site/DNS-rebinding requests.
   - **Granular security modes:** `Read-only`, `Ask before write` (default, with a live approval bar and `Review` modal offering Deny, Allow once, Allow for 10 min, or Always allow this session), and `Always allow`.
   - **36 MCP tools & 12 bundled offline writing skills:** Exposes project and guide resources alongside 12 bundled offline Markdown writing skills (`resources/agent-kit/skills/`) and security-validated community `SKILL.md` imports (`ensemble://skills/community/<author>/<skill-name>`).
-- **Sandboxed Scripting Plugins (`.er`):** Pure-Rust (`#![forbid(unsafe_code)]`) AST interpreter enforcing resource limits, declarative UI windows, HTTPS-only mediated networking, and anti-redirect/homograph quarantine. Supports multi-window floating plugin sessions (custom frameless chrome, titlebar-only compact minimize, close-protection pin, sidebar `Active Plugins` sessions, toolbar pinning, and right-click `Plugins` submenu), a pre-install static security review modal with SHA-256 provenance badges (`Bundled & Verified`, `Trusted Local Hash`, `Unverified Script`) and publisher hash verification, bundled **Samples**, and online **Marketplace (Coming soon)**.
+- **Sandboxed Scripting Plugins (`.er`):** Pure-Rust (`#![forbid(unsafe_code)]`) AST interpreter enforcing resource limits, declarative UI windows, HTTPS-only mediated networking, and anti-redirect/homograph quarantine. Supports multi-window floating plugin sessions (custom frameless chrome, titlebar-only compact minimize, close-protection pin, sidebar `Active Plugins` sessions, toolbar pinning, and right-click `Plugins` submenu), a pre-install static security review modal with SHA-256 provenance badges (`Bundled & Verified`, `Trusted Local Hash`, `Unverified Script`) and publisher hash verification, bundled **Samples**, and the online **Marketplace**.
 - **Cross-Platform Task Manager & Single Instance:** Inspect live OS/RAM/chapter memory telemetry via `sysinfo` and open `.ao3proj` files cleanly from your file manager without spawning duplicate instances.
 
 ---
@@ -151,6 +151,19 @@ By default, Ensemble stores stories in a portable standard PKZIP-compressed `.ao
 
 ---
 
+## Platform Support Matrix
+
+| Platform | Target / Artifacts | Status | Notes |
+| :--- | :--- | :--- | :--- |
+| **Linux (x86_64)** | AppImage, portable `.tar.gz` | Supported | Actively developed and tested on desktop Linux (WebKitGTK 4.1). |
+| **Windows (x86_64)** | Inno Setup `.exe`, portable `.zip` | Supported | Built on `windows-2022` CI with Edge WebView2 Runtime. |
+| **macOS (Apple Silicon `arm64`)** | `.dmg`, `.tar.gz` (`Ensemble.app`) | **Experimental (Very New)** | Compiled in GitHub Actions (`macos-14`); not locally tested on real Mac hardware. |
+
+> [!WARNING]
+> **Experimental macOS Support Notice:** macOS support is very new and experimental. The original developer does not own a Mac and cannot run or test macOS builds directly. macOS artifacts are compiled automatically via GitHub Actions CI (`macos-14`), may be unsigned (Gatekeeper warnings apply), and rely on community testers for bug reports and verification.
+
+---
+
 ## System Requirements & Building from Source
 
 ### Prerequisites
@@ -161,6 +174,7 @@ By default, Ensemble stores stories in a portable standard PKZIP-compressed `.ao
   - **Debian / Ubuntu (22.04 / 24.04+):** `sudo apt install cargo rustc pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev`
   - **Fedora:** `sudo dnf install cargo rust pkgconfig webkit2gtk4.1-devel gtk3-devel librsvg2-devel openssl-devel`
 - **Windows:** MSVC Build Tools (`x86_64-pc-windows-msvc`) and Microsoft Edge WebView2 Runtime (preinstalled on Windows 10/11).
+- **macOS (Experimental):** Xcode Command Line Tools (`xcode-select --install`). No local Mac hardware is available to the maintainer, so please report any build or runtime issues you encounter.
 
 ### Development & Build Commands
 

@@ -13,6 +13,10 @@ pub const DEFAULT_CATALOG_PRIMARY_URL: &str =
     "https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-marketplace-repository/main/catalog.json";
 pub const DEFAULT_CATALOG_FALLBACK_URL: &str =
     "https://cdn.jsdelivr.net/gh/Ensemble-by-MizProject/ensemble-marketplace-repository@main/catalog.json";
+pub const DEFAULT_PLUGINS_CATALOG_PRIMARY_URL: &str =
+    "https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-marketplace-repository/main/plugins.json";
+pub const DEFAULT_PLUGINS_CATALOG_FALLBACK_URL: &str =
+    "https://cdn.jsdelivr.net/gh/Ensemble-by-MizProject/ensemble-marketplace-repository@main/plugins.json";
 pub const DEFAULT_REVOCATIONS_PRIMARY_URL: &str =
     "https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-vulnerability-reports/main/revocations.json";
 pub const DEFAULT_REVOCATIONS_FALLBACK_URL: &str =
@@ -20,6 +24,7 @@ pub const DEFAULT_REVOCATIONS_FALLBACK_URL: &str =
 pub const DEFAULT_WEB_PORTAL_URL: &str = "https://mizproject.bluepearl394.workers.dev";
 
 pub const ENV_CATALOG_URL: &str = "ENSEMBLE_MARKETPLACE_CATALOG_URL";
+pub const ENV_PLUGINS_CATALOG_URL: &str = "ENSEMBLE_MARKETPLACE_PLUGINS_URL";
 pub const ENV_REVOCATIONS_URL: &str = "ENSEMBLE_MARKETPLACE_REVOCATIONS_URL";
 pub const ENV_WEB_URL: &str = "ENSEMBLE_MARKETPLACE_WEB_URL";
 
@@ -58,12 +63,15 @@ const FEED_ALLOWED_REDIRECT_HOSTS: &[&str] = &["raw.githubusercontent.com", "cdn
 pub struct MarketplaceEndpointsConfig {
     pub catalog_primary_url: String,
     pub catalog_fallback_url: String,
+    pub plugins_primary_url: String,
+    pub plugins_fallback_url: String,
     pub revocations_primary_url: String,
     pub revocations_fallback_url: String,
     pub web_portal_url: String,
     pub dev_override_active: bool,
     pub skip_remote_scouring: bool,
     pub catalog_overridden: bool,
+    pub plugins_overridden: bool,
     pub revocations_overridden: bool,
     pub web_overridden: bool,
 }
@@ -73,12 +81,15 @@ impl Default for MarketplaceEndpointsConfig {
         Self {
             catalog_primary_url: DEFAULT_CATALOG_PRIMARY_URL.to_string(),
             catalog_fallback_url: DEFAULT_CATALOG_FALLBACK_URL.to_string(),
+            plugins_primary_url: DEFAULT_PLUGINS_CATALOG_PRIMARY_URL.to_string(),
+            plugins_fallback_url: DEFAULT_PLUGINS_CATALOG_FALLBACK_URL.to_string(),
             revocations_primary_url: DEFAULT_REVOCATIONS_PRIMARY_URL.to_string(),
             revocations_fallback_url: DEFAULT_REVOCATIONS_FALLBACK_URL.to_string(),
             web_portal_url: DEFAULT_WEB_PORTAL_URL.to_string(),
             dev_override_active: false,
             skip_remote_scouring: false,
             catalog_overridden: false,
+            plugins_overridden: false,
             revocations_overridden: false,
             web_overridden: false,
         }
@@ -128,6 +139,24 @@ impl MarketplaceEndpointsConfig {
             std::env::var(ENV_REVOCATIONS_URL).ok().as_deref(),
             std::env::var(ENV_WEB_URL).ok().as_deref(),
         );
+        if let Some(raw) = std::env::var(ENV_PLUGINS_CATALOG_URL)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            match validate_loopback_dev_url(&raw) {
+                Ok(url) => {
+                    cfg.plugins_primary_url = url.clone();
+                    cfg.plugins_fallback_url = url;
+                    cfg.plugins_overridden = true;
+                    cfg.dev_override_active = true;
+                    cfg.skip_remote_scouring = true;
+                }
+                Err(err) => {
+                    log::warn!("Ignoring invalid {}: {}", ENV_PLUGINS_CATALOG_URL, err);
+                }
+            }
+        }
         cfg
     }
 

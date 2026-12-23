@@ -30,7 +30,9 @@ import type {
   MarketplaceCommentDto,
   MarketplaceCommentsResponseDto,
   MarketplaceCommentTargetType,
+  MarketplacePluginEntryDto,
   MarketplaceRuntimeInfoDto,
+  PluginsMarketplaceCatalogDto,
   McpStatusDto,
   McpTestResultDto,
   MizProjectAccountStatusDto,
@@ -2065,6 +2067,19 @@ export const api = {
       updatedAt: "",
       error: "Live revocation sync is only available inside the Ensemble desktop runtime.",
       devOverrideActive: false,
+    };
+  },
+
+  async fetchPluginsMarketplaceCatalog(): Promise<PluginsMarketplaceCatalogDto> {
+    if (isTauriRuntime()) {
+      return invoke("fetch_plugins_marketplace_catalog");
+    }
+    return {
+      generatedAt: "",
+      plugins: [] as MarketplacePluginEntryDto[],
+      source: "none",
+      error: null,
+      webPortalUrl: "https://mizproject.bluepearl394.workers.dev",
     };
   },
 

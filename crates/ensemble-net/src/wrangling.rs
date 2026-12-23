@@ -22,7 +22,10 @@ pub const MAX_WRANGLING_INFO_REFS_BYTES: usize = 1024 * 1024;
 pub const MAX_WRANGLING_SHARDS: usize = 128;
 pub const MAX_ENTRIES_PER_SHARD: usize = 25_000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-const USER_AGENT_VALUE: &str = "Ensemble-Desktop/1.3.0";
+
+fn wrangling_user_agent() -> String {
+    format!("Ensemble-Desktop/{}", ensemble_core::APP_VERSION)
+}
 
 const STARTER_BUNDLE_JSON: &str = include_str!("../resources/wrangling_starter.json");
 
@@ -840,7 +843,7 @@ fn validate_wrangling_manifest(manifest: &WranglingManifest, expected_tag: &str)
     Ok(())
 }
 
-pub fn parse_info_refs_latest_semver_tag(body: &str) -> Result<DiscoveredWranglingTag, String> {
+pub fn parse_info_refs_latest_semver_tag_optional(body: &str) -> Option<DiscoveredWranglingTag> {
     // Track lightweight tags and peeled annotated tags (^{}).
     let mut tags: BTreeMap<String, String> = BTreeMap::new();
     for line in body.lines() {
@@ -873,17 +876,16 @@ pub fn parse_info_refs_latest_semver_tag(body: &str) -> Result<DiscoveredWrangli
         }
     }
 
-    let best = tags
-        .into_iter()
-        .filter_map(|(tag, sha)| {
-            parse_strict_semver_tag(&tag).map(|ver| (ver, tag, sha))
-        })
-        .max_by(|a, b| a.0.cmp(&b.0));
+    tags.into_iter()
+        .filter_map(|(tag, sha)| parse_strict_semver_tag(&tag).map(|ver| (ver, tag, sha)))
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, tag, commit_sha)| DiscoveredWranglingTag { tag, commit_sha })
+}
 
-    match best {
-        Some((_, tag, commit_sha)) => Ok(DiscoveredWranglingTag { tag, commit_sha }),
-        None => Err("No strict SemVer release tags (vX.Y.Z) found in wrangling repository.".to_string()),
-    }
+pub fn parse_info_refs_latest_semver_tag(body: &str) -> Result<DiscoveredWranglingTag, String> {
+    parse_info_refs_latest_semver_tag_optional(body).ok_or_else(|| {
+        "No strict SemVer release tags (vX.Y.Z) found in wrangling repository.".to_string()
+    })
 }
 
 fn build_github_client() -> Result<Client, String> {
@@ -904,7 +906,7 @@ fn build_github_client() -> Result<Client, String> {
     Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .redirect(policy)
-        .user_agent(USER_AGENT_VALUE)
+        .user_agent(wrangling_user_agent())
         .build()
         .map_err(|e| format!("Failed creating HTTPS client: {}", e))
 }
@@ -936,10 +938,10 @@ async fn read_bounded_response(
     Ok(buf)
 }
 
-pub async fn probe_latest_wrangling_release_tag(
+pub async fn probe_latest_wrangling_release_tag_optional(
     owner: &str,
     repo: &str,
-) -> Result<DiscoveredWranglingTag, String> {
+) -> Result<Option<DiscoveredWranglingTag>, String> {
     let url = format!(
         "https://github.com/{}/{}.git/info/refs?service=git-upload-pack",
         owner, repo
@@ -947,13 +949,24 @@ pub async fn probe_latest_wrangling_release_tag(
     let client = build_github_client()?;
     let resp = client
         .get(&url)
-        .header(USER_AGENT, USER_AGENT_VALUE)
+        .header(USER_AGENT, wrangling_user_agent())
         .send()
         .await
         .map_err(|e| format!("Could not check wrangling release tags: {}", e))?;
     let bytes = read_bounded_response(resp, MAX_WRANGLING_INFO_REFS_BYTES, "info/refs").await?;
     let body = String::from_utf8_lossy(&bytes);
-    parse_info_refs_latest_semver_tag(&body)
+    Ok(parse_info_refs_latest_semver_tag_optional(&body))
+}
+
+pub async fn probe_latest_wrangling_release_tag(
+    owner: &str,
+    repo: &str,
+) -> Result<DiscoveredWranglingTag, String> {
+    probe_latest_wrangling_release_tag_optional(owner, repo)
+        .await?
+        .ok_or_else(|| {
+            "No strict SemVer release tags (vX.Y.Z) found in wrangling repository.".to_string()
+        })
 }
 
 pub async fn fetch_wrangling_manifest_for_tag(
@@ -972,7 +985,7 @@ pub async fn fetch_wrangling_manifest_for_tag(
     let client = build_github_client()?;
     let resp = client
         .get(parsed_url)
-        .header(USER_AGENT, USER_AGENT_VALUE)
+        .header(USER_AGENT, wrangling_user_agent())
         .send()
         .await
         .map_err(|e| format!("Failed downloading wrangling manifest.json: {}", e))?;
@@ -1007,7 +1020,7 @@ pub async fn fetch_wrangling_shard_for_tag(
     let client = build_github_client()?;
     let resp = client
         .get(parsed_url)
-        .header(USER_AGENT, USER_AGENT_VALUE)
+        .header(USER_AGENT, wrangling_user_agent())
         .send()
         .await
         .map_err(|e| format!("Failed downloading shard '{}': {}", shard.filename, e))?;
@@ -1459,5 +1472,15 @@ ffffffffffffffffffffffffffffffffffffffff refs/tags/not-semver
         assert_eq!(fallback.source, "bundled-starter");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn semver_tag_parser_returns_none_when_repo_has_only_branches() {
+        let refs_only_main = "001e# service=git-upload-pack\n\
+000001592015e44f16e2725490227d3c16b8ec9a4091b85a HEAD\0symref=HEAD:refs/heads/main\n\
+003d2015e44f16e2725490227d3c16b8ec9a4091b85a refs/heads/main\n\
+0000";
+        assert!(parse_info_refs_latest_semver_tag_optional(refs_only_main).is_none());
+        assert!(parse_info_refs_latest_semver_tag(refs_only_main).is_err());
     }
 }

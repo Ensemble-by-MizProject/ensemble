@@ -352,7 +352,7 @@ export function SettingsScreen({
       } else {
         setWranglingMsg({
           tone: "info",
-          text: "Checked wrangling release index. Using built-in starter dataset.",
+          text: "Checked wrangling repository. No public SemVer release tag has been published yet; continuing with the built-in starter dataset.",
         });
       }
     } catch (err) {

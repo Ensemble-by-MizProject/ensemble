@@ -10,7 +10,9 @@ import { api, copyToClipboard } from "../lib/tauri";
 import type {
   AppSettingsDto,
   EnrichedCatalogSkillDto,
+  MarketplacePluginEntryDto,
   MizProjectAccountStatusDto,
+  PluginsMarketplaceCatalogDto,
   RemoteSkillInspectionDto,
   SkillsMarketplaceCatalogDto,
 } from "../types/ipc";
@@ -31,6 +33,8 @@ import "../styles/plugins.css";
 
 export type MarketplaceTab = "plugins" | "skills";
 type SkillsCatalogViewMode = "skills" | "packs";
+type PluginSortMode = "newest" | "repo" | "author";
+type SkillSortMode = "title" | "author" | "size";
 
 export interface MarketplaceScreenProps {
   onBack?: () => void;
@@ -82,14 +86,38 @@ export function MarketplaceScreen({
   accountStatus,
 }: MarketplaceScreenProps) {
   const tablistId = useId();
+  const pluginSearchId = useId();
+  const pluginCategoryId = useId();
+  const pluginAuthorId = useId();
+  const pluginVerdictId = useId();
+  const pluginSortId = useId();
+
   const searchInputId = useId();
   const fandomSelectId = useId();
+  const skillAuthorSelectId = useId();
+  const skillStatusSelectId = useId();
+  const skillSortSelectId = useId();
 
   const [activeTab, setActiveTab] = useState<MarketplaceTab>(initialTab);
+
+  // Plugins catalog & adaptive filters
+  const [pluginsCatalog, setPluginsCatalog] = useState<PluginsMarketplaceCatalogDto | null>(null);
+  const [pluginsLoading, setPluginsLoading] = useState(false);
+  const [pluginsLoadError, setPluginsLoadError] = useState<string | null>(null);
+  const [pluginFiltersOpen, setPluginFiltersOpen] = useState(false);
+  const [pluginSearch, setPluginSearch] = useState("");
+  const [pluginCategory, setPluginCategory] = useState("all");
+  const [pluginAuthor, setPluginAuthor] = useState("all");
+  const [pluginVerdict, setPluginVerdict] = useState("all");
+  const [pluginTag, setPluginTag] = useState<string | null>(null);
+  const [pluginSort, setPluginSort] = useState<PluginSortMode>("newest");
+
+  // Skills catalog & adaptive filters
   const [catalogViewMode, setCatalogViewMode] = useState<SkillsCatalogViewMode>("skills");
   const [catalogData, setCatalogData] = useState<SkillsMarketplaceCatalogDto | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
+  const [skillFiltersOpen, setSkillFiltersOpen] = useState(false);
   const [selectedDetail, setSelectedDetail] = useState<
     | { kind: "skill"; id: string }
     | { kind: "pack"; repo: string }
@@ -97,6 +125,9 @@ export function MarketplaceScreen({
   >(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedFandom, setSelectedFandom] = useState("all");
+  const [selectedSkillAuthor, setSelectedSkillAuthor] = useState("all");
+  const [selectedSkillStatus, setSelectedSkillStatus] = useState("all");
+  const [selectedSkillSort, setSelectedSkillSort] = useState<SkillSortMode>("title");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
 
   const [inspectingKey, setInspectingKey] = useState<string | null>(null);
@@ -116,12 +147,26 @@ export function MarketplaceScreen({
     [onNotify],
   );
 
+  const loadPluginsCatalog = useCallback(async () => {
+    setPluginsLoading(true);
+    setPluginsLoadError(null);
+    try {
+      const data = await api.fetchPluginsMarketplaceCatalog();
+      setPluginsCatalog(data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setPluginsLoadError(message || "Failed loading plugins marketplace index.");
+    } finally {
+      setPluginsLoading(false);
+    }
+  }, []);
+
   const loadCatalog = useCallback(async () => {
     if (!liveMarketplaceEnabled) return;
     setCatalogLoading(true);
     setCatalogLoadError(null);
     try {
-      const data = await api.fetchSkillsMarketplaceCatalog(settings.flagMarketplacePortalHandshake);
+      const data = await api.fetchSkillsMarketplaceCatalog(false);
       setCatalogData(data);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -129,25 +174,151 @@ export function MarketplaceScreen({
     } finally {
       setCatalogLoading(false);
     }
-  }, [liveMarketplaceEnabled, settings.flagMarketplacePortalHandshake]);
+  }, [liveMarketplaceEnabled]);
 
   useEffect(() => {
-    if (activeTab === "skills" && liveMarketplaceEnabled) {
+    if (activeTab === "plugins") {
+      void loadPluginsCatalog();
+    } else if (activeTab === "skills" && liveMarketplaceEnabled) {
       void loadCatalog();
     }
-  }, [activeTab, liveMarketplaceEnabled, loadCatalog]);
+  }, [activeTab, liveMarketplaceEnabled, loadPluginsCatalog, loadCatalog]);
 
-  const openAdvisoryPage = useCallback(
-    (advisoryId: string) => {
-      void api
-        .openMarketplacePortalUrl(`/advisories/${encodeURIComponent(advisoryId)}`)
-        .catch((err) => {
-          const message = err instanceof Error ? err.message : String(err);
-          notify(message, "warning");
-        });
+  const openPortalPath = useCallback(
+    (path: string) => {
+      void api.openMarketplacePortalUrl(path).catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        notify(message, "warning");
+      });
     },
     [notify],
   );
+
+  const openAdvisoryPage = useCallback(
+    (advisoryId: string) => {
+      openPortalPath(`/advisories/${encodeURIComponent(advisoryId)}`);
+    },
+    [openPortalPath],
+  );
+
+  // Plugin adaptive filter facets derived strictly from fetched index data
+  const pluginFacets = useMemo(() => {
+    const list = pluginsCatalog?.plugins ?? [];
+    const categories = new Set<string>();
+    const authors = new Set<string>();
+    const verdicts = new Set<string>();
+    const tags = new Set<string>();
+    for (const p of list) {
+      if (p.category) categories.add(p.category);
+      if (p.submitterLogin) authors.add(p.submitterLogin);
+      if (p.auditVerdict) verdicts.add(p.auditVerdict);
+      for (const t of p.tags ?? []) {
+        if (t) tags.add(t);
+      }
+    }
+    return {
+      categories: Array.from(categories).sort(),
+      authors: Array.from(authors).sort((a, b) => a.localeCompare(b)),
+      verdicts: Array.from(verdicts).sort(),
+      tags: Array.from(tags).sort(),
+    };
+  }, [pluginsCatalog]);
+
+  const activePluginFilterCount = useMemo(() => {
+    let count = 0;
+    if (pluginCategory !== "all") count += 1;
+    if (pluginAuthor !== "all") count += 1;
+    if (pluginVerdict !== "all") count += 1;
+    if (pluginTag !== null) count += 1;
+    if (pluginSort !== "newest") count += 1;
+    return count;
+  }, [pluginCategory, pluginAuthor, pluginVerdict, pluginTag, pluginSort]);
+
+  const filteredPlugins = useMemo<MarketplacePluginEntryDto[]>(() => {
+    const list = pluginsCatalog?.plugins ?? [];
+    const q = pluginSearch.trim().toLowerCase();
+    const filtered = list.filter((p) => {
+      if (pluginCategory !== "all" && p.category !== pluginCategory) return false;
+      if (pluginAuthor !== "all" && p.submitterLogin !== pluginAuthor) return false;
+      if (pluginVerdict !== "all" && p.auditVerdict !== pluginVerdict) return false;
+      if (pluginTag && !(p.tags ?? []).includes(pluginTag)) return false;
+      if (!q) return true;
+      const hay = `${p.repo} ${p.submitterLogin} ${p.category} ${p.description} ${p.releaseTag} ${(p.tags ?? []).join(" ")}`.toLowerCase();
+      return hay.includes(q);
+    });
+    const sorted = [...filtered];
+    if (pluginSort === "repo") {
+      sorted.sort((a, b) => a.repo.localeCompare(b.repo));
+    } else if (pluginSort === "author") {
+      sorted.sort((a, b) => a.submitterLogin.localeCompare(b.submitterLogin));
+    } else {
+      sorted.sort((a, b) => (b.submittedAt || "").localeCompare(a.submittedAt || ""));
+    }
+    return sorted;
+  }, [pluginsCatalog, pluginSearch, pluginCategory, pluginAuthor, pluginVerdict, pluginTag, pluginSort]);
+
+  const clearPluginFilters = () => {
+    setPluginSearch("");
+    setPluginCategory("all");
+    setPluginAuthor("all");
+    setPluginVerdict("all");
+    setPluginTag(null);
+    setPluginSort("newest");
+  };
+
+  // Skills adaptive filter facets derived strictly from fetched catalog data
+  const fandomOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of catalogData?.skills ?? []) {
+      if (s.fandom) set.add(s.fandom);
+    }
+    return Array.from(set).sort();
+  }, [catalogData]);
+
+  const skillAuthorOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of catalogData?.skills ?? []) {
+      if (s.author) set.add(s.author);
+    }
+    for (const p of catalogData?.packs ?? []) {
+      if (p.owner) set.add(p.owner);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [catalogData]);
+
+  const hasInstalledSkill = useMemo(
+    () => (catalogData?.skills ?? []).some((s) => s.installed),
+    [catalogData],
+  );
+
+  const tagOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of catalogData?.skills ?? []) {
+      for (const tag of s.tags) {
+        if (tag) set.add(tag);
+      }
+    }
+    return Array.from(set).sort();
+  }, [catalogData]);
+
+  const activeSkillFilterCount = useMemo(() => {
+    let count = 0;
+    if (selectedFandom !== "all") count += 1;
+    if (selectedSkillAuthor !== "all") count += 1;
+    if (selectedSkillStatus !== "all") count += 1;
+    if (selectedTag !== null) count += 1;
+    if (selectedSkillSort !== "title") count += 1;
+    return count;
+  }, [selectedFandom, selectedSkillAuthor, selectedSkillStatus, selectedTag, selectedSkillSort]);
+
+  const clearSkillFilters = () => {
+    setSearchQuery("");
+    setSelectedFandom("all");
+    setSelectedSkillAuthor("all");
+    setSelectedSkillStatus("all");
+    setSelectedSkillSort("title");
+    setSelectedTag(null);
+  };
 
   const detailTarget = useMemo<MarketplaceItemDetailTarget | null>(() => {
     if (!selectedDetail) return null;
@@ -179,45 +350,48 @@ export function MarketplaceScreen({
     return null;
   }, [selectedDetail, catalogData]);
 
-  const fandomOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of catalogData?.skills ?? []) {
-      if (s.fandom) set.add(s.fandom);
-    }
-    return Array.from(set).sort();
-  }, [catalogData]);
-
-  const tagOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of catalogData?.skills ?? []) {
-      for (const tag of s.tags) {
-        if (tag) set.add(tag);
-      }
-    }
-    return Array.from(set).sort().slice(0, 12);
-  }, [catalogData]);
-
   const filteredSkills = useMemo(() => {
     const list = catalogData?.skills ?? [];
     const q = searchQuery.trim().toLowerCase();
-    return list.filter((s) => {
+    const filtered = list.filter((s) => {
       if (selectedFandom !== "all" && (s.fandom ?? "") !== selectedFandom) return false;
+      if (selectedSkillAuthor !== "all" && s.author !== selectedSkillAuthor) return false;
+      if (selectedSkillStatus === "installed" && !s.installed) return false;
+      if (selectedSkillStatus === "available" && s.installed) return false;
       if (selectedTag && !s.tags.includes(selectedTag)) return false;
       if (!q) return true;
       const hay = `${s.title} ${s.slug} ${s.author} ${s.repo} ${s.description} ${s.tags.join(" ")} ${s.fandom ?? ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [catalogData, searchQuery, selectedFandom, selectedTag]);
+    const sorted = [...filtered];
+    if (selectedSkillSort === "author") {
+      sorted.sort((a, b) => a.author.localeCompare(b.author) || a.title.localeCompare(b.title));
+    } else if (selectedSkillSort === "size") {
+      sorted.sort((a, b) => a.byteSize - b.byteSize);
+    } else {
+      sorted.sort((a, b) => a.title.localeCompare(b.title));
+    }
+    return sorted;
+  }, [
+    catalogData,
+    searchQuery,
+    selectedFandom,
+    selectedSkillAuthor,
+    selectedSkillStatus,
+    selectedSkillSort,
+    selectedTag,
+  ]);
 
   const filteredPacks = useMemo(() => {
     const list = catalogData?.packs ?? [];
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return list;
     return list.filter((p) => {
+      if (selectedSkillAuthor !== "all" && p.owner !== selectedSkillAuthor) return false;
+      if (!q) return true;
       const hay = `${p.repo} ${p.owner} ${p.releaseTag || p.branch} ${p.skillIds.join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [catalogData, searchQuery]);
+  }, [catalogData, searchQuery, selectedSkillAuthor]);
 
   const handleInspectSingleSkill = async (skill: EnrichedCatalogSkillDto) => {
     setInspectingKey(skill.id);
@@ -301,6 +475,8 @@ export function MarketplaceScreen({
     }
   };
 
+  const isAnyLoading = activeTab === "plugins" ? pluginsLoading : catalogLoading;
+
   return (
     <section className="plugins-screen" aria-label="Marketplace">
       <header className="plugins-header">
@@ -320,7 +496,7 @@ export function MarketplaceScreen({
           </div>
 
           <div className="plugins-header__actions">
-            {catalogLoading && (
+            {isAnyLoading && (
               <M3LoadingIndicator size="compact" contained={false} label="Syncing catalog..." />
             )}
 
@@ -426,410 +602,286 @@ export function MarketplaceScreen({
           ) : (
             <>
               {activeTab === "plugins" && (
-            <div
-              id="marketplace-panel-plugins"
-              role="tabpanel"
-              aria-labelledby="marketplace-tab-plugins"
-              className="plugins-panel"
-            >
-              <div className="plugins-security-banner" role="note" aria-label="Sandbox security notice">
-                <div className="plugins-security-banner__icon">
-                  <Icon name="shield" size={20} />
-                </div>
-                <div className="plugins-security-banner__body">
-                  <div className="plugins-security-banner__title">
-                    Sandboxed .er Runtime Active
-                  </div>
-                  <p className="plugins-security-banner__text">
-                    Marketplace plugins are download-only <code>.er</code> scripts executed under{" "}
-                    <code>#![forbid(unsafe_code)]</code> with explicit HTTPS domain quarantine and a 64 MB memory limit.
-                    Bundled sample plugins live under Plugins &gt; Samples rather than the online Marketplace.
-                  </p>
-                </div>
-              </div>
-
-              <div className="marketplace-coming-soon">
-                <div className="marketplace-coming-soon__icon" aria-hidden="true">
-                  <Icon name="storefront" size={32} />
-                </div>
-                <h2 className="marketplace-coming-soon__title">
-                  Online Plugin Marketplace: Coming soon
-                </h2>
-                <p className="marketplace-coming-soon__desc">
-                  No official <code>.er</code> plugins are published in the index yet. You can browse bundled
-                  samples in Plugins &gt; Samples, manage installed plugins, or submit a verified plugin
-                  repository on the web portal.
-                </p>
-                <div className="marketplace-coming-soon__actions">
-                  <Button
-                    variant="primary"
-                    size="md"
-                    icon="science"
-                    onClick={() => onOpenPlugins("samples")}
-                  >
-                    Browse Bundled Samples
-                  </Button>
-                  <Button
-                    variant="tonal"
-                    size="md"
-                    icon="extension"
-                    onClick={() => onOpenPlugins("installed")}
-                  >
-                    Manage Installed Plugins
-                  </Button>
-                  <Button
-                    variant="text"
-                    size="md"
-                    icon="open_in_new"
-                    onClick={() =>
-                      void api.openMarketplacePortalUrl("/plugins/submit").catch((err) => {
-                        const message = err instanceof Error ? err.message : String(err);
-                        notify(message, "warning");
-                      })
-                    }
-                  >
-                    Submit Plugin on Web Portal
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === "skills" && !liveMarketplaceEnabled && (
-            <div
-              id="marketplace-panel-skills"
-              role="tabpanel"
-              aria-labelledby="marketplace-tab-skills"
-              className="plugins-panel"
-            >
-              <div className="plugins-security-banner" role="note" aria-label="Skill firewall notice">
-                <div className="plugins-security-banner__icon">
-                  <Icon name="verified_user" size={20} />
-                </div>
-                <div className="plugins-security-banner__body">
-                  <div className="plugins-security-banner__title">
-                    Strict .md Skill Security Active
-                  </div>
-                  <p className="plugins-security-banner__text">
-                    All community skills pass Markdown-only enforcement, Unicode/emoji smuggling
-                    checks, zero-external-link rules, zero-CLI inspection, and revocation checks before install.
-                  </p>
-                </div>
-              </div>
-
-              <div className="marketplace-coming-soon">
-                <div className="marketplace-coming-soon__icon" aria-hidden="true">
-                  <Icon name="science" size={32} />
-                </div>
-                <h2 className="marketplace-coming-soon__title">
-                  Live Skills Marketplace is behind Experimental Flags
-                </h2>
-                <p className="marketplace-coming-soon__desc">
-                  Enable <strong>Live Skills Marketplace Catalog</strong> inside Settings &gt; Flags
-                  to test <code>catalog.json</code>, <code>revocations.json</code>, and optional
-                  localhost feeds. Bundled offline skills remain available right now.
-                </p>
-                <div className="marketplace-coming-soon__actions">
-                  <Button
-                    variant="primary"
-                    size="md"
-                    icon="science"
-                    onClick={onOpenSettingsFlags}
-                  >
-                    Open Settings &gt; Flags
-                  </Button>
-                  <Button
-                    variant="tonal"
-                    size="md"
-                    icon="menu_book"
-                    onClick={() => onOpenSkills("bundled")}
-                  >
-                    View Bundled Offline Skills
-                  </Button>
-                  <Button
-                    variant="text"
-                    size="md"
-                    icon="folder_special"
-                    onClick={() => onOpenSkills("local")}
-                  >
-                    Imported Local Skills
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === "skills" && liveMarketplaceEnabled && (
-            <div
-              id="marketplace-panel-skills"
-              role="tabpanel"
-              aria-labelledby="marketplace-tab-skills"
-              className="plugins-panel"
-            >
-              {catalogData?.devOverrideActive && (
-                <div className="plugins-inline-banner is-warning" role="status">
-                  <Icon name="developer_mode" size={16} />
-                  <span className="plugins-inline-banner__text">
-                    Local Dev Feed active. Remote GitHub file scouring is paused while{" "}
-                    <code>ENSEMBLE_MARKETPLACE_*_URL</code> fixture overrides are set.
-                  </span>
-                </div>
-              )}
-
-              {catalogData?.portalHealth && (
                 <div
-                  className={`plugins-inline-banner ${catalogData.portalHealth.reachable ? "is-success" : "is-warning"}`}
-                  role="status"
+                  id="marketplace-panel-plugins"
+                  role="tabpanel"
+                  aria-labelledby="marketplace-tab-plugins"
+                  className="plugins-panel"
                 >
-                  <Icon
-                    name={catalogData.portalHealth.reachable ? "cloud_done" : "cloud_off"}
-                    size={16}
-                  />
-                  <span className="plugins-inline-banner__text">
-                    Portal ({catalogData.portalHealth.url}):{" "}
-                    {catalogData.portalHealth.reachable
-                      ? `Operational (${catalogData.portalHealth.status})`
-                      : `Offline (${catalogData.portalHealth.error ?? catalogData.portalHealth.status})`}
-                  </span>
-                </div>
-              )}
-
-              {catalogData && catalogData.advisories.length > 0 && (
-                <div className="plugins-inline-banner is-danger" role="status">
-                  <Icon name="gpp_bad" size={16} />
-                  <span className="plugins-inline-banner__text">
-                    {catalogData.advisories.length} active revocation advisory item(s) enforced.
-                    Matching skills and packs are blocked from installation.
-                  </span>
-                  <Button
-                    variant="outlined"
-                    size="sm"
-                    icon="open_in_new"
-                    onClick={() => void api.openMarketplacePortalUrl("/advisories")}
-                  >
-                    View Advisories
-                  </Button>
-                </div>
-              )}
-
-              <div className="marketplace-toolbar">
-                <div className="marketplace-toolbar__left">
-                  <div className="plugins-tabs" role="tablist" aria-label="Catalog view mode">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={catalogViewMode === "skills"}
-                      className={`plugins-tab${catalogViewMode === "skills" ? " is-active" : ""}`}
-                      onClick={() => setCatalogViewMode("skills")}
-                    >
-                      <Icon name="menu_book" size={15} />
-                      <span>Skills ({catalogData?.skills.length ?? 0})</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={catalogViewMode === "packs"}
-                      className={`plugins-tab${catalogViewMode === "packs" ? " is-active" : ""}`}
-                      onClick={() => setCatalogViewMode("packs")}
-                    >
-                      <Icon name="folder_zip" size={15} />
-                      <span>Packs ({catalogData?.packs.length ?? 0})</span>
-                    </button>
-                  </div>
-
-                  <div className="plugins-search">
-                    <label htmlFor={searchInputId} className="sr-only">
-                      Search catalog
-                    </label>
-                    <Icon name="search" size={16} className="plugins-search__icon" />
-                    <input
-                      id={searchInputId}
-                      type="search"
-                      className="plugins-search__input"
-                      placeholder="Search skills, authors, tags, or repos..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                    />
-                  </div>
-
-                  {catalogViewMode === "skills" && fandomOptions.length > 0 && (
-                    <div className="marketplace-filter-group">
-                      <SelectField
-                        id={fandomSelectId}
-                        label="Filter by fandom"
-                        hideLabel
-                        value={selectedFandom}
-                        onChange={setSelectedFandom}
-                        options={[
-                          { value: "all", label: "All fandoms" },
-                          ...fandomOptions.map((fandom) => ({ value: fandom, label: fandom })),
-                        ]}
-                        className="marketplace-fandom-select"
-                      />
+                  <div className="plugins-security-banner" role="note" aria-label="Sandbox security notice">
+                    <div className="plugins-security-banner__icon">
+                      <Icon name="shield" size={20} />
                     </div>
-                  )}
-                </div>
+                    <div className="plugins-security-banner__body">
+                      <div className="plugins-security-banner__title">
+                        Sandboxed .er Runtime Active
+                      </div>
+                      <p className="plugins-security-banner__text">
+                        Marketplace plugins are download-only <code>.er</code> scripts executed under{" "}
+                        <code>#![forbid(unsafe_code)]</code> with explicit HTTPS domain quarantine and a 64 MB memory limit.
+                        Bundled sample plugins live under Plugins &gt; Samples rather than the online Marketplace.
+                      </p>
+                    </div>
+                  </div>
 
-                <div className="marketplace-toolbar__actions">
-                  <Button
-                    variant="outlined"
-                    size="sm"
-                    icon="refresh"
-                    disabled={catalogLoading}
-                    onClick={() => void loadCatalog()}
-                  >
-                    Refresh
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    size="sm"
-                    icon="open_in_new"
-                    onClick={() => void api.openMarketplacePortalUrl("/submit")}
-                  >
-                    Submit Repo
-                  </Button>
-                </div>
-              </div>
+                  <div className="marketplace-toolbar">
+                    <div className="marketplace-toolbar__left">
+                      <div className="plugins-search">
+                        <label htmlFor={pluginSearchId} className="sr-only">
+                          Search plugins
+                        </label>
+                        <Icon name="search" size={16} className="plugins-search__icon" />
+                        <input
+                          id={pluginSearchId}
+                          type="search"
+                          className="plugins-search__input"
+                          placeholder="Search plugins, authors, categories, or tags..."
+                          value={pluginSearch}
+                          onChange={(e) => setPluginSearch(e.target.value)}
+                        />
+                      </div>
 
-              {catalogViewMode === "skills" && tagOptions.length > 0 && (
-                <div className="marketplace-tag-row" role="group" aria-label="Filter by tag">
-                  <button
-                    type="button"
-                    className={`marketplace-tag-chip${selectedTag === null ? " is-active" : ""}`}
-                    onClick={() => setSelectedTag(null)}
-                  >
-                    All tags
-                  </button>
-                  {tagOptions.map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      className={`marketplace-tag-chip${selectedTag === tag ? " is-active" : ""}`}
-                      onClick={() => setSelectedTag((prev) => (prev === tag ? null : tag))}
+                      <Button
+                        variant={pluginFiltersOpen || activePluginFilterCount > 0 ? "tonal" : "outlined"}
+                        size="sm"
+                        icon="tune"
+                        aria-expanded={pluginFiltersOpen}
+                        onClick={() => setPluginFiltersOpen((prev) => !prev)}
+                      >
+                        Filters
+                        {activePluginFilterCount > 0 && (
+                          <span className="marketplace-filter-badge">{activePluginFilterCount}</span>
+                        )}
+                      </Button>
+                    </div>
+
+                    <div className="marketplace-toolbar__actions">
+                      <Button
+                        variant="outlined"
+                        size="sm"
+                        icon="refresh"
+                        disabled={pluginsLoading}
+                        onClick={() => void loadPluginsCatalog()}
+                      >
+                        Refresh
+                      </Button>
+                      <Button
+                        variant="outlined"
+                        size="sm"
+                        icon="open_in_new"
+                        onClick={() => openPortalPath("/plugins/submit")}
+                      >
+                        Submit Plugin
+                      </Button>
+                    </div>
+                  </div>
+
+                  {pluginFiltersOpen && (
+                    <section
+                      className="marketplace-filters-panel"
+                      aria-label="Plugin marketplace filters"
                     >
-                      {tag}
-                    </button>
-                  ))}
-                </div>
-              )}
+                      <div className="marketplace-filters-panel__head">
+                        <span className="marketplace-filters-panel__title">
+                          Adaptive Plugin Filters
+                        </span>
+                        {activePluginFilterCount > 0 && (
+                          <Button variant="text" size="sm" icon="close" onClick={clearPluginFilters}>
+                            Reset Filters
+                          </Button>
+                        )}
+                      </div>
 
-              {catalogLoading && !catalogData ? (
-                <LoadingStateCard
-                  title="Loading Skills Marketplace catalog..."
-                  detail="Checking revocations.json first, then fetching catalog.json with conditional 304 caching."
-                />
-              ) : catalogLoadError && !catalogData ? (
-                <ErrorStateCard
-                  title="Could not load marketplace catalog"
-                  cause={catalogLoadError}
-                  retryLabel="Retry"
-                  onRetry={() => void loadCatalog()}
-                />
-              ) : catalogData?.catalogError && catalogData.skills.length === 0 ? (
-                <ErrorStateCard
-                  title="Catalog feed unavailable"
-                  cause={catalogData.catalogError}
-                  retryLabel="Retry"
-                  onRetry={() => void loadCatalog()}
-                />
-              ) : catalogViewMode === "skills" ? (
-                filteredSkills.length === 0 ? (
-                  <EmptyStateCard
-                    icon="menu_book"
-                    title={
-                      (catalogData?.skills.length ?? 0) === 0
-                        ? "No skills indexed yet"
-                        : "No skills match your filters"
-                    }
-                    description={
-                      (catalogData?.skills.length ?? 0) === 0
-                        ? "The connected catalog returned zero skills."
-                        : "Clear the search box, fandom, or tag filters to inspect all indexed entries."
-                    }
-                    actionLabel="Clear Filters"
-                    actionIcon="close"
-                    onAction={() => {
-                      setSearchQuery("");
-                      setSelectedFandom("all");
-                      setSelectedTag(null);
-                    }}
-                  />
-                ) : (
-                  <div className="plugins-catalog-grid">
-                    {filteredSkills.map((skill) => {
-                      const isBusy = inspectingKey === skill.id;
-                      return (
-                        <article key={skill.id} className="plugin-card">
+                      {(pluginsCatalog?.plugins.length ?? 0) === 0 ? (
+                        <p className="marketplace-filters-note">
+                          No filter facets available yet. Filters adapt automatically as plugins are published to the index.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="marketplace-filters-grid">
+                            {pluginFacets.categories.length > 0 && (
+                              <SelectField
+                                id={pluginCategoryId}
+                                label="Category"
+                                value={pluginCategory}
+                                onChange={setPluginCategory}
+                                options={[
+                                  { value: "all", label: "All categories" },
+                                  ...pluginFacets.categories.map((c) => ({ value: c, label: c })),
+                                ]}
+                              />
+                            )}
+                            {pluginFacets.authors.length > 0 && (
+                              <SelectField
+                                id={pluginAuthorId}
+                                label="Author"
+                                value={pluginAuthor}
+                                onChange={setPluginAuthor}
+                                options={[
+                                  { value: "all", label: "All authors" },
+                                  ...pluginFacets.authors.map((a) => ({ value: a, label: a })),
+                                ]}
+                              />
+                            )}
+                            {pluginFacets.verdicts.length > 0 && (
+                              <SelectField
+                                id={pluginVerdictId}
+                                label="Audit Verdict"
+                                value={pluginVerdict}
+                                onChange={setPluginVerdict}
+                                options={[
+                                  { value: "all", label: "All verdicts" },
+                                  ...pluginFacets.verdicts.map((v) => ({ value: v, label: v })),
+                                ]}
+                              />
+                            )}
+                            <SelectField
+                              id={pluginSortId}
+                              label="Sort"
+                              value={pluginSort}
+                              onChange={(v) => setPluginSort(v as PluginSortMode)}
+                              options={[
+                                { value: "newest", label: "Newest" },
+                                { value: "repo", label: "Repository A-Z" },
+                                { value: "author", label: "Author A-Z" },
+                              ]}
+                            />
+                          </div>
+
+                          {pluginFacets.tags.length > 0 && (
+                            <div className="marketplace-tag-row" role="group" aria-label="Filter plugins by tag">
+                              <button
+                                type="button"
+                                className={`marketplace-tag-chip${pluginTag === null ? " is-active" : ""}`}
+                                onClick={() => setPluginTag(null)}
+                              >
+                                All tags
+                              </button>
+                              {pluginFacets.tags.map((tag) => (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  className={`marketplace-tag-chip${pluginTag === tag ? " is-active" : ""}`}
+                                  onClick={() => setPluginTag((prev) => (prev === tag ? null : tag))}
+                                >
+                                  {tag}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </section>
+                  )}
+
+                  {pluginsLoading && !pluginsCatalog ? (
+                    <LoadingStateCard
+                      title="Loading Plugins Marketplace index..."
+                      detail="Fetching verified plugins.json metadata and revocation advisories."
+                    />
+                  ) : pluginsLoadError && !pluginsCatalog ? (
+                    <ErrorStateCard
+                      title="Could not load plugins index"
+                      cause={pluginsLoadError}
+                      retryLabel="Retry"
+                      onRetry={() => void loadPluginsCatalog()}
+                    />
+                  ) : pluginsCatalog?.error && pluginsCatalog.plugins.length === 0 ? (
+                    <ErrorStateCard
+                      title="Plugins index unavailable"
+                      cause={pluginsCatalog.error}
+                      retryLabel="Retry"
+                      onRetry={() => void loadPluginsCatalog()}
+                    />
+                  ) : (pluginsCatalog?.plugins.length ?? 0) === 0 ? (
+                    <EmptyStateCard
+                      icon="storefront"
+                      title="No plugins available yet"
+                      description="There are no published .er plugins in the marketplace index yet. Browse bundled samples in Plugins > Samples, manage installed plugins, or submit a verified plugin repository."
+                      actionLabel="Submit Plugin"
+                      actionIcon="open_in_new"
+                      onAction={() => openPortalPath("/plugins/submit")}
+                      secondaryLabel="Browse Bundled Samples"
+                      onSecondary={() => onOpenPlugins("samples")}
+                    />
+                  ) : filteredPlugins.length === 0 ? (
+                    <EmptyStateCard
+                      icon="filter_alt_off"
+                      title="No plugins match your filters"
+                      description="Clear your search or filter selections to browse all published plugins, or submit a new plugin repository."
+                      actionLabel="Clear Filters"
+                      actionIcon="close"
+                      onAction={clearPluginFilters}
+                      secondaryLabel="Submit Plugin"
+                      onSecondary={() => openPortalPath("/plugins/submit")}
+                    />
+                  ) : (
+                    <div className="plugins-catalog-grid">
+                      {filteredPlugins.map((plugin) => (
+                        <article key={plugin.repo} className="plugin-card">
                           <div className="plugin-card__header">
                             <div className="plugin-card__title-wrap">
-                              <h2 className="plugin-card__name">
-                                <button
-                                  type="button"
-                                  className="plugin-card__name-btn"
-                                  onClick={() => setSelectedDetail({ kind: "skill", id: skill.id })}
-                                >
-                                  {skill.title}
-                                </button>
-                              </h2>
+                              <h2 className="plugin-card__name">{plugin.repo}</h2>
                               <div className="plugin-card__meta">
-                                <code className="plugin-card__version">v{skill.version}</code>
-                                <span className="plugin-card__dot" aria-hidden="true">
-                                  ·
-                                </span>
-                                <span className="plugin-card__author">
-                                  {skill.author} (ID {skill.ownerId})
-                                </span>
-                                {skill.revoked ? (
+                                {plugin.releaseTag && (
+                                  <code className="plugin-card__version">{plugin.releaseTag}</code>
+                                )}
+                                {plugin.submitterLogin && (
+                                  <>
+                                    <span className="plugin-card__dot" aria-hidden="true">
+                                      ·
+                                    </span>
+                                    <span className="plugin-card__author">
+                                      @{plugin.submitterLogin}
+                                    </span>
+                                  </>
+                                )}
+                                {plugin.revoked ? (
                                   <span className="plugin-status-pill is-danger">
                                     <Icon name="gpp_bad" size={12} />
                                     <span>Revoked</span>
                                   </span>
-                                ) : skill.installed ? (
+                                ) : plugin.auditVerdict ? (
                                   <span className="plugin-status-pill is-success">
-                                    <Icon name="check_circle" size={12} />
-                                    <span>Installed</span>
+                                    <Icon name="verified_user" size={12} />
+                                    <span>{plugin.auditVerdict}</span>
                                   </span>
                                 ) : null}
                               </div>
                             </div>
                           </div>
 
-                          <p className="plugin-card__description">{skill.description}</p>
+                          <p className="plugin-card__description">
+                            {plugin.description || "Community-submitted Ensemble .er plugin repository."}
+                          </p>
 
                           <div className="plugin-card__scopes">
-                            <span className="plugin-scope-chip is-chapter">
-                              <Icon name="source" size={13} />
-                              <span>{skill.repo}</span>
-                            </span>
-                            <span className="plugin-scope-chip is-ui">
-                              <Icon name="straighten" size={13} />
-                              <span>{formatByteSize(skill.byteSize)}</span>
-                            </span>
-                            <span className="plugin-scope-chip is-sandbox">
-                              <Icon name="commit" size={13} />
-                              <span>{skill.commitSha.slice(0, 7)}</span>
-                            </span>
-                            {skill.fandom && (
+                            {plugin.category && (
                               <span className="plugin-scope-chip is-ui">
-                                <Icon name="auto_stories" size={13} />
-                                <span>{skill.fandom}</span>
+                                <Icon name="category" size={13} />
+                                <span>{plugin.category}</span>
                               </span>
                             )}
+                            {(plugin.tags ?? []).map((tag) => (
+                              <span key={tag} className="plugin-scope-chip is-chapter">
+                                <span>{tag}</span>
+                              </span>
+                            ))}
                           </div>
 
-                          {skill.revoked && (
+                          {plugin.revoked && (
                             <div className="plugins-inline-banner is-danger" role="alert">
                               <Icon name="gpp_bad" size={16} />
                               <span className="plugins-inline-banner__text">
-                                {skill.revocationAdvisoryId ?? "Advisory"}:{" "}
-                                {skill.revocationReason ?? "Blocked globally."}
+                                {plugin.revocationAdvisoryId ?? "Advisory"}:{" "}
+                                {plugin.revocationReason ?? "Blocked globally."}
                               </span>
-                              {skill.revocationAdvisoryId && (
+                              {plugin.revocationAdvisoryId && (
                                 <Button
                                   variant="outlined"
                                   size="sm"
                                   icon="open_in_new"
-                                  onClick={() => openAdvisoryPage(skill.revocationAdvisoryId!)}
+                                  onClick={() => openAdvisoryPage(plugin.revocationAdvisoryId!)}
                                 >
                                   View Advisory
                                 </Button>
@@ -838,183 +890,604 @@ export function MarketplaceScreen({
                           )}
 
                           <div className="plugin-card__footer">
-                            <span className="plugin-card__filename" title={skill.sha256}>
-                              sha256: {skill.sha256.slice(0, 12)}
+                            <span className="plugin-card__filename">
+                              {plugin.assets.length > 0 ? `${plugin.assets.length} release asset(s)` : ".er plugin"}
                             </span>
                             <div className="plugin-card__footer-actions">
                               <Button
                                 variant="outlined"
                                 size="sm"
-                                icon="forum"
-                                onClick={() => setSelectedDetail({ kind: "skill", id: skill.id })}
-                              >
-                                Details &amp; Comments
-                              </Button>
-                              <Button
-                                variant="outlined"
-                                size="sm"
                                 icon="content_copy"
-                                disabled={skill.revoked}
+                                disabled={plugin.revoked}
                                 onClick={() =>
-                                  void copyToClipboard(skill.installSpec).then(() =>
-                                    notify(`Copied install spec for ${skill.slug}.`, "success"),
+                                  void copyToClipboard(
+                                    plugin.repoUrl || `https://github.com/${plugin.repo}`,
+                                  ).then(() =>
+                                    notify(`Copied repository link for ${plugin.repo}.`, "success"),
                                   )
                                 }
                               >
-                                Copy Spec
+                                Copy Repo URL
                               </Button>
                               <Button
                                 variant="primary"
                                 size="sm"
-                                icon="verified_user"
-                                disabled={
-                                  skill.revoked ||
-                                  catalogData?.skipRemoteScouring ||
-                                  isBusy
-                                }
-                                title={
-                                  catalogData?.skipRemoteScouring
-                                    ? "Skipped in local fixture mode"
-                                    : undefined
-                                }
-                                onClick={() => void handleInspectSingleSkill(skill)}
+                                icon="open_in_new"
+                                onClick={() => openPortalPath("/plugins")}
                               >
-                                {catalogData?.skipRemoteScouring
-                                  ? "Dummy Fixture"
-                                  : isBusy
-                                    ? "Checking..."
-                                    : "Inspect & Install"}
+                                View on Portal
                               </Button>
                             </div>
                           </div>
                         </article>
-                      );
-                    })}
-                  </div>
-                )
-              ) : filteredPacks.length === 0 ? (
-                <EmptyStateCard
-                  icon="folder_zip"
-                  title="No packs match your search"
-                  description="Clear the search filter to browse indexed repository packs."
-                  actionLabel="Clear Search"
-                  actionIcon="close"
-                  onAction={() => setSearchQuery("")}
-                />
-              ) : (
-                <div className="plugins-catalog-grid">
-                  {filteredPacks.map((pack) => {
-                    const isBusy = inspectingKey === pack.repo;
-                    return (
-                      <article key={pack.repo} className="plugin-card">
-                        <div className="plugin-card__header">
-                          <div className="plugin-card__title-wrap">
-                            <h2 className="plugin-card__name">
-                              <button
-                                type="button"
-                                className="plugin-card__name-btn"
-                                onClick={() => setSelectedDetail({ kind: "pack", repo: pack.repo })}
-                              >
-                                {pack.repo}
-                              </button>
-                            </h2>
-                            <div className="plugin-card__meta">
-                              <code className="plugin-card__version">{pack.releaseTag || pack.branch}</code>
-                              <span className="plugin-card__dot" aria-hidden="true">
-                                ·
-                              </span>
-                              <span className="plugin-card__author">
-                                {pack.skillCount} skill(s) · ID {pack.ownerId}
-                              </span>
-                              {pack.revoked && (
-                                <span className="plugin-status-pill is-danger">
-                                  <Icon name="gpp_bad" size={12} />
-                                  <span>Revoked</span>
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {pack.revoked ? (
-                          <div className="plugins-inline-banner is-danger" role="alert">
-                            <Icon name="gpp_bad" size={16} />
-                            <span className="plugins-inline-banner__text">
-                              {pack.revocationAdvisoryId ?? "Advisory"}:{" "}
-                              {pack.revocationReason ?? "Pack blocked globally."}
-                            </span>
-                            {pack.revocationAdvisoryId && (
-                              <Button
-                                variant="outlined"
-                                size="sm"
-                                icon="open_in_new"
-                                onClick={() => openAdvisoryPage(pack.revocationAdvisoryId!)}
-                              >
-                                View Advisory
-                              </Button>
-                            )}
-                          </div>
-                        ) : pack.blockedSkillCount > 0 ? (
-                          <div className="plugins-inline-banner is-warning" role="status">
-                            <Icon name="warning" size={16} />
-                            <span className="plugins-inline-banner__text">
-                              {pack.blockedSkillCount} skill(s) inside this pack are revoked.
-                            </span>
-                          </div>
-                        ) : null}
-
-                        <div className="plugin-card__footer">
-                          <span className="plugin-card__filename">
-                            Commit {pack.commitSha.slice(0, 7)}
-                          </span>
-                          <div className="plugin-card__footer-actions">
-                            <Button
-                              variant="outlined"
-                              size="sm"
-                              icon="forum"
-                              onClick={() => setSelectedDetail({ kind: "pack", repo: pack.repo })}
-                            >
-                              Details &amp; Comments
-                            </Button>
-                            <Button
-                              variant="outlined"
-                              size="sm"
-                              icon="content_copy"
-                              disabled={pack.revoked}
-                              onClick={() =>
-                                void copyToClipboard(`https://github.com/${pack.repo}`).then(() =>
-                                  notify(`Copied https://github.com/${pack.repo}`, "success"),
-                                )
-                              }
-                            >
-                              Copy Repo URL
-                            </Button>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              icon="verified_user"
-                              disabled={
-                                pack.revoked ||
-                                catalogData?.skipRemoteScouring ||
-                                isBusy
-                              }
-                              onClick={() => void handleInspectPack(pack.repo, pack.ownerId)}
-                            >
-                              {catalogData?.skipRemoteScouring
-                                ? "Dummy Fixture"
-                                : isBusy
-                                  ? "Scanning..."
-                                  : "Inspect Pack"}
-                            </Button>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
+
+              {activeTab === "skills" && !liveMarketplaceEnabled && (
+                <div
+                  id="marketplace-panel-skills"
+                  role="tabpanel"
+                  aria-labelledby="marketplace-tab-skills"
+                  className="plugins-panel"
+                >
+                  <div className="plugins-security-banner" role="note" aria-label="Skill firewall notice">
+                    <div className="plugins-security-banner__icon">
+                      <Icon name="verified_user" size={20} />
+                    </div>
+                    <div className="plugins-security-banner__body">
+                      <div className="plugins-security-banner__title">
+                        Strict .md Skill Security Active
+                      </div>
+                      <p className="plugins-security-banner__text">
+                        All community skills pass Markdown-only enforcement, Unicode/emoji smuggling
+                        checks, zero-external-link rules, zero-CLI inspection, and revocation checks before install.
+                      </p>
+                    </div>
+                  </div>
+
+                  <EmptyStateCard
+                    icon="science"
+                    title="Live Skills Marketplace is behind Experimental Flags"
+                    description="Enable Live Skills Marketplace Catalog inside Settings > Flags to browse catalog.json and revocations.json feeds. Bundled offline skills remain available right now."
+                    actionLabel="Open Settings > Flags"
+                    actionIcon="science"
+                    onAction={onOpenSettingsFlags}
+                    secondaryLabel="View Bundled Offline Skills"
+                    onSecondary={() => onOpenSkills("bundled")}
+                  />
+                </div>
+              )}
+
+              {activeTab === "skills" && liveMarketplaceEnabled && (
+                <div
+                  id="marketplace-panel-skills"
+                  role="tabpanel"
+                  aria-labelledby="marketplace-tab-skills"
+                  className="plugins-panel"
+                >
+                  {catalogData?.devOverrideActive && (
+                    <div className="plugins-inline-banner is-warning" role="status">
+                      <Icon name="developer_mode" size={16} />
+                      <span className="plugins-inline-banner__text">
+                        Local Dev Feed active. Remote GitHub file scouring is paused while{" "}
+                        <code>ENSEMBLE_MARKETPLACE_*_URL</code> fixture overrides are set.
+                      </span>
+                    </div>
+                  )}
+
+                  {catalogData && catalogData.advisories.length > 0 && (
+                    <div className="plugins-inline-banner is-danger" role="status">
+                      <Icon name="gpp_bad" size={16} />
+                      <span className="plugins-inline-banner__text">
+                        {catalogData.advisories.length} active revocation advisory item(s) enforced.
+                        Matching skills and packs are blocked from installation.
+                      </span>
+                      <Button
+                        variant="outlined"
+                        size="sm"
+                        icon="open_in_new"
+                        onClick={() => openPortalPath("/advisories")}
+                      >
+                        View Advisories
+                      </Button>
+                    </div>
+                  )}
+
+                  <div className="marketplace-toolbar">
+                    <div className="marketplace-toolbar__left">
+                      <div className="plugins-tabs" role="tablist" aria-label="Catalog view mode">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={catalogViewMode === "skills"}
+                          className={`plugins-tab${catalogViewMode === "skills" ? " is-active" : ""}`}
+                          onClick={() => setCatalogViewMode("skills")}
+                        >
+                          <Icon name="menu_book" size={15} />
+                          <span>Skills ({catalogData?.skills.length ?? 0})</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={catalogViewMode === "packs"}
+                          className={`plugins-tab${catalogViewMode === "packs" ? " is-active" : ""}`}
+                          onClick={() => setCatalogViewMode("packs")}
+                        >
+                          <Icon name="folder_zip" size={15} />
+                          <span>Packs ({catalogData?.packs.length ?? 0})</span>
+                        </button>
+                      </div>
+
+                      <div className="plugins-search">
+                        <label htmlFor={searchInputId} className="sr-only">
+                          Search catalog
+                        </label>
+                        <Icon name="search" size={16} className="plugins-search__icon" />
+                        <input
+                          id={searchInputId}
+                          type="search"
+                          className="plugins-search__input"
+                          placeholder="Search skills, authors, tags, or repos..."
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                        />
+                      </div>
+
+                      <Button
+                        variant={skillFiltersOpen || activeSkillFilterCount > 0 ? "tonal" : "outlined"}
+                        size="sm"
+                        icon="tune"
+                        aria-expanded={skillFiltersOpen}
+                        onClick={() => setSkillFiltersOpen((prev) => !prev)}
+                      >
+                        Filters
+                        {activeSkillFilterCount > 0 && (
+                          <span className="marketplace-filter-badge">{activeSkillFilterCount}</span>
+                        )}
+                      </Button>
+                    </div>
+
+                    <div className="marketplace-toolbar__actions">
+                      <Button
+                        variant="outlined"
+                        size="sm"
+                        icon="refresh"
+                        disabled={catalogLoading}
+                        onClick={() => void loadCatalog()}
+                      >
+                        Refresh
+                      </Button>
+                      <Button
+                        variant="outlined"
+                        size="sm"
+                        icon="open_in_new"
+                        onClick={() => openPortalPath("/submit")}
+                      >
+                        Submit Repo
+                      </Button>
+                    </div>
+                  </div>
+
+                  {skillFiltersOpen && (
+                    <section
+                      className="marketplace-filters-panel"
+                      aria-label="Skills marketplace filters"
+                    >
+                      <div className="marketplace-filters-panel__head">
+                        <span className="marketplace-filters-panel__title">
+                          Adaptive Skills Filters
+                        </span>
+                        {activeSkillFilterCount > 0 && (
+                          <Button variant="text" size="sm" icon="close" onClick={clearSkillFilters}>
+                            Reset Filters
+                          </Button>
+                        )}
+                      </div>
+
+                      {(catalogData?.skills.length ?? 0) === 0 && (catalogData?.packs.length ?? 0) === 0 ? (
+                        <p className="marketplace-filters-note">
+                          No filter facets available yet. Filters adapt automatically once community skills are published.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="marketplace-filters-grid">
+                            {catalogViewMode === "skills" && fandomOptions.length > 0 && (
+                              <SelectField
+                                id={fandomSelectId}
+                                label="Fandom"
+                                value={selectedFandom}
+                                onChange={setSelectedFandom}
+                                options={[
+                                  { value: "all", label: "All fandoms" },
+                                  ...fandomOptions.map((fandom) => ({ value: fandom, label: fandom })),
+                                ]}
+                              />
+                            )}
+                            {skillAuthorOptions.length > 0 && (
+                              <SelectField
+                                id={skillAuthorSelectId}
+                                label="Author"
+                                value={selectedSkillAuthor}
+                                onChange={setSelectedSkillAuthor}
+                                options={[
+                                  { value: "all", label: "All authors" },
+                                  ...skillAuthorOptions.map((a) => ({ value: a, label: a })),
+                                ]}
+                              />
+                            )}
+                            {catalogViewMode === "skills" && hasInstalledSkill && (
+                              <SelectField
+                                id={skillStatusSelectId}
+                                label="Status"
+                                value={selectedSkillStatus}
+                                onChange={setSelectedSkillStatus}
+                                options={[
+                                  { value: "all", label: "All statuses" },
+                                  { value: "installed", label: "Installed" },
+                                  { value: "available", label: "Not installed" },
+                                ]}
+                              />
+                            )}
+                            {catalogViewMode === "skills" && (
+                              <SelectField
+                                id={skillSortSelectId}
+                                label="Sort"
+                                value={selectedSkillSort}
+                                onChange={(v) => setSelectedSkillSort(v as SkillSortMode)}
+                                options={[
+                                  { value: "title", label: "Title A-Z" },
+                                  { value: "author", label: "Author A-Z" },
+                                  { value: "size", label: "Size (smallest first)" },
+                                ]}
+                              />
+                            )}
+                          </div>
+
+                          {catalogViewMode === "skills" && tagOptions.length > 0 && (
+                            <div className="marketplace-tag-row" role="group" aria-label="Filter by tag">
+                              <button
+                                type="button"
+                                className={`marketplace-tag-chip${selectedTag === null ? " is-active" : ""}`}
+                                onClick={() => setSelectedTag(null)}
+                              >
+                                All tags
+                              </button>
+                              {tagOptions.map((tag) => (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  className={`marketplace-tag-chip${selectedTag === tag ? " is-active" : ""}`}
+                                  onClick={() => setSelectedTag((prev) => (prev === tag ? null : tag))}
+                                >
+                                  {tag}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </section>
+                  )}
+
+                  {catalogLoading && !catalogData ? (
+                    <LoadingStateCard
+                      title="Loading Skills Marketplace catalog..."
+                      detail="Checking revocations.json first, then fetching catalog.json with conditional 304 caching."
+                    />
+                  ) : catalogLoadError && !catalogData ? (
+                    <ErrorStateCard
+                      title="Could not load marketplace catalog"
+                      cause={catalogLoadError}
+                      retryLabel="Retry"
+                      onRetry={() => void loadCatalog()}
+                    />
+                  ) : catalogData?.catalogError && catalogData.skills.length === 0 ? (
+                    <ErrorStateCard
+                      title="Catalog feed unavailable"
+                      cause={catalogData.catalogError}
+                      retryLabel="Retry"
+                      onRetry={() => void loadCatalog()}
+                    />
+                  ) : catalogViewMode === "skills" ? (
+                    (catalogData?.skills.length ?? 0) === 0 ? (
+                      <EmptyStateCard
+                        icon="menu_book"
+                        title="No skills available yet"
+                        description="There are no community skills published in the marketplace index yet. Browse bundled offline skills or submit a verified skill repository on the web portal."
+                        actionLabel="Submit Skill Repository"
+                        actionIcon="open_in_new"
+                        onAction={() => openPortalPath("/submit")}
+                        secondaryLabel="Browse Bundled Skills"
+                        onSecondary={() => onOpenSkills("bundled")}
+                      />
+                    ) : filteredSkills.length === 0 ? (
+                      <EmptyStateCard
+                        icon="filter_alt_off"
+                        title="No skills match your filters"
+                        description="Clear the search box, fandom, author, or tag filters to inspect all indexed entries."
+                        actionLabel="Clear Filters"
+                        actionIcon="close"
+                        onAction={clearSkillFilters}
+                        secondaryLabel="Submit Skill Repository"
+                        onSecondary={() => openPortalPath("/submit")}
+                      />
+                    ) : (
+                      <div className="plugins-catalog-grid">
+                        {filteredSkills.map((skill) => {
+                          const isBusy = inspectingKey === skill.id;
+                          return (
+                            <article key={skill.id} className="plugin-card">
+                              <div className="plugin-card__header">
+                                <div className="plugin-card__title-wrap">
+                                  <h2 className="plugin-card__name">
+                                    <button
+                                      type="button"
+                                      className="plugin-card__name-btn"
+                                      onClick={() => setSelectedDetail({ kind: "skill", id: skill.id })}
+                                    >
+                                      {skill.title}
+                                    </button>
+                                  </h2>
+                                  <div className="plugin-card__meta">
+                                    <code className="plugin-card__version">v{skill.version}</code>
+                                    <span className="plugin-card__dot" aria-hidden="true">
+                                      ·
+                                    </span>
+                                    <span className="plugin-card__author">
+                                      {skill.author} (ID {skill.ownerId})
+                                    </span>
+                                    {skill.revoked ? (
+                                      <span className="plugin-status-pill is-danger">
+                                        <Icon name="gpp_bad" size={12} />
+                                        <span>Revoked</span>
+                                      </span>
+                                    ) : skill.installed ? (
+                                      <span className="plugin-status-pill is-success">
+                                        <Icon name="check_circle" size={12} />
+                                        <span>Installed</span>
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <p className="plugin-card__description">{skill.description}</p>
+
+                              <div className="plugin-card__scopes">
+                                <span className="plugin-scope-chip is-chapter">
+                                  <Icon name="source" size={13} />
+                                  <span>{skill.repo}</span>
+                                </span>
+                                <span className="plugin-scope-chip is-ui">
+                                  <Icon name="straighten" size={13} />
+                                  <span>{formatByteSize(skill.byteSize)}</span>
+                                </span>
+                                <span className="plugin-scope-chip is-sandbox">
+                                  <Icon name="commit" size={13} />
+                                  <span>{skill.commitSha.slice(0, 7)}</span>
+                                </span>
+                                {skill.fandom && (
+                                  <span className="plugin-scope-chip is-ui">
+                                    <Icon name="auto_stories" size={13} />
+                                    <span>{skill.fandom}</span>
+                                  </span>
+                                )}
+                              </div>
+
+                              {skill.revoked && (
+                                <div className="plugins-inline-banner is-danger" role="alert">
+                                  <Icon name="gpp_bad" size={16} />
+                                  <span className="plugins-inline-banner__text">
+                                    {skill.revocationAdvisoryId ?? "Advisory"}:{" "}
+                                    {skill.revocationReason ?? "Blocked globally."}
+                                  </span>
+                                  {skill.revocationAdvisoryId && (
+                                    <Button
+                                      variant="outlined"
+                                      size="sm"
+                                      icon="open_in_new"
+                                      onClick={() => openAdvisoryPage(skill.revocationAdvisoryId!)}
+                                    >
+                                      View Advisory
+                                    </Button>
+                                  )}
+                                </div>
+                              )}
+
+                              <div className="plugin-card__footer">
+                                <span className="plugin-card__filename" title={skill.sha256}>
+                                  sha256: {skill.sha256.slice(0, 12)}
+                                </span>
+                                <div className="plugin-card__footer-actions">
+                                  <Button
+                                    variant="outlined"
+                                    size="sm"
+                                    icon="forum"
+                                    onClick={() => setSelectedDetail({ kind: "skill", id: skill.id })}
+                                  >
+                                    Details &amp; Comments
+                                  </Button>
+                                  <Button
+                                    variant="outlined"
+                                    size="sm"
+                                    icon="content_copy"
+                                    disabled={skill.revoked}
+                                    onClick={() =>
+                                      void copyToClipboard(skill.installSpec).then(() =>
+                                        notify(`Copied install spec for ${skill.slug}.`, "success"),
+                                      )
+                                    }
+                                  >
+                                    Copy Spec
+                                  </Button>
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    icon="verified_user"
+                                    disabled={
+                                      skill.revoked ||
+                                      catalogData?.skipRemoteScouring ||
+                                      isBusy
+                                    }
+                                    title={
+                                      catalogData?.skipRemoteScouring
+                                        ? "Skipped in local fixture mode"
+                                        : undefined
+                                    }
+                                    onClick={() => void handleInspectSingleSkill(skill)}
+                                  >
+                                    {catalogData?.skipRemoteScouring
+                                      ? "Dummy Fixture"
+                                      : isBusy
+                                        ? "Checking..."
+                                        : "Inspect & Install"}
+                                  </Button>
+                                </div>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )
+                  ) : (catalogData?.packs.length ?? 0) === 0 ? (
+                    <EmptyStateCard
+                      icon="folder_zip"
+                      title="No skill packs available yet"
+                      description="There are no repository packs published in the marketplace index yet. Submit a verified skill repository to list a pack."
+                      actionLabel="Submit Skill Repository"
+                      actionIcon="open_in_new"
+                      onAction={() => openPortalPath("/submit")}
+                      secondaryLabel="Browse Bundled Skills"
+                      onSecondary={() => onOpenSkills("bundled")}
+                    />
+                  ) : filteredPacks.length === 0 ? (
+                    <EmptyStateCard
+                      icon="filter_alt_off"
+                      title="No packs match your filters"
+                      description="Clear the search or author filter to browse all indexed repository packs."
+                      actionLabel="Clear Filters"
+                      actionIcon="close"
+                      onAction={clearSkillFilters}
+                      secondaryLabel="Submit Skill Repository"
+                      onSecondary={() => openPortalPath("/submit")}
+                    />
+                  ) : (
+                    <div className="plugins-catalog-grid">
+                      {filteredPacks.map((pack) => {
+                        const isBusy = inspectingKey === pack.repo;
+                        return (
+                          <article key={pack.repo} className="plugin-card">
+                            <div className="plugin-card__header">
+                              <div className="plugin-card__title-wrap">
+                                <h2 className="plugin-card__name">
+                                  <button
+                                    type="button"
+                                    className="plugin-card__name-btn"
+                                    onClick={() => setSelectedDetail({ kind: "pack", repo: pack.repo })}
+                                  >
+                                    {pack.repo}
+                                  </button>
+                                </h2>
+                                <div className="plugin-card__meta">
+                                  <code className="plugin-card__version">{pack.releaseTag || pack.branch}</code>
+                                  <span className="plugin-card__dot" aria-hidden="true">
+                                    ·
+                                  </span>
+                                  <span className="plugin-card__author">
+                                    {pack.skillCount} skill(s) · ID {pack.ownerId}
+                                  </span>
+                                  {pack.revoked && (
+                                    <span className="plugin-status-pill is-danger">
+                                      <Icon name="gpp_bad" size={12} />
+                                      <span>Revoked</span>
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {pack.revoked ? (
+                              <div className="plugins-inline-banner is-danger" role="alert">
+                                <Icon name="gpp_bad" size={16} />
+                                <span className="plugins-inline-banner__text">
+                                  {pack.revocationAdvisoryId ?? "Advisory"}:{" "}
+                                  {pack.revocationReason ?? "Pack blocked globally."}
+                                </span>
+                                {pack.revocationAdvisoryId && (
+                                  <Button
+                                    variant="outlined"
+                                    size="sm"
+                                    icon="open_in_new"
+                                    onClick={() => openAdvisoryPage(pack.revocationAdvisoryId!)}
+                                  >
+                                    View Advisory
+                                  </Button>
+                                )}
+                              </div>
+                            ) : pack.blockedSkillCount > 0 ? (
+                              <div className="plugins-inline-banner is-warning" role="status">
+                                <Icon name="warning" size={16} />
+                                <span className="plugins-inline-banner__text">
+                                  {pack.blockedSkillCount} skill(s) inside this pack are revoked.
+                                </span>
+                              </div>
+                            ) : null}
+
+                            <div className="plugin-card__footer">
+                              <span className="plugin-card__filename">
+                                Commit {pack.commitSha.slice(0, 7)}
+                              </span>
+                              <div className="plugin-card__footer-actions">
+                                <Button
+                                  variant="outlined"
+                                  size="sm"
+                                  icon="forum"
+                                  onClick={() => setSelectedDetail({ kind: "pack", repo: pack.repo })}
+                                >
+                                  Details &amp; Comments
+                                </Button>
+                                <Button
+                                  variant="outlined"
+                                  size="sm"
+                                  icon="content_copy"
+                                  disabled={pack.revoked}
+                                  onClick={() =>
+                                    void copyToClipboard(`https://github.com/${pack.repo}`).then(() =>
+                                      notify(`Copied https://github.com/${pack.repo}`, "success"),
+                                    )
+                                  }
+                                >
+                                  Copy Repo URL
+                                </Button>
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  icon="verified_user"
+                                  disabled={
+                                    pack.revoked ||
+                                    catalogData?.skipRemoteScouring ||
+                                    isBusy
+                                  }
+                                  onClick={() => void handleInspectPack(pack.repo, pack.ownerId)}
+                                >
+                                  {catalogData?.skipRemoteScouring
+                                    ? "Dummy Fixture"
+                                    : isBusy
+                                      ? "Scanning..."
+                                      : "Inspect Pack"}
+                                </Button>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -1025,9 +1498,11 @@ export function MarketplaceScreen({
           <span className="plugins-telemetry-bar__metric">
             <Icon name="storefront" size={14} />
             <span>
-              {activeTab === "skills" && liveMarketplaceEnabled && catalogData
-                ? `Catalog: ${formatSourceLabel(catalogData.catalogSource)} · Revocations: ${formatSourceLabel(catalogData.revocationsSource)}`
-                : "Marketplace · Zero GitHub login needed to browse or install"}
+              {activeTab === "plugins" && pluginsCatalog
+                ? `Plugins index: ${formatSourceLabel(pluginsCatalog.source)}`
+                : activeTab === "skills" && liveMarketplaceEnabled && catalogData
+                  ? `Catalog: ${formatSourceLabel(catalogData.catalogSource)} · Revocations: ${formatSourceLabel(catalogData.revocationsSource)}`
+                  : "Marketplace · Zero GitHub login needed to browse or install"}
             </span>
           </span>
         </div>

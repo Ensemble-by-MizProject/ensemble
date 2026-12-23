@@ -471,6 +471,126 @@ pub async fn sync_skill_revocations() -> AppResult<RevocationsSyncDto> {
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplacePluginEntryDto {
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub repo_url: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub repo_owner_id: Option<u64>,
+    #[serde(default)]
+    pub submitter_login: String,
+    #[serde(default)]
+    pub submitter_github_id: Option<u64>,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub release_tag: String,
+    #[serde(default)]
+    pub release_url: String,
+    #[serde(default)]
+    pub ci_workflow: String,
+    #[serde(default)]
+    pub ci_run_url: String,
+    #[serde(default)]
+    pub audit_verdict: String,
+    #[serde(default)]
+    pub assets: Vec<String>,
+    #[serde(default)]
+    pub submitted_at: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub revoked: bool,
+    #[serde(default)]
+    pub revocation_advisory_id: Option<String>,
+    #[serde(default)]
+    pub revocation_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginsMarketplaceCatalogDto {
+    pub generated_at: String,
+    pub plugins: Vec<MarketplacePluginEntryDto>,
+    pub source: String,
+    pub error: Option<String>,
+    pub web_portal_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPluginsIndexFile {
+    schema_version: u32,
+    #[serde(default)]
+    generated_at: String,
+    #[serde(default)]
+    plugins: Vec<MarketplacePluginEntryDto>,
+}
+
+#[tauri::command]
+pub async fn fetch_plugins_marketplace_catalog() -> AppResult<PluginsMarketplaceCatalogDto> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let skills_root = McpAgentInstaller::local_skills_root();
+    let (revocations, _, _) = sync_revocations_internal(&skills_root, &cfg).await;
+    let advisories = revocations.advisories;
+
+    let (generated_at, mut plugins, source, error) = match fetch_feed_json(
+        &cfg.plugins_primary_url,
+        &cfg.plugins_fallback_url,
+        None,
+        cfg.dev_override_active,
+    )
+    .await
+    {
+        FeedFetchResult::Updated { body, source, .. } => {
+            match serde_json::from_slice::<RawPluginsIndexFile>(&body) {
+                Ok(parsed) if parsed.schema_version == 1 => {
+                    (parsed.generated_at, parsed.plugins, source, None)
+                }
+                Ok(_) | Err(_) => (
+                    String::new(),
+                    Vec::new(),
+                    "none".to_string(),
+                    Some("Plugins index feed did not match schemaVersion: 1.".to_string()),
+                ),
+            }
+        }
+        FeedFetchResult::NotModified { source, .. } => (String::new(), Vec::new(), source, None),
+        FeedFetchResult::Failed { error, .. } => {
+            (String::new(), Vec::new(), "none".to_string(), Some(error))
+        }
+    };
+
+    for entry in &mut plugins {
+        let adv = match_pack_revocation(
+            "",
+            &entry.repo,
+            entry.repo_owner_id.or(entry.submitter_github_id).unwrap_or(0),
+            &advisories,
+        );
+        if let Some(a) = adv {
+            entry.revoked = true;
+            entry.revocation_advisory_id = Some(a.advisory_id.clone());
+            entry.revocation_reason = Some(a.reason.clone());
+        }
+    }
+
+    Ok(PluginsMarketplaceCatalogDto {
+        generated_at,
+        plugins,
+        source,
+        error,
+        web_portal_url: cfg.web_portal_url,
+    })
+}
+
 #[tauri::command]
 pub async fn fetch_skills_marketplace_catalog(
     include_portal_health: Option<bool>,

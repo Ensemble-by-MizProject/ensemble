@@ -622,6 +622,36 @@ export interface EnrichedCatalogSkillDto {
   installedVersion: string | null;
 }
 
+export interface MarketplacePluginEntryDto {
+  repo: string;
+  repoUrl: string;
+  description: string;
+  repoOwnerId?: number | null;
+  submitterLogin: string;
+  submitterGithubId?: number | null;
+  category: string;
+  tags: string[];
+  releaseTag: string;
+  releaseUrl: string;
+  ciWorkflow: string;
+  ciRunUrl: string;
+  auditVerdict: string;
+  assets: string[];
+  submittedAt: string;
+  notes: string;
+  revoked: boolean;
+  revocationAdvisoryId?: string | null;
+  revocationReason?: string | null;
+}
+
+export interface PluginsMarketplaceCatalogDto {
+  generatedAt: string;
+  plugins: MarketplacePluginEntryDto[];
+  source: string;
+  error: string | null;
+  webPortalUrl: string;
+}
+
 export interface SkillsMarketplaceCatalogDto {
   generatedAt: string;
   packs: EnrichedCatalogPackDto[];

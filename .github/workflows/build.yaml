@@ -8,10 +8,19 @@ on:
   workflow_dispatch:
     inputs:
       version_id:
-        description: "Version for release (e.g. 1.3.0)"
+        description: "Version for release (e.g. 1.3.0 or 1.3.0-rc5)"
         required: true
         type: string
         default: "1.3.0"
+      release_channel:
+        description: "Release channel (auto detects pre-release from '-' in version, or force release/prerelease)"
+        required: true
+        type: choice
+        options:
+          - auto
+          - release
+          - prerelease
+        default: "auto"
       build_types:
         description: "Build variant(s) to compile and package"
         required: true
@@ -42,6 +51,9 @@ jobs:
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       tag_name: ${{ steps.resolve.outputs.tag_name }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+      make_latest: ${{ steps.resolve.outputs.make_latest }}
+      release_title: ${{ steps.resolve.outputs.release_title }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -63,9 +75,33 @@ jobs:
           CLEAN_VER="${RAW_VER#v}"
           TAG_NAME="v${CLEAN_VER}"
 
+          CHANNEL_INPUT="${{ inputs.release_channel }}"
+          if [ "$CHANNEL_INPUT" = "prerelease" ]; then
+            IS_PRE="true"
+          elif [ "$CHANNEL_INPUT" = "release" ]; then
+            IS_PRE="false"
+          elif [[ "$CLEAN_VER" == *-* ]]; then
+            IS_PRE="true"
+          else
+            IS_PRE="false"
+          fi
+
+          if [ "$IS_PRE" = "true" ]; then
+            MAKE_LATEST="false"
+            REL_TITLE="Ensemble Pre-release ${CLEAN_VER}"
+            CHANNEL_LABEL="Pre-release"
+          else
+            MAKE_LATEST="true"
+            REL_TITLE="Ensemble Release ${CLEAN_VER}"
+            CHANNEL_LABEL="Release"
+          fi
+
           echo "version=${CLEAN_VER}" >> $GITHUB_OUTPUT
           echo "tag_name=${TAG_NAME}" >> $GITHUB_OUTPUT
-          echo "### 📦 Release Version: \`${CLEAN_VER}\` (Tag: \`${TAG_NAME}\`)" >> $GITHUB_STEP_SUMMARY
+          echo "is_prerelease=${IS_PRE}" >> $GITHUB_OUTPUT
+          echo "make_latest=${MAKE_LATEST}" >> $GITHUB_OUTPUT
+          echo "release_title=${REL_TITLE}" >> $GITHUB_OUTPUT
+          echo "### Release Version: \`${CLEAN_VER}\` (Tag: \`${TAG_NAME}\`, Channel: \`${CHANNEL_LABEL}\`)" >> $GITHUB_STEP_SUMMARY
 
   build:
     name: ${{ matrix.name }}
@@ -103,6 +139,15 @@ jobs:
             target: windows
             build_type: Debug
             name: "Windows x64 (Debug)"
+          # macOS Apple Silicon (Experimental, no local Mac hardware)
+          - os: macos-14
+            target: macos
+            build_type: Release
+            name: "macOS Apple Silicon (Release, Experimental)"
+          - os: macos-14
+            target: macos
+            build_type: Debug
+            name: "macOS Apple Silicon (Debug, Experimental)"
 
     steps:
       - name: Check if variant should be built
@@ -174,6 +219,11 @@ jobs:
         run: |
           python build.py --target windows --build-type "${{ matrix.build_type }}" --version-id "${{ needs.meta.outputs.version }}" --package --installer --test
 
+      - name: Build, Test & Package (macOS)
+        if: steps.check_variant.outputs.should_run == 'true' && runner.os == 'macOS'
+        run: |
+          python3 build.py --target macos --build-type "${{ matrix.build_type }}" --version-id "${{ needs.meta.outputs.version }}" --package --test
+
       # ---------------- Stage and Upload Artifacts ----------------
       - name: Stage Artifacts (Linux)
         if: steps.check_variant.outputs.should_run == 'true' && runner.os == 'Linux'
@@ -198,6 +248,14 @@ jobs:
           mkdir -p artifacts_out
           cp -f build/Ensemble-*-windows-x64*.zip artifacts_out/ 2>/dev/null || true
           cp -f build/Ensemble-*-windows-x64*.exe artifacts_out/ 2>/dev/null || true
+          ls -la artifacts_out/
+
+      - name: Stage Artifacts (macOS)
+        if: steps.check_variant.outputs.should_run == 'true' && runner.os == 'macOS'
+        run: |
+          mkdir -p artifacts_out
+          cp -f build/Ensemble-*-macos-*.tar.gz artifacts_out/ 2>/dev/null || true
+          cp -f build/Ensemble-*-macos-*.dmg artifacts_out/ 2>/dev/null || true
           ls -la artifacts_out/
 
       - name: Upload Artifacts
@@ -363,12 +421,18 @@ jobs:
                 *linux*.tar.gz) DESC="Linux Portable Archive" ;;
                 *windows*.zip) DESC="Windows Portable Archive" ;;
                 *setup*.exe) DESC="Windows Installer (Inno Setup)" ;;
+                *macos*.dmg) DESC="macOS Disk Image (Experimental)" ;;
+                *macos*.tar.gz) DESC="macOS App Bundle Archive (Experimental)" ;;
                 ensemble-*) DESC="Linux Raw Binary" ;;
                 SHA256SUMS) DESC="Verification Checksums" ;;
               esac
               echo "| $DESC | \`$FNAME\` | $FSIZE |" >> release_body.md
             fi
           done
+
+          if ls dist/*macos* >/dev/null 2>&1; then
+            printf "\n> **Note:** macOS builds are experimental and compiled in CI without local Mac testing.\n" >> release_body.md
+          fi
 
           cat << 'EOF' >> release_body.md
 
@@ -407,11 +471,12 @@ jobs:
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           tag_name: ${{ needs.meta.outputs.tag_name }}
-          name: Ensemble Release ${{ needs.meta.outputs.version }}
+          name: ${{ needs.meta.outputs.release_title }}
           body_path: release_body.md
           files: |
             dist/*
           overwrite: true
-          make_latest: true
+          prerelease: ${{ needs.meta.outputs.is_prerelease == 'true' }}
+          make_latest: ${{ needs.meta.outputs.make_latest }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

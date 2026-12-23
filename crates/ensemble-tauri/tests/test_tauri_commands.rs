@@ -375,6 +375,7 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         // Skills Marketplace & revocations
         "commands::marketplace::get_marketplace_runtime_info",
         "commands::marketplace::sync_skill_revocations",
+        "commands::marketplace::fetch_plugins_marketplace_catalog",
         "commands::marketplace::fetch_skills_marketplace_catalog",
         "commands::marketplace::inspect_community_skill_source",
         "commands::marketplace::install_staged_community_skills",
