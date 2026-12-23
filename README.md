@@ -157,10 +157,10 @@ By default, Ensemble stores stories in a portable standard PKZIP-compressed `.ao
 | :--- | :--- | :--- | :--- |
 | **Linux (x86_64)** | AppImage, portable `.tar.gz` | Supported | Actively developed and tested on desktop Linux (WebKitGTK 4.1). |
 | **Windows (x86_64)** | Inno Setup `.exe`, portable `.zip` | Supported | Built on `windows-2022` CI with Edge WebView2 Runtime. |
-| **macOS (Apple Silicon `arm64`)** | `.dmg`, `.tar.gz` (`Ensemble.app`) | **Experimental (Very New)** | Compiled in GitHub Actions (`macos-14`); not locally tested on real Mac hardware. |
+| **macOS (Apple Silicon `arm64`)** | `.dmg`, `.tar.gz` (`Ensemble.app`) | **Experimental (Very New)** | Compiled in GitHub Actions (`macos-26`); not locally tested on real Mac hardware. |
 
 > [!WARNING]
-> **Experimental macOS Support Notice:** macOS support is very new and experimental. The original developer does not own a Mac and cannot run or test macOS builds directly. macOS artifacts are compiled automatically via GitHub Actions CI (`macos-14`), may be unsigned (Gatekeeper warnings apply), and rely on community testers for bug reports and verification.
+> **Experimental macOS Support Notice:** macOS support is very new and experimental. The original developer does not own a Mac and cannot run or test macOS builds directly. macOS artifacts are compiled automatically via GitHub Actions CI (`macos-26`), may be unsigned (Gatekeeper warnings apply), and rely on community testers for bug reports and verification.
 
 ---
 

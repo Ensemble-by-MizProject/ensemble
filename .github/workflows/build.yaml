@@ -140,11 +140,11 @@ jobs:
             build_type: Debug
             name: "Windows x64 (Debug)"
           # macOS Apple Silicon (Experimental, no local Mac hardware)
-          - os: macos-14
+          - os: macos-26
             target: macos
             build_type: Release
             name: "macOS Apple Silicon (Release, Experimental)"
-          - os: macos-14
+          - os: macos-26
             target: macos
             build_type: Debug
             name: "macOS Apple Silicon (Debug, Experimental)"
