@@ -76,7 +76,9 @@ mod tests {
 
     #[test]
     fn portal_url_validator_enforces_https_unless_loopback_allowed() {
+        assert!(validate_account_portal_url("https://mizproject.bluepearl394.workers.dev", false).is_ok());
         assert!(validate_account_portal_url("https://mizproject.org", false).is_ok());
+        assert!(validate_account_portal_url("http://mizproject.bluepearl394.workers.dev", true).is_err());
         assert!(validate_account_portal_url("http://mizproject.org", true).is_err());
         assert!(validate_account_portal_url("http://127.0.0.1:3000", false).is_err());
         assert!(validate_account_portal_url("http://127.0.0.1:3000", true).is_ok());

@@ -437,7 +437,7 @@ export function MarketplaceScreen({
           {detailTarget ? (
             <MarketplaceItemDetailView
               target={detailTarget}
-              portalUrl={catalogData?.webPortalUrl ?? "https://mizproject.org"}
+              portalUrl={catalogData?.webPortalUrl ?? "https://mizproject.bluepearl394.workers.dev"}
               skipRemoteScouring={Boolean(catalogData?.skipRemoteScouring)}
               inspectingKey={inspectingKey}
               onBack={() => setSelectedDetail(null)}

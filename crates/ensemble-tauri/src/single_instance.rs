@@ -1,5 +1,7 @@
 use chrono::Utc;
-use ensemble_core::fs_secure::{ensure_private_dir, set_private_file_permissions, write_private_file};
+use ensemble_core::fs_secure::{ensure_private_dir, write_private_file};
+#[cfg(unix)]
+use ensemble_core::fs_secure::set_private_file_permissions;
 use ensemble_core::AppPaths;
 use rand::rngs::OsRng;
 use rand::RngCore;

@@ -3,7 +3,10 @@ use ensemble_core::debug::log_message;
 use ensemble_core::paths::AppPaths;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
-use std::fs::{self, OpenOptions};
+use std::fs;
+#[cfg(not(test))]
+use std::fs::OpenOptions;
+#[cfg(not(test))]
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -33,9 +36,12 @@ impl PluginLogger {
 
         log_message("INFO", "plugin", &line);
 
-        let path = Self::log_file_path();
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = writeln!(file, "{}", line);
+        #[cfg(not(test))]
+        {
+            let path = Self::log_file_path();
+            if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+                let _ = writeln!(file, "{}", line);
+            }
         }
     }
 

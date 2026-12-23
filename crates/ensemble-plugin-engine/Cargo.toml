@@ -14,7 +14,6 @@ regex.workspace = true
 parking_lot.workspace = true
 reqwest.workspace = true
 url.workspace = true
-thiserror.workspace = true
 once_cell.workspace = true
 sha2.workspace = true
 

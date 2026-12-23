@@ -15,7 +15,8 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
-const DEFAULT_MARKETPLACE_REPO_URL: &str = "https://plugins.ensemble-ao3.org";
+const DEFAULT_MARKETPLACE_REPO_URL: &str =
+    "https://mizproject.bluepearl394.workers.dev/repository/tree.json";
 const MAX_PLUGIN_OVERLAYS_PER_PLUGIN: usize = 100;
 const MAX_PLUGIN_DIAGNOSTICS_PER_PLUGIN: usize = 100;
 

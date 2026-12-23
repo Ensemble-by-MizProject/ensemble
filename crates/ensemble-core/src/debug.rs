@@ -26,6 +26,7 @@ pub struct HardwareInfo {
 
 struct DebugState {
     log_buffer: String,
+    log_file: Option<std::fs::File>,
     last_throttled_msg: String,
     last_msg_time: Option<Instant>,
     suppressed_count: usize,
@@ -38,6 +39,7 @@ static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static DEBUG_STATE: Lazy<Mutex<DebugState>> = Lazy::new(|| {
     Mutex::new(DebugState {
         log_buffer: String::with_capacity(16384),
+        log_file: None,
         last_throttled_msg: String::new(),
         last_msg_time: None,
         suppressed_count: 0,
@@ -80,6 +82,8 @@ pub fn init_debug_system() {
             Local::now().format("%H:%M:%S.%3f"),
             full_version()
         );
+        let mut state = DEBUG_STATE.lock();
+        state.log_file = Some(file);
     }
 }
 
@@ -137,8 +141,16 @@ pub fn log_message(level: &str, category: &str, msg: &str) {
             state.log_buffer.drain(..50_000);
         }
 
-        if let Ok(mut file) = crate::fs_secure::open_private_append(&AppPaths::log_file_path()) {
-            let _ = file.write_all(formatted.as_bytes());
+        #[cfg(not(test))]
+        {
+            if state.log_file.is_none() {
+                state.log_file = crate::fs_secure::open_private_append(&AppPaths::log_file_path()).ok();
+            }
+            if let Some(ref mut file) = state.log_file {
+                if file.write_all(formatted.as_bytes()).is_err() {
+                    state.log_file = None;
+                }
+            }
         }
     }
 }

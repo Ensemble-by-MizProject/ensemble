@@ -43,7 +43,7 @@ const CATEGORY_FILTERS: CategoryFilter[] = [
   "Work Skins",
 ];
 
-const DEFAULT_REPO_URL = "https://plugins.ensemble-ao3.org";
+const DEFAULT_REPO_URL = "https://mizproject.bluepearl394.workers.dev/repository/tree.json";
 
 export interface PluginsScreenProps {
   onBack?: () => void;
@@ -1725,7 +1725,7 @@ export function PluginsScreen({
                             setRepoError(null);
                             setRepoSavedMsg(null);
                           }}
-                          placeholder="https://plugins.ensemble-ao3.org"
+                          placeholder="https://mizproject.bluepearl394.workers.dev/repository/tree.json"
                           aria-invalid={Boolean(repoError)}
                         />
                         <Button

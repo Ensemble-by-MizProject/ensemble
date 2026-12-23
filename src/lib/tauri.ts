@@ -445,7 +445,7 @@ const browserAccountState: {
   status: {
     signedIn: false,
     user: null,
-    portalUrl: "https://mizproject.org",
+    portalUrl: "https://mizproject.bluepearl394.workers.dev",
     devOverrideActive: false,
     skipRemoteScouring: false,
     skillSyncMode: "manual",
@@ -1807,7 +1807,7 @@ export const api = {
 
   async getMarketplaceRepoUrl(): Promise<string> {
     if (isTauriRuntime()) return invoke("get_marketplace_repo_url");
-    return "https://plugins.ensemble-ao3.org";
+    return "https://mizproject.bluepearl394.workers.dev/repository/tree.json";
   },
 
   async setMarketplaceRepoUrl(url: string): Promise<string> {
@@ -2039,7 +2039,7 @@ export const api = {
         "https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-marketplace-repository/main/catalog.json",
       revocationsPrimaryUrl:
         "https://raw.githubusercontent.com/Ensemble-by-MizProject/ensemble-vulnerability-reports/main/revocations.json",
-      webPortalUrl: "https://mizproject.org",
+      webPortalUrl: "https://mizproject.bluepearl394.workers.dev",
       devOverrideActive: false,
       skipRemoteScouring: false,
       catalogOverridden: false,
@@ -2076,7 +2076,7 @@ export const api = {
       revocationsError: null,
       devOverrideActive: false,
       skipRemoteScouring: false,
-      webPortalUrl: "https://mizproject.org",
+      webPortalUrl: "https://mizproject.bluepearl394.workers.dev",
       portalHealth: null,
     };
   },
@@ -2135,7 +2135,7 @@ export const api = {
     const key = `${targetType}:${cleanId}`;
     return {
       comments: structuredClone(browserCommentsMap.get(key) ?? []),
-      portalUrl: "https://mizproject.org",
+      portalUrl: "https://mizproject.bluepearl394.workers.dev",
       targetType,
       targetId: cleanId,
     };
@@ -2175,7 +2175,7 @@ export const api = {
     browserCommentsMap.set(key, nextList);
     return {
       comments: structuredClone(nextList),
-      portalUrl: "https://mizproject.org",
+      portalUrl: "https://mizproject.bluepearl394.workers.dev",
       targetType,
       targetId: cleanId,
     };
@@ -2183,7 +2183,7 @@ export const api = {
 
   async openMarketplacePortalUrl(path: string): Promise<void> {
     if (isTauriRuntime()) return invoke("open_marketplace_portal_url", { path });
-    window.open(`https://mizproject.org${path}`, "_blank", "noopener,noreferrer");
+    window.open(`https://mizproject.bluepearl394.workers.dev${path}`, "_blank", "noopener,noreferrer");
   },
 
   async accountGetStatus(): Promise<MizProjectAccountStatusDto> {

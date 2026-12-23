@@ -264,9 +264,14 @@ pub fn open_private_truncate(path: &Path) -> std::io::Result<File> {
 }
 
 /// Opens `path` for create+append with owner-only permissions.
+/// Only creates parent directories and applies owner-only permissions when creating a new file
+/// so hot append paths (such as debug logging) do not re-apply ACLs on every write.
 pub fn open_private_append(path: &Path) -> std::io::Result<File> {
-    if let Some(parent) = path.parent() {
-        ensure_private_dir(parent)?;
+    let existed = path.exists();
+    if !existed {
+        if let Some(parent) = path.parent() {
+            ensure_private_dir(parent)?;
+        }
     }
 
     let mut opts = OpenOptions::new();
@@ -278,6 +283,8 @@ pub fn open_private_append(path: &Path) -> std::io::Result<File> {
     }
 
     let file = opts.open(path)?;
-    let _ = set_private_file_permissions(path);
+    if !existed {
+        let _ = set_private_file_permissions(path);
+    }
     Ok(file)
 }
