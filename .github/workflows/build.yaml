@@ -139,15 +139,6 @@ jobs:
             target: windows
             build_type: Debug
             name: "Windows x64 (Debug)"
-          # macOS Apple Silicon (Experimental, no local Mac hardware)
-          - os: macos-26
-            target: macos
-            build_type: Release
-            name: "macOS Apple Silicon (Release, Experimental)"
-          - os: macos-26
-            target: macos
-            build_type: Debug
-            name: "macOS Apple Silicon (Debug, Experimental)"
 
     steps:
       - name: Check if variant should be built
@@ -219,11 +210,6 @@ jobs:
         run: |
           python build.py --target windows --build-type "${{ matrix.build_type }}" --version-id "${{ needs.meta.outputs.version }}" --package --installer --test
 
-      - name: Build, Test & Package (macOS)
-        if: steps.check_variant.outputs.should_run == 'true' && runner.os == 'macOS'
-        run: |
-          python3 build.py --target macos --build-type "${{ matrix.build_type }}" --version-id "${{ needs.meta.outputs.version }}" --package --test
-
       # ---------------- Stage and Upload Artifacts ----------------
       - name: Stage Artifacts (Linux)
         if: steps.check_variant.outputs.should_run == 'true' && runner.os == 'Linux'
@@ -248,14 +234,6 @@ jobs:
           mkdir -p artifacts_out
           cp -f build/Ensemble-*-windows-x64*.zip artifacts_out/ 2>/dev/null || true
           cp -f build/Ensemble-*-windows-x64*.exe artifacts_out/ 2>/dev/null || true
-          ls -la artifacts_out/
-
-      - name: Stage Artifacts (macOS)
-        if: steps.check_variant.outputs.should_run == 'true' && runner.os == 'macOS'
-        run: |
-          mkdir -p artifacts_out
-          cp -f build/Ensemble-*-macos-*.tar.gz artifacts_out/ 2>/dev/null || true
-          cp -f build/Ensemble-*-macos-*.dmg artifacts_out/ 2>/dev/null || true
           ls -la artifacts_out/
 
       - name: Upload Artifacts
@@ -421,18 +399,12 @@ jobs:
                 *linux*.tar.gz) DESC="Linux Portable Archive" ;;
                 *windows*.zip) DESC="Windows Portable Archive" ;;
                 *setup*.exe) DESC="Windows Installer (Inno Setup)" ;;
-                *macos*.dmg) DESC="macOS Disk Image (Experimental)" ;;
-                *macos*.tar.gz) DESC="macOS App Bundle Archive (Experimental)" ;;
                 ensemble-*) DESC="Linux Raw Binary" ;;
                 SHA256SUMS) DESC="Verification Checksums" ;;
               esac
               echo "| $DESC | \`$FNAME\` | $FSIZE |" >> release_body.md
             fi
           done
-
-          if ls dist/*macos* >/dev/null 2>&1; then
-            printf "\n> **Note:** macOS builds are experimental and compiled in CI without local Mac testing.\n" >> release_body.md
-          fi
 
           cat << 'EOF' >> release_body.md
 

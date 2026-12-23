@@ -13,7 +13,7 @@
 <br clear="left"/>
 
 > [!NOTE]
-> Ensemble v1.3.0 has transitioned from its legacy GTK4/Libadwaita and Qt 6 shells to **Tauri v2 + React 19 + TypeScript**, retaining the six UI-agnostic Rust core crates while delivering an Editorial Material 3 desktop interface across Linux, Windows, and macOS.
+> Ensemble v1.3.0 has transitioned from its legacy GTK4/Libadwaita and Qt 6 shells to **Tauri v2 + React 19 + TypeScript**, retaining the six UI-agnostic Rust core crates while delivering an Editorial Material 3 desktop interface across Linux and Windows.
 
 ---
 
@@ -157,10 +157,10 @@ By default, Ensemble stores stories in a portable standard PKZIP-compressed `.ao
 | :--- | :--- | :--- | :--- |
 | **Linux (x86_64)** | AppImage, portable `.tar.gz` | Supported | Actively developed and tested on desktop Linux (WebKitGTK 4.1). |
 | **Windows (x86_64)** | Inno Setup `.exe`, portable `.zip` | Supported | Built on `windows-2022` CI with Edge WebView2 Runtime. |
-| **macOS (Apple Silicon `arm64`)** | `.dmg`, `.tar.gz` (`Ensemble.app`) | **Experimental (Very New)** | Compiled in GitHub Actions (`macos-26`); not locally tested on real Mac hardware. |
+| **macOS** | None | **Not released (Source only)** | Prebuilt macOS releases are discontinued due to limited GitHub Actions macOS compute and no maintainer Mac hardware. |
 
-> [!WARNING]
-> **Experimental macOS Support Notice:** macOS support is very new and experimental. The original developer does not own a Mac and cannot run or test macOS builds directly. macOS artifacts are compiled automatically via GitHub Actions CI (`macos-26`), may be unsigned (Gatekeeper warnings apply), and rely on community testers for bug reports and verification.
+> [!NOTE]
+> **No Prebuilt macOS Releases:** Ensemble does not publish prebuilt macOS releases. GitHub Actions macOS compute is limited, and the original developer does not own a Mac to test macOS builds directly. macOS users would need to compile from source on their own hardware (unsupported).
 
 ---
 
@@ -174,7 +174,6 @@ By default, Ensemble stores stories in a portable standard PKZIP-compressed `.ao
   - **Debian / Ubuntu (22.04 / 24.04+):** `sudo apt install cargo rustc pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev`
   - **Fedora:** `sudo dnf install cargo rust pkgconfig webkit2gtk4.1-devel gtk3-devel librsvg2-devel openssl-devel`
 - **Windows:** MSVC Build Tools (`x86_64-pc-windows-msvc`) and Microsoft Edge WebView2 Runtime (preinstalled on Windows 10/11).
-- **macOS (Experimental):** Xcode Command Line Tools (`xcode-select --install`). No local Mac hardware is available to the maintainer, so please report any build or runtime issues you encounter.
 
 ### Development & Build Commands
 
