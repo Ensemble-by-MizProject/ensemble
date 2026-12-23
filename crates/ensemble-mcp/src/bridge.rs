@@ -215,7 +215,7 @@ impl McpBridge {
                 "capabilities": {},
                 "clientInfo": {
                     "name": "ensemble-mcp-status",
-                    "version": env!("CARGO_PKG_VERSION")
+                    "version": ensemble_core::APP_VERSION
                 }
             }
         });
@@ -708,7 +708,7 @@ impl McpBridge {
                     },
                     "serverInfo": {
                         "name": "ensemble-ao3-typewriter",
-                        "version": env!("CARGO_PKG_VERSION")
+                        "version": ensemble_core::APP_VERSION
                     },
                     "instructions": "Ensemble AO3 writing studio MCP server. Ensemble is currently not running; launch the Ensemble desktop app and enable MCP access to activate tools and resources."
                 }

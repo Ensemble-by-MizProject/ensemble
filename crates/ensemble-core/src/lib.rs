@@ -12,6 +12,8 @@ pub mod project;
 pub mod prompt_guard;
 pub mod serializer;
 
+pub const APP_VERSION: &str = env!("ENSEMBLE_BUILD_VERSION");
+
 pub use agentic::{AgentModelHistoryEntry, AgenticData};
 pub use archive::{ZstdArchive, EFF_MAGIC, EFF_MIME_TYPE};
 pub use chapter::Chapter;

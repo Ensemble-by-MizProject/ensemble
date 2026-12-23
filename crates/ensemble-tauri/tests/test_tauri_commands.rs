@@ -442,6 +442,7 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::system::get_task_manager_telemetry",
         "commands::system::get_help_topics",
         "commands::system::get_about_info",
+        "commands::system::check_for_updates",
         "commands::system::open_external_reference_url",
         // Public wrangling records cache & AO3-style autocomplete
         "commands::wrangling::get_wrangling_cache_status",

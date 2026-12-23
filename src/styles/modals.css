@@ -1431,6 +1431,158 @@
   text-decoration: underline;
 }
 
+.about-view__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.about-view__prerelease-pill {
+  background-color: var(--color-accent-tonal-bg);
+  color: var(--color-accent-on-tonal);
+  border-color: var(--color-accent-tonal-bg);
+}
+
+.about-updates {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: 12px;
+  background-color: var(--color-surface-container);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.about-updates__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.about-updates__checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.about-updates__checkbox input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--color-accent-primary);
+  cursor: pointer;
+}
+
+.about-updates__checkbox input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.about-updates__checkbox label {
+  cursor: pointer;
+}
+
+.about-updates__loading {
+  display: flex;
+  align-items: center;
+  padding: 8px 10px;
+  background-color: var(--color-surface-container-high);
+  border-radius: var(--radius-sm);
+}
+
+.about-updates__hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+}
+
+.about-updates__card,
+.about-updates__alert {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.about-updates__card.is-available {
+  border-color: var(--color-accent-text);
+}
+
+.about-updates__card.is-current {
+  border-color: var(--color-status-success);
+}
+
+.about-updates__alert.is-error {
+  border-color: var(--color-status-danger);
+}
+
+.about-updates__card-head,
+.about-updates__alert-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-text-primary);
+}
+
+.about-updates__alert-head {
+  font-weight: 600;
+  color: var(--color-status-danger);
+}
+
+.about-updates__icon-accent {
+  color: var(--color-accent-text);
+}
+
+.about-updates__icon-ok {
+  color: var(--color-status-success);
+}
+
+.about-updates__title {
+  font-weight: 600;
+}
+
+.about-updates__meta,
+.about-updates__message {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+}
+
+.about-updates__notes {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-text-primary);
+  background-color: var(--color-surface-container);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.about-updates__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Lore & Notes Full Screen */
 body.is-lore-dragging,
 body.is-lore-dragging * {

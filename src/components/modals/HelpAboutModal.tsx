@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { api, copyToClipboard } from "../../lib/tauri";
-import type { AboutInfoDto, HelpTopicDto } from "../../types/ipc";
+import type { AboutInfoDto, HelpTopicDto, UpdateCheckDto } from "../../types/ipc";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { M3LoadingIndicator } from "../ui/M3LoadingIndicator";
 import { ModalDialog } from "../ui/ModalDialog";
 import { EmptyStateCard, ErrorStateCard, LoadingStateCard } from "../ui/StateCards";
 
@@ -108,6 +109,17 @@ function sanitizeHelpArticleHtml(html: string): string {
   return container.innerHTML;
 }
 
+function formatReleaseDate(iso: string | null): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
 export function HelpAboutModal({
   open,
   mode,
@@ -115,6 +127,7 @@ export function HelpAboutModal({
   onModeChange,
 }: HelpAboutModalProps) {
   const searchId = useId();
+  const prereleaseCheckboxId = useId();
   const [internalMode, setInternalMode] = useState<"help" | "about">(mode);
   const activeMode = onModeChange ? mode : internalMode;
 
@@ -128,6 +141,12 @@ export function HelpAboutModal({
   const [loadingAbout, setLoadingAbout] = useState(false);
   const [aboutError, setAboutError] = useState("");
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
+
+  const [includePrereleases, setIncludePrereleases] = useState(false);
+  const [prereleaseTouched, setPrereleaseTouched] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckDto | null>(null);
+  const [updateError, setUpdateError] = useState("");
 
   useEffect(() => {
     setInternalMode(mode);
@@ -159,6 +178,9 @@ export function HelpAboutModal({
     try {
       const info = await api.getAboutInfo();
       setAbout(info);
+      setIncludePrereleases((prev) =>
+        prereleaseTouched ? prev : Boolean(info.isPrerelease || info.version.includes("-")),
+      );
     } catch (err) {
       setAboutError(
         err instanceof Error ? err.message : String(err || "Could not load application info."),
@@ -166,7 +188,23 @@ export function HelpAboutModal({
     } finally {
       setLoadingAbout(false);
     }
-  }, []);
+  }, [prereleaseTouched]);
+
+  const handleCheckUpdates = useCallback(async () => {
+    setCheckingUpdates(true);
+    setUpdateError("");
+    try {
+      const res = await api.checkForUpdates(includePrereleases);
+      setUpdateResult(res);
+    } catch (err) {
+      setUpdateResult(null);
+      setUpdateError(
+        err instanceof Error ? err.message : String(err || "Could not check for updates."),
+      );
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, [includePrereleases]);
 
   useEffect(() => {
     if (!open) return;
@@ -221,7 +259,7 @@ export function HelpAboutModal({
           : "Application version, license, repository, and embedded MCP details"
       }
       icon={activeMode === "help" ? "help" : "info"}
-      size={activeMode === "help" ? "xl" : "sm"}
+      size={activeMode === "help" ? "xl" : "md"}
       headerActions={
         <div className="editor-mode-track" role="tablist" aria-label="Help and About modes">
           <button
@@ -357,7 +395,12 @@ export function HelpAboutModal({
               <h3 className="about-view__name">
                 {about.name} v{about.version}
               </h3>
-              <span className="status-pill">{about.license} License</span>
+              <div className="about-view__badges">
+                <span className="status-pill">{about.license} License</span>
+                {(about.isPrerelease || about.version.includes("-")) && (
+                  <span className="status-pill about-view__prerelease-pill">Pre-release</span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -396,6 +439,124 @@ export function HelpAboutModal({
               </a>
             </div>
           </div>
+
+          <section className="about-updates" aria-label="Application updates">
+            <div className="about-updates__header">
+              <span className="about-detail-row__label">Updates</span>
+              <Button
+                variant="outlined"
+                size="sm"
+                icon="refresh"
+                disabled={checkingUpdates}
+                onClick={() => void handleCheckUpdates()}
+              >
+                {checkingUpdates ? "Checking..." : "Check for Updates"}
+              </Button>
+            </div>
+
+            <div className="about-updates__checkbox">
+              <input
+                id={prereleaseCheckboxId}
+                type="checkbox"
+                checked={includePrereleases}
+                onChange={(e) => {
+                  setPrereleaseTouched(true);
+                  setIncludePrereleases(e.target.checked);
+                }}
+              />
+              <label htmlFor={prereleaseCheckboxId}>
+                Include pre-releases (rolling candidates)
+              </label>
+            </div>
+
+            {checkingUpdates ? (
+              <div className="about-updates__loading" role="status" aria-live="polite">
+                <M3LoadingIndicator
+                  size="compact"
+                  layout="row"
+                  label="Checking GitHub Releases..."
+                />
+              </div>
+            ) : updateError ? (
+              <div className="about-updates__alert is-error" role="alert">
+                <div className="about-updates__alert-head">
+                  <Icon name="error" size={16} />
+                  <span>Could not check for updates</span>
+                </div>
+                <p className="about-updates__message">{updateError}</p>
+                <div className="about-updates__actions">
+                  <Button
+                    variant="outlined"
+                    size="sm"
+                    icon="refresh"
+                    onClick={() => void handleCheckUpdates()}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              </div>
+            ) : updateResult ? (
+              updateResult.isUpdateAvailable ? (
+                <div className="about-updates__card is-available" role="status" aria-live="polite">
+                  <div className="about-updates__card-head">
+                    <Icon name="new_releases" size={18} className="about-updates__icon-accent" />
+                    <strong className="about-updates__title">
+                      Update available: v{updateResult.latestVersion}
+                    </strong>
+                    {updateResult.prerelease && (
+                      <span className="status-pill about-view__prerelease-pill">Pre-release</span>
+                    )}
+                  </div>
+                  {formatReleaseDate(updateResult.publishedAt) && (
+                    <p className="about-updates__meta">
+                      Published {formatReleaseDate(updateResult.publishedAt)}
+                    </p>
+                  )}
+                  {updateResult.notesPreview && (
+                    <pre className="about-updates__notes">{updateResult.notesPreview}</pre>
+                  )}
+                  <div className="about-updates__actions">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon="open_in_new"
+                      onClick={() => void api.openExternalReferenceUrl(updateResult.htmlUrl)}
+                    >
+                      Open Release Page
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="about-updates__card is-current" role="status" aria-live="polite">
+                  <div className="about-updates__card-head">
+                    <Icon name="check_circle" size={18} className="about-updates__icon-ok" />
+                    <strong className="about-updates__title">
+                      You are up to date (v{updateResult.currentVersion}).
+                    </strong>
+                  </div>
+                  {updateResult.latestVersion !== updateResult.currentVersion && (
+                    <p className="about-updates__meta">
+                      Latest published release: v{updateResult.latestVersion}.
+                    </p>
+                  )}
+                  <div className="about-updates__actions">
+                    <Button
+                      variant="outlined"
+                      size="sm"
+                      icon="open_in_new"
+                      onClick={() => void api.openExternalReferenceUrl(updateResult.htmlUrl)}
+                    >
+                      View Releases
+                    </Button>
+                  </div>
+                </div>
+              )
+            ) : (
+              <p className="about-updates__hint">
+                Check GitHub Releases for newer Ensemble builds.
+              </p>
+            )}
+          </section>
         </div>
       ) : null}
     </ModalDialog>

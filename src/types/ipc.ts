@@ -937,10 +937,24 @@ export interface HelpTopicDto {
 export interface AboutInfoDto {
   name: string;
   version: string;
+  isPrerelease?: boolean;
   license: string;
   description: string;
   repository: string;
   mcpPort: number;
+}
+
+export interface UpdateCheckDto {
+  currentVersion: string;
+  latestVersion: string;
+  tagName: string;
+  releaseName: string;
+  htmlUrl: string;
+  notesPreview: string;
+  publishedAt: string | null;
+  prerelease: boolean;
+  isUpdateAvailable: boolean;
+  checkedPrereleases: boolean;
 }
 
 export type WranglingTagKind = "fandom" | "character" | "relationship" | "freeform";

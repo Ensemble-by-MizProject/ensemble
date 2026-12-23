@@ -533,7 +533,7 @@ impl ServerHandler for EnsembleMcpService {
         .with_protocol_version(rmcp::model::ProtocolVersion::LATEST_WITH_INITIALIZE)
         .with_server_info(Implementation::new(
             "ensemble-ao3-typewriter",
-            env!("CARGO_PKG_VERSION"),
+            ensemble_core::APP_VERSION,
         ))
         .with_instructions(
             "Ensemble AO3 writing studio MCP server. Read-only inspection works directly; edits are checked by the author's configured access mode in Ensemble.",
@@ -1177,7 +1177,7 @@ impl McpServer {
 
         let mut obj = serde_json::Map::new();
         obj.insert("name".to_string(), json!("ensemble-ao3-typewriter"));
-        obj.insert("version".to_string(), json!(env!("CARGO_PKG_VERSION")));
+        obj.insert("version".to_string(), json!(ensemble_core::APP_VERSION));
         obj.insert("protocol".to_string(), json!("mcp"));
         obj.insert(
             "transport".to_string(),
@@ -1321,7 +1321,7 @@ pub async fn probe_connection(
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": { "name": "ensemble-self-probe", "version": env!("CARGO_PKG_VERSION") }
+                    "clientInfo": { "name": "ensemble-self-probe", "version": ensemble_core::APP_VERSION }
                 }
             });
             let mut payload = init_msg.to_string();

@@ -203,6 +203,8 @@ class BuildConfig:
 
     def full_version(self) -> str:
         base = self.version_id.strip() if self.version_id.strip() else DEFAULT_VERSION
+        if len(base) >= 2 and base[0] in ("v", "V") and base[1].isdigit():
+            base = base[1:]
         loc = self.localversion.strip()
         return f"{base}-{loc}" if loc else base
 
@@ -366,7 +368,10 @@ class EnsembleBuilder:
                 return ret
 
         self.log(f"[FRONTEND] Building Tauri frontend bundle into dist/ via {pkg_name}...")
-        ret = self.run_cmd([pkg_mgr, "run", "build"])
+        ret = self.run_cmd(
+            [pkg_mgr, "run", "build"],
+            env={"VITE_ENSEMBLE_VERSION": self.config.full_version()},
+        )
         if ret != 0:
             return ret
 
@@ -402,8 +407,10 @@ class EnsembleBuilder:
         if self.config.target == "windows" and platform.system() != "Windows":
             cmd.extend(["--target", "x86_64-pc-windows-gnu"])
 
+        full_ver = self.config.full_version()
+        self.log(f"[BUILD] Embedding application version: {full_ver}")
         self.log(f"[BUILD] Compiling Tauri shell & workspace for {self.config.target.upper()} ({self.config.build_type}) with custom-protocol ({self.config.jobs} jobs)...")
-        ret = self.run_cmd(cmd)
+        ret = self.run_cmd(cmd, env={"ENSEMBLE_APP_VERSION": full_ver})
         if ret != 0:
             return ret
 
@@ -439,7 +446,7 @@ class EnsembleBuilder:
         cmd = ["cargo", "test", "--workspace", "--jobs", str(self.config.jobs)]
         if self._is_release_profile():
             cmd.append("--release")
-        return self.run_cmd(cmd)
+        return self.run_cmd(cmd, env={"ENSEMBLE_APP_VERSION": self.config.full_version()})
 
     def _resolve_icon_png(self) -> Path:
         for p in (REPO_ROOT / "resources" / "icon.png", REPO_ROOT / "src" / "icons" / "icon.png"):

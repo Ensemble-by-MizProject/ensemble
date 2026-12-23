@@ -6,6 +6,7 @@ import {
 } from "@tauri-apps/plugin-clipboard-manager";
 import type {
   AboutInfoDto,
+  UpdateCheckDto,
   WranglingCacheStatusDto,
   WranglingSuggestionDto,
   WranglingTagKind,
@@ -2759,13 +2760,37 @@ export const api = {
 
   async getAboutInfo(): Promise<AboutInfoDto> {
     if (isTauriRuntime()) return invoke("get_about_info");
+    const envVersion =
+      (import.meta as ImportMeta & { env?: { VITE_ENSEMBLE_VERSION?: string } }).env?.VITE_ENSEMBLE_VERSION?.trim() ||
+      "1.3.0";
     return {
       name: "Ensemble",
-      version: "1.3.0",
+      version: envVersion,
+      isPrerelease: envVersion.includes("-"),
       license: "MIT",
       description: "Local-first AO3 fanfiction writing studio with live Work Skin preview, HTML diagnostics, lore mapping, and embedded MCP.",
       repository: "https://github.com/Ensemble-by-MizProject/ensemble",
       mcpPort: 26303,
+    };
+  },
+
+  async checkForUpdates(includePrereleases?: boolean): Promise<UpdateCheckDto> {
+    if (isTauriRuntime()) return invoke("check_for_updates", { includePrereleases });
+    const envVersion =
+      (import.meta as ImportMeta & { env?: { VITE_ENSEMBLE_VERSION?: string } }).env?.VITE_ENSEMBLE_VERSION?.trim() ||
+      "1.3.0";
+    const isPre = envVersion.includes("-");
+    return {
+      currentVersion: envVersion,
+      latestVersion: envVersion,
+      tagName: `v${envVersion}`,
+      releaseName: `Ensemble v${envVersion}`,
+      htmlUrl: "https://github.com/Ensemble-by-MizProject/ensemble/releases/latest",
+      notesPreview: "Update checking against GitHub Releases requires the desktop Tauri runtime.",
+      publishedAt: null,
+      prerelease: isPre,
+      isUpdateAvailable: false,
+      checkedPrereleases: Boolean(includePrereleases ?? isPre),
     };
   },
 

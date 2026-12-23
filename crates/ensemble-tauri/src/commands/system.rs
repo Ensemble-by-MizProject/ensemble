@@ -1,6 +1,7 @@
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use ensemble_mcp::McpServer;
+use ensemble_net::UpdateChecker;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::process::Command;
@@ -53,10 +54,26 @@ pub struct HelpTopicDto {
 pub struct AboutInfoDto {
     pub name: String,
     pub version: String,
+    pub is_prerelease: bool,
     pub license: String,
     pub description: String,
     pub repository: String,
     pub mcp_port: u16,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckDto {
+    pub current_version: String,
+    pub latest_version: String,
+    pub tag_name: String,
+    pub release_name: String,
+    pub html_url: String,
+    pub notes_preview: String,
+    pub published_at: Option<String>,
+    pub prerelease: bool,
+    pub is_update_available: bool,
+    pub checked_prereleases: bool,
 }
 
 #[tauri::command]
@@ -108,7 +125,7 @@ pub fn get_task_manager_telemetry(
     let os_name = System::name().unwrap_or_else(|| std::env::consts::OS.to_string());
 
     Ok(TaskManagerTelemetryDto {
-        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        app_version: ensemble_core::APP_VERSION.to_string(),
         os_name,
         cpu_count: sys.cpus().len(),
         total_memory_bytes: sys.total_memory(),
@@ -264,13 +281,67 @@ pub fn get_help_topics() -> AppResult<Vec<HelpTopicDto>> {
 
 #[tauri::command]
 pub fn get_about_info(state: State<'_, AppState>) -> AppResult<AboutInfoDto> {
+    let version = ensemble_core::APP_VERSION;
     Ok(AboutInfoDto {
         name: "Ensemble".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: version.to_string(),
+        is_prerelease: UpdateChecker::is_prerelease_version(version),
         license: "MIT".to_string(),
         description: "Local-first AO3 fanfiction writing studio with live Work Skin preview, HTML diagnostics, lore mapping, and embedded MCP.".to_string(),
         repository: "https://github.com/Ensemble-by-MizProject/ensemble".to_string(),
         mcp_port: state.mcp_port,
+    })
+}
+
+fn truncate_notes_preview(body: &str, max_chars: usize) -> String {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut chars = trimmed.chars();
+    let preview: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{}...", preview.trim_end())
+    } else {
+        preview
+    }
+}
+
+#[tauri::command]
+pub async fn check_for_updates(include_prereleases: Option<bool>) -> AppResult<UpdateCheckDto> {
+    let current_ver = ensemble_core::APP_VERSION;
+    let use_prereleases =
+        include_prereleases.unwrap_or_else(|| UpdateChecker::is_prerelease_version(current_ver));
+
+    let info = tokio::task::spawn_blocking(move || {
+        UpdateChecker::new(current_ver).check_for_updates_with_channel(use_prereleases)
+    })
+    .await
+    .map_err(|e| AppError::Network(format!("Update check task failed: {}", e)))?
+    .map_err(AppError::Network)?;
+
+    let notes_preview = truncate_notes_preview(&info.body, 600);
+    let release_name = if info.name.is_empty() {
+        info.tag_name.clone()
+    } else {
+        info.name
+    };
+
+    Ok(UpdateCheckDto {
+        current_version: if info.current_version.is_empty() {
+            current_ver.to_string()
+        } else {
+            info.current_version
+        },
+        latest_version: info.version,
+        tag_name: info.tag_name,
+        release_name,
+        html_url: info.html_url,
+        notes_preview,
+        published_at: info.published_at.map(|dt| dt.to_rfc3339()),
+        prerelease: info.prerelease,
+        is_update_available: info.is_update_available,
+        checked_prereleases: use_prereleases,
     })
 }
 

@@ -1,8 +1,7 @@
 use chrono::{DateTime, Utc};
-use once_cell::sync::Lazy;
-use regex::Regex;
 use reqwest::redirect;
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::io::Read;
 use std::time::Duration;
 use url::Url;
@@ -10,17 +9,160 @@ use url::Url;
 const OFFICIAL_RELEASE_PREFIX: &str = "https://github.com/ensemble-by-mizproject/ensemble/releases/";
 const OFFICIAL_RELEASE_LATEST: &str =
     "https://github.com/Ensemble-by-MizProject/ensemble/releases/latest";
+const OFFICIAL_RELEASES_API: &str =
+    "https://api.github.com/repos/Ensemble-by-MizProject/ensemble/releases?per_page=20";
 const MAX_RELEASE_RESPONSE_BYTES: u64 = 512 * 1024;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ReleaseInfo {
     pub tag_name: String,
     pub version: String,
+    #[serde(default)]
+    pub current_version: String,
     pub name: String,
     pub html_url: String,
     pub body: String,
     pub published_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub prerelease: bool,
     pub is_update_available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PreId {
+    Numeric(u64),
+    AlphaNum(String),
+}
+
+impl Ord for PreId {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (PreId::Numeric(a), PreId::Numeric(b)) => a.cmp(b),
+            (PreId::Numeric(_), PreId::AlphaNum(_)) => Ordering::Less,
+            (PreId::AlphaNum(_), PreId::Numeric(_)) => Ordering::Greater,
+            (PreId::AlphaNum(a), PreId::AlphaNum(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for PreId {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedVersion {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    pre: Vec<PreId>,
+}
+
+impl ParsedVersion {
+    fn parse(raw: &str) -> Self {
+        let trimmed = raw.trim();
+        let without_v = if let Some(rest) = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')) {
+            if rest.starts_with(|c: char| c.is_ascii_digit()) {
+                rest
+            } else {
+                trimmed
+            }
+        } else {
+            trimmed
+        };
+
+        // Ignore SemVer build metadata (+...) for precedence comparisons.
+        let without_build = without_v.split('+').next().unwrap_or(without_v);
+        let (core, pre_raw) = match without_build.split_once('-') {
+            Some((c, p)) => (c, Some(p)),
+            None => (without_build, None),
+        };
+
+        let mut core_nums = core.split('.').map(|seg| {
+            let digits: String = seg.chars().take_while(|c| c.is_ascii_digit()).collect();
+            digits.parse::<u64>().unwrap_or(0)
+        });
+        let major = core_nums.next().unwrap_or(0);
+        let minor = core_nums.next().unwrap_or(0);
+        let patch = core_nums.next().unwrap_or(0);
+
+        let mut pre = Vec::new();
+        if let Some(pre_str) = pre_raw {
+            for segment in pre_str.split(['.', '-']) {
+                if segment.is_empty() {
+                    continue;
+                }
+                let mut current = String::new();
+                let mut current_is_digit: Option<bool> = None;
+
+                for ch in segment.chars() {
+                    if !ch.is_ascii_alphanumeric() {
+                        continue;
+                    }
+                    let is_digit = ch.is_ascii_digit();
+                    if let Some(prev_is_digit) = current_is_digit {
+                        if prev_is_digit != is_digit && !current.is_empty() {
+                            push_pre_id(&mut pre, &current, prev_is_digit);
+                            current.clear();
+                        }
+                    }
+                    current.push(ch.to_ascii_lowercase());
+                    current_is_digit = Some(is_digit);
+                }
+                if let Some(is_digit) = current_is_digit {
+                    if !current.is_empty() {
+                        push_pre_id(&mut pre, &current, is_digit);
+                    }
+                }
+            }
+        }
+
+        Self {
+            major,
+            minor,
+            patch,
+            pre,
+        }
+    }
+}
+
+fn push_pre_id(out: &mut Vec<PreId>, token: &str, is_digit: bool) {
+    if is_digit {
+        if let Ok(num) = token.parse::<u64>() {
+            out.push(PreId::Numeric(num));
+            return;
+        }
+    }
+    out.push(PreId::AlphaNum(token.to_string()));
+}
+
+impl Ord for ParsedVersion {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)) {
+            Ordering::Equal => match (self.pre.is_empty(), other.pre.is_empty()) {
+                (true, true) => Ordering::Equal,
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => {
+                    for (a, b) in self.pre.iter().zip(other.pre.iter()) {
+                        match a.cmp(b) {
+                            Ordering::Equal => continue,
+                            non_eq => return non_eq,
+                        }
+                    }
+                    self.pre.len().cmp(&other.pre.len())
+                }
+            },
+            non_eq => non_eq,
+        }
+    }
+}
+
+impl PartialOrd for ParsedVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 pub struct UpdateChecker {
@@ -30,7 +172,7 @@ pub struct UpdateChecker {
 
 impl Default for UpdateChecker {
     fn default() -> Self {
-        Self::new(env!("CARGO_PKG_VERSION"))
+        Self::new(ensemble_core::APP_VERSION)
     }
 }
 
@@ -57,16 +199,36 @@ fn sanitize_release_tag(raw: &str) -> String {
         .collect()
 }
 
+fn strip_leading_v(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')) {
+        if rest.starts_with(|c: char| c.is_ascii_digit()) {
+            return rest;
+        }
+    }
+    trimmed
+}
+
 impl UpdateChecker {
     pub fn new(current_version: impl Into<String>) -> Self {
         Self {
             current_version: current_version.into(),
-            api_url: "https://api.github.com/repos/Ensemble-by-MizProject/ensemble/releases/latest"
-                .to_string(),
+            api_url: OFFICIAL_RELEASES_API.to_string(),
         }
     }
 
+    pub fn is_prerelease_version(ver_str: &str) -> bool {
+        !ParsedVersion::parse(ver_str).pre.is_empty()
+    }
+
     pub fn check_for_updates(&self) -> Result<ReleaseInfo, String> {
+        self.check_for_updates_with_channel(Self::is_prerelease_version(&self.current_version))
+    }
+
+    pub fn check_for_updates_with_channel(
+        &self,
+        include_prereleases: bool,
+    ) -> Result<ReleaseInfo, String> {
         let policy = redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 3 {
                 return attempt.error("Too many redirects contacting GitHub Releases API.");
@@ -83,10 +245,11 @@ impl UpdateChecker {
             }
         });
 
+        let user_agent = format!("Ensemble-Updater/{} (Desktop)", self.current_version);
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(12))
             .redirect(policy)
-            .user_agent("Ensemble-Updater/1.3.0 (Desktop)")
+            .user_agent(user_agent)
             .build()
             .map_err(|e| format!("Failed to initialize updater client: {}", e))?;
 
@@ -125,65 +288,70 @@ impl UpdateChecker {
             return Err("GitHub release metadata exceeded maximum allowed size.".to_string());
         }
 
-        let info = Self::parse_release_json(&bytes, &self.current_version);
-        if info.tag_name.is_empty() {
-            return Err("Failed to parse release information from GitHub.".to_string());
+        if let Some(info) =
+            Self::parse_releases_json(&bytes, &self.current_version, include_prereleases)
+        {
+            return Ok(info);
         }
-        Ok(info)
+
+        if !include_prereleases {
+            if let Ok(serde_json::Value::Array(items)) =
+                serde_json::from_slice::<serde_json::Value>(&bytes)
+            {
+                let has_prerelease = items.iter().any(|item| {
+                    let is_draft = item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let tag = item
+                        .get("tag_name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    let is_pre = item
+                        .get("prerelease")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                        || Self::is_prerelease_version(tag);
+                    !is_draft && !tag.is_empty() && is_pre
+                });
+                if has_prerelease {
+                    return Err(
+                        "No stable GitHub release has been published yet. Enable 'Include pre-releases' to check rolling candidates."
+                            .to_string(),
+                    );
+                }
+            }
+        }
+
+        Err("No matching GitHub releases found for Ensemble-by-MizProject/ensemble.".to_string())
     }
 
     pub fn parse_version_parts(ver_str: &str) -> [i32; 3] {
-        static RE: Lazy<Option<Regex>> =
-            Lazy::new(|| Regex::new(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?").ok());
-        let Some(re) = RE.as_ref() else {
-            return [0, 0, 0];
-        };
-        if let Some(caps) = re.captures(ver_str) {
-            let major = caps
-                .get(1)
-                .and_then(|m| m.as_str().parse::<i32>().ok())
-                .unwrap_or(0);
-            let minor = caps
-                .get(2)
-                .and_then(|m| m.as_str().parse::<i32>().ok())
-                .unwrap_or(0);
-            let patch = caps
-                .get(3)
-                .and_then(|m| m.as_str().parse::<i32>().ok())
-                .unwrap_or(0);
-            [major, minor, patch]
-        } else {
-            [0, 0, 0]
-        }
+        let parsed = ParsedVersion::parse(ver_str);
+        [
+            parsed.major.min(i32::MAX as u64) as i32,
+            parsed.minor.min(i32::MAX as u64) as i32,
+            parsed.patch.min(i32::MAX as u64) as i32,
+        ]
     }
 
     pub fn is_version_newer(remote_ver: &str, current_ver: &str) -> bool {
-        let remote = Self::parse_version_parts(remote_ver);
-        let current = Self::parse_version_parts(current_ver);
-        for i in 0..3 {
-            if remote[i] > current[i] {
-                return true;
-            }
-            if remote[i] < current[i] {
-                return false;
-            }
-        }
-        false
+        ParsedVersion::parse(remote_ver) > ParsedVersion::parse(current_ver)
     }
 
-    pub fn parse_release_json(json_data: &[u8], current_ver: &str) -> ReleaseInfo {
-        let mut info = ReleaseInfo::default();
-        let Ok(obj) = serde_json::from_slice::<serde_json::Value>(json_data) else {
-            return info;
-        };
-
-        info.tag_name = obj
+    fn parse_single_release_value(obj: &serde_json::Value, current_ver: &str) -> Option<ReleaseInfo> {
+        if obj.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return None;
+        }
+        let tag_name = obj
             .get("tag_name")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim()
             .to_string();
-        info.name = obj
+        if tag_name.is_empty() {
+            return None;
+        }
+
+        let name = obj
             .get("name")
             .and_then(|v| v.as_str())
             .unwrap_or("")
@@ -194,38 +362,84 @@ impl UpdateChecker {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim();
-        info.body = obj
+        let body = obj
             .get("body")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        let published_at = obj
+            .get("published_at")
+            .and_then(|v| v.as_str())
+            .and_then(|pub_str| DateTime::parse_from_rfc3339(pub_str).ok())
+            .map(|dt| dt.with_timezone(&Utc));
 
-        if let Some(pub_str) = obj.get("published_at").and_then(|v| v.as_str()) {
-            if let Ok(dt) = DateTime::parse_from_rfc3339(pub_str) {
-                info.published_at = Some(dt.with_timezone(&Utc));
-            }
-        }
-
-        if is_safe_official_release_url(raw_html_url) {
-            info.html_url = raw_html_url.to_string();
+        let html_url = if is_safe_official_release_url(raw_html_url) {
+            raw_html_url.to_string()
         } else {
-            let clean_tag = sanitize_release_tag(&info.tag_name);
+            let clean_tag = sanitize_release_tag(&tag_name);
             if !clean_tag.is_empty() {
-                info.html_url = format!(
+                format!(
                     "https://github.com/Ensemble-by-MizProject/ensemble/releases/tag/{}",
                     clean_tag
-                );
+                )
             } else {
-                info.html_url = OFFICIAL_RELEASE_LATEST.to_string();
+                OFFICIAL_RELEASE_LATEST.to_string()
             }
-        }
+        };
 
-        info.version = info
-            .tag_name
-            .trim_start_matches(['v', 'V'])
-            .to_string();
-        info.is_update_available = Self::is_version_newer(&info.version, current_ver);
-        info
+        let version = strip_leading_v(&tag_name).to_string();
+        let prerelease = obj
+            .get("prerelease")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            || Self::is_prerelease_version(&version);
+        let is_update_available = Self::is_version_newer(&version, current_ver);
+
+        Some(ReleaseInfo {
+            tag_name,
+            version,
+            current_version: strip_leading_v(current_ver).to_string(),
+            name,
+            html_url,
+            body,
+            published_at,
+            prerelease,
+            is_update_available,
+        })
+    }
+
+    pub fn parse_release_json(json_data: &[u8], current_ver: &str) -> ReleaseInfo {
+        let Ok(obj) = serde_json::from_slice::<serde_json::Value>(json_data) else {
+            return ReleaseInfo::default();
+        };
+        Self::parse_single_release_value(&obj, current_ver).unwrap_or_default()
+    }
+
+    pub fn parse_releases_json(
+        json_data: &[u8],
+        current_ver: &str,
+        include_prereleases: bool,
+    ) -> Option<ReleaseInfo> {
+        let parsed = serde_json::from_slice::<serde_json::Value>(json_data).ok()?;
+        match parsed {
+            serde_json::Value::Array(items) => items
+                .iter()
+                .filter_map(|item| Self::parse_single_release_value(item, current_ver))
+                .filter(|info| include_prereleases || !info.prerelease)
+                .max_by(|a, b| {
+                    ParsedVersion::parse(&a.version)
+                        .cmp(&ParsedVersion::parse(&b.version))
+                        .then_with(|| a.published_at.cmp(&b.published_at))
+                }),
+            serde_json::Value::Object(_) => {
+                let info = Self::parse_single_release_value(&parsed, current_ver)?;
+                if !include_prereleases && info.prerelease {
+                    return None;
+                }
+                Some(info)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -253,10 +467,7 @@ mod tests {
             "https://user:pass@github.com/Ensemble-by-MizProject/ensemble/releases/tag/v1.4.0",
             "http://github.com/Ensemble-by-MizProject/ensemble/releases/tag/v1.4.0",
         ] {
-            let payload = format!(
-                r#"{{"tag_name":"v1.4.0","html_url":"{}"}}"#,
-                bad_url
-            );
+            let payload = format!(r#"{{"tag_name":"v1.4.0","html_url":"{}"}}"#, bad_url);
             let parsed = UpdateChecker::parse_release_json(payload.as_bytes(), "1.3.0");
             assert_eq!(
                 parsed.html_url,
@@ -265,5 +476,95 @@ mod tests {
                 bad_url
             );
         }
+    }
+
+    #[test]
+    fn semver_prerelease_comparison_orders_rc_and_stable_accurately() {
+        assert!(UpdateChecker::is_version_newer("1.3.0-rc5", "1.3.0-rc4"));
+        assert!(UpdateChecker::is_version_newer("1.3.0-rc10", "1.3.0-rc5"));
+        assert!(UpdateChecker::is_version_newer("1.3.0", "1.3.0-rc4"));
+        assert!(UpdateChecker::is_version_newer("1.3.0", "1.3.0-rc10"));
+        assert!(UpdateChecker::is_version_newer("1.3.0-rc1", "1.3.0-beta.2"));
+        assert!(!UpdateChecker::is_version_newer("1.3.0", "1.3.0"));
+        assert!(!UpdateChecker::is_version_newer("1.3.0-rc5", "1.3.0"));
+        assert!(!UpdateChecker::is_version_newer("v1.3.0-rc.4", "1.3.0-rc4"));
+        assert!(!UpdateChecker::is_version_newer("1.3.0-rc4", "v1.3.0-rc.4"));
+        assert!(UpdateChecker::is_prerelease_version("1.3.0-rc4"));
+        assert!(!UpdateChecker::is_prerelease_version("1.3.0"));
+        assert_eq!(UpdateChecker::parse_version_parts("v1.3.0-rc4"), [1, 3, 0]);
+    }
+
+    #[test]
+    fn parse_releases_json_filters_drafts_and_prereleases_by_channel() {
+        let payload = br#"[
+            {
+                "tag_name": "v1.4.0-alpha1",
+                "name": "Draft Alpha",
+                "draft": true,
+                "prerelease": true,
+                "html_url": "https://github.com/Ensemble-by-MizProject/ensemble/releases/tag/v1.4.0-alpha1",
+                "published_at": "2026-12-24T01:00:00Z"
+            },
+            {
+                "tag_name": "v1.3.0-rc5",
+                "name": "Ensemble 1.3.0 RC5",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/Ensemble-by-MizProject/ensemble/releases/tag/v1.3.0-rc5",
+                "published_at": "2026-12-23T10:00:00Z",
+                "body": "RC5 notes"
+            },
+            {
+                "tag_name": "v1.3.0-rc4",
+                "name": "Ensemble 1.3.0 RC4",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/Ensemble-by-MizProject/ensemble/releases/tag/v1.3.0-rc4",
+                "published_at": "2026-12-22T10:00:00Z"
+            },
+            {
+                "tag_name": "v1.2.9",
+                "name": "Ensemble 1.2.9",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/Ensemble-by-MizProject/ensemble/releases/tag/v1.2.9",
+                "published_at": "2026-11-01T10:00:00Z"
+            }
+        ]"#;
+
+        let stable_only = UpdateChecker::parse_releases_json(payload, "1.2.8", false)
+            .expect("expected stable release");
+        assert_eq!(stable_only.tag_name, "v1.2.9");
+        assert!(!stable_only.prerelease);
+        assert!(stable_only.is_update_available);
+        assert_eq!(stable_only.current_version, "1.2.8");
+
+        let with_pre = UpdateChecker::parse_releases_json(payload, "1.3.0-rc4", true)
+            .expect("expected rc5 release");
+        assert_eq!(with_pre.tag_name, "v1.3.0-rc5");
+        assert!(with_pre.prerelease);
+        assert!(with_pre.is_update_available);
+        assert_eq!(with_pre.current_version, "1.3.0-rc4");
+
+        // Stable 1.3.0 beats older prerelease 1.3.0-rc5.
+        let stable_beats_rc = br#"[
+            {
+                "tag_name": "v1.3.0-rc5",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-24T10:00:00Z"
+            },
+            {
+                "tag_name": "v1.3.0",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-24T09:00:00Z"
+            }
+        ]"#;
+        let picked = UpdateChecker::parse_releases_json(stable_beats_rc, "1.3.0-rc4", true)
+            .expect("expected stable 1.3.0");
+        assert_eq!(picked.tag_name, "v1.3.0");
+        assert!(!picked.prerelease);
+        assert!(picked.is_update_available);
     }
 }

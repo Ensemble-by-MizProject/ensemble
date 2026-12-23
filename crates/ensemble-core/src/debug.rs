@@ -61,7 +61,7 @@ pub fn is_debug_build() -> bool {
 
 pub fn full_version() -> String {
     let build_type = if is_debug_build() { "Debug" } else { "Release" };
-    format!("{} ({})", env!("CARGO_PKG_VERSION"), build_type)
+    format!("{} ({})", crate::APP_VERSION, build_type)
 }
 
 pub fn set_aggressive_checks_alert_callback(cb: Option<AggressiveChecksAlertCallback>) {
@@ -258,4 +258,26 @@ pub fn log_hardware_diagnostics() {
         &format!(" RAM: {} Total ({} Available)", info.ram_total, info.ram_available),
     );
     emit_info("app", "=================================================");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_version_reflects_build_env_override() {
+        assert!(!crate::APP_VERSION.is_empty());
+        assert!(full_version().starts_with(crate::APP_VERSION));
+        if let Ok(raw) = std::env::var("ENSEMBLE_APP_VERSION") {
+            let trimmed = raw.trim();
+            let expected = trimmed
+                .strip_prefix('v')
+                .or_else(|| trimmed.strip_prefix('V'))
+                .filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+                .unwrap_or(trimmed);
+            if !expected.is_empty() {
+                assert_eq!(crate::APP_VERSION, expected);
+            }
+        }
+    }
 }
