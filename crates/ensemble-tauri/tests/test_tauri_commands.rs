@@ -378,6 +378,10 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::marketplace::check_community_skill_updates",
         "commands::marketplace::fetch_marketplace_comments",
         "commands::marketplace::post_marketplace_comment",
+        "commands::marketplace::edit_marketplace_comment",
+        "commands::marketplace::delete_marketplace_comment",
+        "commands::marketplace::report_marketplace_comment",
+        "commands::marketplace::solve_portal_altcha",
         "commands::marketplace::open_marketplace_portal_url",
         // MizProject Account OAuth & downloaded-skills sync
         "commands::account::account_get_status",

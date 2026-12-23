@@ -42,6 +42,23 @@ pub struct MarketplaceCommentDto {
     pub tag: String,
     pub markdown: String,
     pub created_at: String,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub is_edited: bool,
+    #[serde(default)]
+    pub can_edit: bool,
+    #[serde(default)]
+    pub can_delete: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceCommentsBundle {
+    pub comments: Vec<MarketplaceCommentDto>,
+    pub locked: bool,
+    pub lock_reason: Option<String>,
+    pub target_exists: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +80,14 @@ struct WireComment {
     markdown: String,
     #[serde(default)]
     created_at: String,
+    #[serde(default)]
+    updated_at: Option<String>,
+    #[serde(default)]
+    is_edited: bool,
+    #[serde(default)]
+    can_edit: bool,
+    #[serde(default)]
+    can_delete: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -70,7 +95,17 @@ struct WireCommentsResponse {
     #[serde(default)]
     comments: Vec<WireComment>,
     #[serde(default)]
+    locked: bool,
+    #[serde(default, rename = "lockReason")]
+    lock_reason: Option<String>,
+    #[serde(default = "default_target_exists", rename = "targetExists")]
+    target_exists: bool,
+    #[serde(default)]
     error: Option<String>,
+}
+
+fn default_target_exists() -> bool {
+    true
 }
 
 #[derive(Debug, Serialize)]
@@ -80,6 +115,7 @@ struct WirePostCommentBody<'a> {
     author: &'a str,
     tag: &'a str,
     markdown: &'a str,
+    altcha_payload: &'a str,
 }
 
 pub fn is_valid_comment_target_type(raw: &str) -> bool {
@@ -271,6 +307,10 @@ fn sanitize_wire_comment(raw: WireComment) -> MarketplaceCommentDto {
     let author = sanitize_single_line_text(&raw.author, COMMENT_AUTHOR_MAX_LENGTH);
     let tag = sanitize_single_line_text(&raw.tag, COMMENT_TAG_MAX_LENGTH);
     let markdown = truncate_chars(&sanitize_comment_markdown(&raw.markdown), COMMENT_MAX_LENGTH);
+    let updated_at = raw
+        .updated_at
+        .map(|u| sanitize_single_line_text(&u, 64))
+        .filter(|u| !u.is_empty());
     MarketplaceCommentDto {
         id: sanitize_single_line_text(&raw.id, 100),
         author: if author.is_empty() {
@@ -281,6 +321,10 @@ fn sanitize_wire_comment(raw: WireComment) -> MarketplaceCommentDto {
         tag,
         markdown,
         created_at: sanitize_single_line_text(&raw.created_at, 64),
+        updated_at,
+        is_edited: raw.is_edited,
+        can_edit: raw.can_edit,
+        can_delete: raw.can_delete,
     }
 }
 
@@ -364,12 +408,13 @@ async fn read_bounded_comment_bytes(mut resp: reqwest::Response) -> Result<Vec<u
     Ok(out)
 }
 
-pub async fn fetch_marketplace_comments(
+pub async fn fetch_marketplace_comments_bundle(
     web_base_url: &str,
     target_type: &str,
     target_id: &str,
     allow_loopback: bool,
-) -> Result<Vec<MarketplaceCommentDto>, String> {
+    bearer_token: Option<&str>,
+) -> Result<MarketplaceCommentsBundle, String> {
     let clean_type = target_type.trim().to_ascii_lowercase();
     if !is_valid_comment_target_type(&clean_type) {
         return Err("Invalid comment target type.".to_string());
@@ -387,8 +432,11 @@ pub async fn fetch_marketplace_comments(
         .append_pair("target_id", &clean_id);
 
     let client = build_portal_client(&base_url)?;
-    let resp = client
-        .get(endpoint)
+    let mut req = client.get(endpoint);
+    if let Some(token) = bearer_token.filter(|t| !t.trim().is_empty()) {
+        req = req.bearer_auth(token);
+    }
+    let resp = req
         .send()
         .await
         .map_err(|e| format!("Could not reach portal comments API: {}", e))?;
@@ -409,11 +457,38 @@ pub async fn fetch_marketplace_comments(
     let parsed = serde_json::from_slice::<WireCommentsResponse>(&bytes)
         .map_err(|e| format!("Invalid comments JSON from portal: {}", e))?;
 
-    Ok(parsed
-        .comments
-        .into_iter()
-        .map(sanitize_wire_comment)
-        .collect())
+    let lock_reason = parsed
+        .lock_reason
+        .map(|r| sanitize_single_line_text(&r, 200))
+        .filter(|r| !r.is_empty());
+
+    Ok(MarketplaceCommentsBundle {
+        comments: parsed
+            .comments
+            .into_iter()
+            .map(sanitize_wire_comment)
+            .collect(),
+        locked: parsed.locked,
+        lock_reason,
+        target_exists: parsed.target_exists,
+    })
+}
+
+pub async fn fetch_marketplace_comments(
+    web_base_url: &str,
+    target_type: &str,
+    target_id: &str,
+    allow_loopback: bool,
+) -> Result<Vec<MarketplaceCommentDto>, String> {
+    let bundle = fetch_marketplace_comments_bundle(
+        web_base_url,
+        target_type,
+        target_id,
+        allow_loopback,
+        None,
+    )
+    .await?;
+    Ok(bundle.comments)
 }
 
 pub async fn post_marketplace_comment(
@@ -439,12 +514,14 @@ pub async fn post_marketplace_comment(
         .map_err(|e| format!("Invalid comments endpoint URL: {}", e))?;
 
     let client = build_portal_client(&base_url)?;
+    let altcha_payload = crate::altcha::fetch_and_solve_altcha(&client, &base_url, "silent").await?;
     let payload = WirePostCommentBody {
         target_type: &clean_type,
         target_id: &clean_id,
         author: &clean_input.author,
         tag: &clean_input.tag,
         markdown: &clean_input.markdown,
+        altcha_payload: &altcha_payload,
     };
 
     let resp = client

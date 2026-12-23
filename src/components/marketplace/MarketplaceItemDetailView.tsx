@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import {
   COMMENT_AUTHOR_MAX_LENGTH,
-  COMMENT_AUTHOR_MIN_LENGTH,
   COMMENT_MAX_LENGTH,
   sanitizeSingleLineText,
   tokenizeSafeCommentLines,
@@ -21,6 +20,24 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { M3LoadingIndicator } from "../ui/M3LoadingIndicator";
 import { EmptyStateCard, ErrorStateCard } from "../ui/StateCards";
+import { AltchaStatusBadge, type AltchaBadgeStatus } from "./AltchaStatusBadge";
+
+type ReportReasonValue =
+  | "spam"
+  | "harassment"
+  | "profanity"
+  | "malicious_code"
+  | "impersonation"
+  | "other";
+
+const REPORT_REASON_OPTIONS: { value: ReportReasonValue; label: string }[] = [
+  { value: "spam", label: "Spam or unwanted promotion" },
+  { value: "harassment", label: "Harassment or personal attack" },
+  { value: "profanity", label: "Profanity or abusive language" },
+  { value: "malicious_code", label: "Malicious code or unsafe link" },
+  { value: "impersonation", label: "Impersonation" },
+  { value: "other", label: "Other issue" },
+];
 
 export type MarketplaceItemDetailTarget =
   | {
@@ -137,7 +154,6 @@ export function MarketplaceItemDetailView({
   onNotify,
   accountStatus,
 }: MarketplaceItemDetailViewProps) {
-  const authorInputId = useId();
   const bodyInputId = useId();
 
   const { targetType, targetId, portalPath } = buildCommentTarget(target);
@@ -146,11 +162,28 @@ export function MarketplaceItemDetailView({
   const [loadingComments, setLoadingComments] = useState(true);
   const [commentsError, setCommentsError] = useState<string | null>(null);
   const [effectivePortalUrl, setEffectivePortalUrl] = useState(portalUrl);
+  const [threadLocked, setThreadLocked] = useState(false);
+  const [threadLockReason, setThreadLockReason] = useState<string | null>(null);
+  const [targetExists, setTargetExists] = useState(true);
 
-  const [author, setAuthor] = useState("");
   const [body, setBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [altchaStatus, setAltchaStatus] = useState<AltchaBadgeStatus>("ready");
+  const [altchaError, setAltchaError] = useState<string | null>(null);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editBody, setEditBody] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const [reportingComment, setReportingComment] = useState<MarketplaceCommentDto | null>(null);
+  const [reportReason, setReportReason] = useState<ReportReasonValue>("spam");
+  const [reportDetails, setReportDetails] = useState("");
+  const [submittingReport, setSubmittingReport] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   const isSignedIn = Boolean(accountStatus?.signedIn && accountStatus.user);
   const lockedAuthor =
@@ -194,6 +227,9 @@ export function MarketplaceItemDetailView({
       const res = await api.fetchMarketplaceComments(targetType, targetId);
       setComments(res.comments);
       setEffectivePortalUrl(res.portalUrl || portalUrl);
+      setThreadLocked(Boolean(res.locked));
+      setThreadLockReason(res.lockReason ?? null);
+      setTargetExists(res.targetExists !== false);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setCommentsError(message || "Could not load comments from the web portal.");
@@ -204,6 +240,12 @@ export function MarketplaceItemDetailView({
 
   useEffect(() => {
     setFormError(null);
+    setEditingId(null);
+    setConfirmDeleteId(null);
+    setReportingComment(null);
+    setReportError(null);
+    setAltchaStatus("ready");
+    setAltchaError(null);
     void loadComments();
   }, [loadComments]);
 
@@ -226,9 +268,15 @@ export function MarketplaceItemDetailView({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setFormError(null);
+    setAltchaError(null);
+
+    if (!isSignedIn) {
+      setFormError("Sign in with your MizProject Account to post comments.");
+      return;
+    }
 
     const checked = validateAndSanitizeComment({
-      author: isSignedIn ? lockedAuthor : author,
+      author: lockedAuthor,
       tag: "",
       markdown: body,
       maxLength: COMMENT_MAX_LENGTH,
@@ -240,6 +288,7 @@ export function MarketplaceItemDetailView({
     }
 
     setSubmitting(true);
+    setAltchaStatus("solving");
     try {
       const res = await api.postMarketplaceComment(
         targetType,
@@ -251,12 +300,106 @@ export function MarketplaceItemDetailView({
       setComments(res.comments);
       setEffectivePortalUrl(res.portalUrl || portalUrl);
       setBody("");
+      setAltchaStatus("verified");
       onNotify("Comment posted.", "success");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      if (message.toLowerCase().includes("altcha") || message.toLowerCase().includes("verification")) {
+        setAltchaStatus("error");
+        setAltchaError(message);
+      } else {
+        setAltchaStatus("ready");
+      }
       setFormError(message || "Could not post comment.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSaveEdit = async (commentId: string) => {
+    setFormError(null);
+    const checked = validateAndSanitizeComment({
+      author: lockedAuthor || "member",
+      tag: "",
+      markdown: editBody,
+      maxLength: COMMENT_MAX_LENGTH,
+    });
+    if (!checked.ok) {
+      setFormError(checked.error);
+      return;
+    }
+    setSavingEdit(true);
+    setAltchaStatus("solving");
+    try {
+      const res = await api.editMarketplaceComment(
+        commentId,
+        targetType,
+        targetId,
+        checked.markdown,
+      );
+      setComments(res.comments);
+      setEditingId(null);
+      setEditBody("");
+      setAltchaStatus("verified");
+      onNotify("Comment updated.", "success");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setAltchaStatus("error");
+      setAltchaError(message);
+      setFormError(message || "Could not update comment.");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    setFormError(null);
+    setDeletingId(commentId);
+    try {
+      const res = await api.deleteMarketplaceComment(commentId, targetType, targetId);
+      setComments(res.comments);
+      setConfirmDeleteId(null);
+      onNotify("Comment deleted.", "info");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setFormError(message || "Could not delete comment.");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleSubmitReport = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!reportingComment) return;
+    setReportError(null);
+
+    const trimmedDetails = reportDetails.trim();
+    if (trimmedDetails.length < 10 || trimmedDetails.length > 1000) {
+      setReportError("Please provide 10 to 1,000 characters explaining the issue.");
+      return;
+    }
+
+    setSubmittingReport(true);
+    setAltchaStatus("solving");
+    try {
+      await api.reportMarketplaceComment(
+        "comment",
+        reportingComment.author,
+        reportingComment.id,
+        reportReason,
+        trimmedDetails,
+      );
+      setReportingComment(null);
+      setReportDetails("");
+      setAltchaStatus("verified");
+      onNotify("Report submitted for maintainer review.", "success");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setAltchaStatus("error");
+      setAltchaError(message);
+      setReportError(message || "Could not submit report.");
+    } finally {
+      setSubmittingReport(false);
     }
   };
 
@@ -720,27 +863,34 @@ export function MarketplaceItemDetailView({
                   </Button>
                 )}
               </div>
+            ) : !targetExists ? (
+              <div className="plugins-inline-banner is-warning" role="alert">
+                <Icon name="info" size={16} />
+                <span className="plugins-inline-banner__text">
+                  Comments are disabled because this entry is not published in the official marketplace index.
+                </span>
+              </div>
+            ) : threadLocked ? (
+              <div className="plugins-inline-banner is-warning" role="alert">
+                <Icon name="lock" size={16} />
+                <span className="plugins-inline-banner__text">
+                  This conversation has been locked by a maintainer
+                  {threadLockReason ? `: ${threadLockReason}` : "."}
+                </span>
+              </div>
+            ) : !isSignedIn ? (
+              <div className="plugins-inline-banner" role="note">
+                <Icon name="account_circle" size={16} />
+                <span className="plugins-inline-banner__text">
+                  Sign in with your MizProject Account to post, edit, delete, or report comments.
+                </span>
+              </div>
             ) : (
               <form className="marketplace-comment-form" onSubmit={(e) => void handleSubmit(e)}>
-                {isSignedIn && accountStatus?.user ? (
+                {accountStatus?.user && (
                   <p className="marketplace-detail__muted" role="status">
                     Signed in as <strong>{lockedAuthor}</strong> (<code>{accountStatus.user.handle}</code>, MizProject Account)
                   </p>
-                ) : (
-                  <div className="marketplace-comment-field">
-                    <label htmlFor={authorInputId}>Handle / Display Name</label>
-                    <input
-                      id={authorInputId}
-                      type="text"
-                      className="marketplace-comment-input"
-                      placeholder="e.g. alice_writes"
-                      value={author}
-                      minLength={COMMENT_AUTHOR_MIN_LENGTH}
-                      maxLength={COMMENT_AUTHOR_MAX_LENGTH}
-                      required
-                      onChange={(e) => setAuthor(e.target.value)}
-                    />
-                  </div>
                 )}
 
                 <div className="marketplace-comment-field">
@@ -758,9 +908,12 @@ export function MarketplaceItemDetailView({
                 </div>
 
                 <div className="marketplace-comment-form__footer">
-                  <span className="marketplace-detail__muted">
-                    Max {COMMENT_MAX_LENGTH} characters. HTML and unsafe links are stripped on both ends.
-                  </span>
+                  <div className="marketplace-comment-form__meta">
+                    <span className="marketplace-detail__muted">
+                      Max {COMMENT_MAX_LENGTH} characters. HTML and unsafe links are stripped on both ends.
+                    </span>
+                    <AltchaStatusBadge status={altchaStatus} errorMessage={altchaError} />
+                  </div>
                   <div className="marketplace-comment-form__submit">
                     <span
                       className={`marketplace-comment-counter${body.length >= COMMENT_MAX_LENGTH ? " is-limit" : ""}`}
@@ -813,6 +966,13 @@ export function MarketplaceItemDetailView({
               ) : (
                 comments.map((comment) => {
                   const safeAuthor = sanitizeSingleLineText(comment.author, COMMENT_AUTHOR_MAX_LENGTH) || "Reader";
+                  const isEditing = editingId === comment.id;
+                  const isConfirmingDelete = confirmDeleteId === comment.id;
+                  const isReporting = reportingComment?.id === comment.id;
+                  const canEdit = Boolean(comment.canEdit && !isRevoked && !threadLocked);
+                  const canDelete = Boolean(comment.canDelete);
+                  const canReport = Boolean(isSignedIn && !comment.canEdit);
+
                   return (
                     <article key={comment.id} className="marketplace-comment-item">
                       <header className="marketplace-comment-item__head">
@@ -821,12 +981,197 @@ export function MarketplaceItemDetailView({
                             {safeAuthor.slice(0, 1).toUpperCase()}
                           </span>
                           <span className="marketplace-comment-item__author">{safeAuthor}</span>
+                          {comment.isEdited && (
+                            <span className="marketplace-comment-item__edited">(edited)</span>
+                          )}
                         </div>
                         <time className="marketplace-comment-item__time">
                           {formatUtcTimestamp(comment.createdAt)}
                         </time>
                       </header>
-                      <SafeCommentBody markdown={comment.markdown} />
+
+                      {isEditing ? (
+                        <div className="marketplace-comment-edit">
+                          <textarea
+                            className="marketplace-comment-textarea"
+                            rows={3}
+                            maxLength={COMMENT_MAX_LENGTH}
+                            value={editBody}
+                            aria-label="Edit comment"
+                            onChange={(e) => setEditBody(e.target.value)}
+                          />
+                          <div className="marketplace-comment-edit__actions">
+                            <span
+                              className={`marketplace-comment-counter${editBody.length >= COMMENT_MAX_LENGTH ? " is-limit" : ""}`}
+                            >
+                              {editBody.length} / {COMMENT_MAX_LENGTH} chars
+                            </span>
+                            <Button
+                              variant="text"
+                              size="sm"
+                              disabled={savingEdit}
+                              onClick={() => {
+                                setEditingId(null);
+                                setEditBody("");
+                              }}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              icon="save"
+                              disabled={savingEdit || editBody.trim().length < 3}
+                              onClick={() => void handleSaveEdit(comment.id)}
+                            >
+                              {savingEdit ? "Saving..." : "Save"}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <SafeCommentBody markdown={comment.markdown} />
+                      )}
+
+                      {(canEdit || canDelete || canReport) && !isEditing && (
+                        <div className="marketplace-comment-item__actions">
+                          {canEdit && (
+                            <Button
+                              variant="text"
+                              size="sm"
+                              icon="edit"
+                              onClick={() => {
+                                setEditingId(comment.id);
+                                setEditBody(comment.markdown);
+                                setConfirmDeleteId(null);
+                                setReportingComment(null);
+                              }}
+                            >
+                              Edit
+                            </Button>
+                          )}
+                          {canDelete && (
+                            isConfirmingDelete ? (
+                              <>
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  icon="delete"
+                                  disabled={deletingId === comment.id}
+                                  onClick={() => void handleDeleteComment(comment.id)}
+                                >
+                                  {deletingId === comment.id ? "Deleting..." : "Confirm Delete"}
+                                </Button>
+                                <Button
+                                  variant="text"
+                                  size="sm"
+                                  disabled={deletingId === comment.id}
+                                  onClick={() => setConfirmDeleteId(null)}
+                                >
+                                  Cancel
+                                </Button>
+                              </>
+                            ) : (
+                              <Button
+                                variant="text"
+                                size="sm"
+                                icon="delete"
+                                onClick={() => {
+                                  setConfirmDeleteId(comment.id);
+                                  setReportingComment(null);
+                                }}
+                              >
+                                Delete
+                              </Button>
+                            )
+                          )}
+                          {canReport && (
+                            <Button
+                              variant="text"
+                              size="sm"
+                              icon="flag"
+                              onClick={() => {
+                                if (isReporting) {
+                                  setReportingComment(null);
+                                  setReportError(null);
+                                } else {
+                                  setReportingComment(comment);
+                                  setReportDetails("");
+                                  setReportReason("spam");
+                                  setReportError(null);
+                                  setConfirmDeleteId(null);
+                                }
+                              }}
+                            >
+                              {isReporting ? "Close Report" : "Report"}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+
+                      {isReporting && (
+                        <form
+                          className="marketplace-comment-report"
+                          onSubmit={(e) => void handleSubmitReport(e)}
+                        >
+                          <div className="marketplace-comment-field">
+                            <label htmlFor={`report-reason-${comment.id}`}>Reason</label>
+                            <select
+                              id={`report-reason-${comment.id}`}
+                              className="marketplace-comment-input"
+                              value={reportReason}
+                              onChange={(e) => setReportReason(e.target.value as ReportReasonValue)}
+                            >
+                              {REPORT_REASON_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="marketplace-comment-field">
+                            <label htmlFor={`report-details-${comment.id}`}>Details (10 to 1,000 chars)</label>
+                            <textarea
+                              id={`report-details-${comment.id}`}
+                              className="marketplace-comment-textarea"
+                              rows={2}
+                              minLength={10}
+                              maxLength={1000}
+                              required
+                              placeholder="Describe why this comment violates guidelines..."
+                              value={reportDetails}
+                              onChange={(e) => setReportDetails(e.target.value)}
+                            />
+                          </div>
+                          {reportError && (
+                            <div className="plugins-inline-banner is-danger" role="alert">
+                              <Icon name="error" size={14} />
+                              <span className="plugins-inline-banner__text">{reportError}</span>
+                            </div>
+                          )}
+                          <div className="marketplace-comment-edit__actions">
+                            <Button
+                              variant="text"
+                              size="sm"
+                              disabled={submittingReport}
+                              onClick={() => {
+                                setReportingComment(null);
+                                setReportError(null);
+                              }}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              icon="flag"
+                              type="submit"
+                              disabled={submittingReport}
+                            >
+                              {submittingReport ? "Sending..." : "Submit Report"}
+                            </Button>
+                          </div>
+                        </form>
+                      )}
                     </article>
                   );
                 })

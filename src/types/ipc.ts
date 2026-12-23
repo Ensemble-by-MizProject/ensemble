@@ -711,6 +711,10 @@ export interface MarketplaceCommentDto {
   tag: string;
   markdown: string;
   createdAt: string;
+  updatedAt?: string | null;
+  isEdited?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
 }
 
 export interface MarketplaceCommentsResponseDto {
@@ -718,6 +722,9 @@ export interface MarketplaceCommentsResponseDto {
   portalUrl: string;
   targetType: MarketplaceCommentTargetType;
   targetId: string;
+  locked: boolean;
+  lockReason?: string | null;
+  targetExists: boolean;
 }
 
 export type SkillSyncMode = "manual" | "auto";

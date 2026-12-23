@@ -2138,6 +2138,9 @@ export const api = {
       portalUrl: "https://mizproject.bluepearl394.workers.dev",
       targetType,
       targetId: cleanId,
+      locked: false,
+      lockReason: null,
+      targetExists: targetType !== "plugin",
     };
   },
 
@@ -2170,6 +2173,10 @@ export const api = {
       tag: checked.tag,
       markdown: checked.markdown,
       createdAt: new Date().toISOString(),
+      updatedAt: null,
+      isEdited: false,
+      canEdit: true,
+      canDelete: true,
     };
     const nextList = [nextComment, ...existing];
     browserCommentsMap.set(key, nextList);
@@ -2178,7 +2185,107 @@ export const api = {
       portalUrl: "https://mizproject.bluepearl394.workers.dev",
       targetType,
       targetId: cleanId,
+      locked: false,
+      lockReason: null,
+      targetExists: targetType !== "plugin",
     };
+  },
+
+  async editMarketplaceComment(
+    commentId: string,
+    targetType: MarketplaceCommentTargetType,
+    targetId: string,
+    markdown: string,
+  ): Promise<MarketplaceCommentsResponseDto> {
+    const cleanId = targetId.trim().toLowerCase();
+    const checked = validateAndSanitizeComment({ author: "member", tag: "", markdown });
+    if (!checked.ok) {
+      throw new Error(checked.error);
+    }
+    if (isTauriRuntime()) {
+      return invoke("edit_marketplace_comment", {
+        commentId,
+        targetType,
+        targetId: cleanId,
+        markdown: checked.markdown,
+      });
+    }
+    const key = `${targetType}:${cleanId}`;
+    const existing = browserCommentsMap.get(key) ?? [];
+    const nextList = existing.map((item) =>
+      item.id === commentId
+        ? {
+            ...item,
+            markdown: checked.markdown,
+            updatedAt: new Date().toISOString(),
+            isEdited: true,
+          }
+        : item,
+    );
+    browserCommentsMap.set(key, nextList);
+    return {
+      comments: structuredClone(nextList),
+      portalUrl: "https://mizproject.bluepearl394.workers.dev",
+      targetType,
+      targetId: cleanId,
+      locked: false,
+      lockReason: null,
+      targetExists: targetType !== "plugin",
+    };
+  },
+
+  async deleteMarketplaceComment(
+    commentId: string,
+    targetType: MarketplaceCommentTargetType,
+    targetId: string,
+  ): Promise<MarketplaceCommentsResponseDto> {
+    const cleanId = targetId.trim().toLowerCase();
+    if (isTauriRuntime()) {
+      return invoke("delete_marketplace_comment", {
+        commentId,
+        targetType,
+        targetId: cleanId,
+      });
+    }
+    const key = `${targetType}:${cleanId}`;
+    const existing = browserCommentsMap.get(key) ?? [];
+    const nextList = existing.filter((item) => item.id !== commentId);
+    browserCommentsMap.set(key, nextList);
+    return {
+      comments: structuredClone(nextList),
+      portalUrl: "https://mizproject.bluepearl394.workers.dev",
+      targetType,
+      targetId: cleanId,
+      locked: false,
+      lockReason: null,
+      targetExists: targetType !== "plugin",
+    };
+  },
+
+  async reportMarketplaceComment(
+    targetType: "user" | "comment" | "plugin" | "skill",
+    targetHandle: string,
+    targetRefId: string,
+    reason: "spam" | "harassment" | "profanity" | "malicious_code" | "impersonation" | "other",
+    details: string,
+  ): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("report_marketplace_comment", {
+        targetType,
+        targetHandle,
+        targetRefId,
+        reason,
+        details,
+      });
+    }
+    return undefined;
+  },
+
+  async solvePortalAltcha(mode: "silent" | "interactive" = "silent"): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke("solve_portal_altcha", { mode });
+    }
+    return "browser-preview-altcha";
   },
 
   async openMarketplacePortalUrl(path: string): Promise<void> {

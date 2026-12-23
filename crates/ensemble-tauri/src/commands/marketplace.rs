@@ -10,14 +10,15 @@ use ensemble_mcp::{
     RevocationsDto, SkillSecurityReport,
 };
 use ensemble_net::{
-    check_portal_health, fetch_feed_json, fetch_marketplace_comments as fetch_portal_comments,
+    check_portal_health, fetch_feed_json,
+    fetch_marketplace_comments_bundle as fetch_portal_comments_bundle,
     fetch_repo_skills_zip_in_memory, fetch_sealed_bundle_manifest, fetch_single_skill_markdown,
     is_valid_comment_target_type, normalize_comment_target_id, parse_skill_source_input,
-    post_marketplace_comment as post_portal_comment, probe_github_sealed_release,
-    probe_github_sealed_tag_for_commit, probe_github_specific_sealed_tag,
-    validate_and_sanitize_comment, verify_pack_against_sealed_manifest,
-    verify_single_skill_against_sealed_manifest, FeedFetchResult, MarketplaceCommentDto,
-    MarketplaceEndpointsConfig, PortalHealthDto, SkillSourceTarget,
+    probe_github_sealed_release, probe_github_sealed_tag_for_commit,
+    probe_github_specific_sealed_tag, validate_and_sanitize_comment,
+    verify_pack_against_sealed_manifest, verify_single_skill_against_sealed_manifest,
+    FeedFetchResult, MarketplaceCommentDto, MarketplaceEndpointsConfig, PortalHealthDto,
+    SkillSourceTarget,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1058,6 +1059,9 @@ pub struct MarketplaceCommentsResponseDto {
     pub portal_url: String,
     pub target_type: String,
     pub target_id: String,
+    pub locked: bool,
+    pub lock_reason: Option<String>,
+    pub target_exists: bool,
 }
 
 #[tauri::command]
@@ -1074,15 +1078,40 @@ pub async fn fetch_marketplace_comments(
 
     let cfg = MarketplaceEndpointsConfig::from_env();
     let allow_loopback = cfg.dev_override_active || cfg.web_overridden;
-    let comments = fetch_portal_comments(&cfg.web_portal_url, &clean_type, &clean_id, allow_loopback)
-        .await
-        .map_err(AppError::Network)?;
+    let bearer_token = if let Some(stored) = ensemble_account::load_account_session(allow_loopback) {
+        if let Ok(client) =
+            ensemble_account::MizProjectAccountClient::new(&cfg.web_portal_url, allow_loopback)
+        {
+            client
+                .ensure_valid_session(&stored, allow_loopback)
+                .await
+                .ok()
+                .map(|s| s.access_token)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let bundle = fetch_portal_comments_bundle(
+        &cfg.web_portal_url,
+        &clean_type,
+        &clean_id,
+        allow_loopback,
+        bearer_token.as_deref(),
+    )
+    .await
+    .map_err(AppError::Network)?;
 
     Ok(MarketplaceCommentsResponseDto {
-        comments,
+        comments: bundle.comments,
         portal_url: cfg.web_portal_url,
         target_type: clean_type,
         target_id: clean_id,
+        locked: bundle.locked,
+        lock_reason: bundle.lock_reason,
+        target_exists: bundle.target_exists,
     })
 }
 
@@ -1090,7 +1119,7 @@ pub async fn fetch_marketplace_comments(
 pub async fn post_marketplace_comment(
     target_type: String,
     target_id: String,
-    author: String,
+    _author: String,
     _tag: String,
     markdown: String,
 ) -> AppResult<MarketplaceCommentsResponseDto> {
@@ -1104,58 +1133,204 @@ pub async fn post_marketplace_comment(
     let cfg = MarketplaceEndpointsConfig::from_env();
     let allow_loopback = cfg.dev_override_active || cfg.web_overridden;
 
-    let comments = if let Some(stored) = ensemble_account::load_account_session(allow_loopback) {
-        let client =
-            ensemble_account::MizProjectAccountClient::new(&cfg.web_portal_url, allow_loopback)
-                .map_err(|e| AppError::Auth(e.to_string()))?;
-        let active = client
-            .ensure_valid_session(&stored, allow_loopback)
-            .await
-            .map_err(|_| {
-                AppError::Auth(
-                    "Your MizProject Account session expired. Please sign in again.".to_string(),
-                )
-            })?;
-        let locked_author = if active.user.display_name.trim().is_empty() {
-            active.user.username.as_str()
-        } else {
-            active.user.display_name.as_str()
-        };
-        let clean = validate_and_sanitize_comment(locked_author, "", &markdown)
-            .map_err(AppError::Validation)?;
-        client
-            .post_authenticated_comment(
-                &active.access_token,
-                &clean_type,
-                &clean_id,
-                &clean.author,
-                "",
-                &clean.markdown,
+    let Some(stored) = ensemble_account::load_account_session(allow_loopback) else {
+        return Err(AppError::Auth(
+            "Sign in with your MizProject Account to post comments.".to_string(),
+        ));
+    };
+
+    let client =
+        ensemble_account::MizProjectAccountClient::new(&cfg.web_portal_url, allow_loopback)
+            .map_err(|e| AppError::Auth(e.to_string()))?;
+    let active = client
+        .ensure_valid_session(&stored, allow_loopback)
+        .await
+        .map_err(|_| {
+            AppError::Auth(
+                "Your MizProject Account session expired. Please sign in again.".to_string(),
             )
-            .await
-            .map_err(|e| AppError::Network(e.to_string()))?
+        })?;
+    let locked_author = if active.user.display_name.trim().is_empty() {
+        active.user.username.as_str()
     } else {
-        let clean = validate_and_sanitize_comment(&author, "", &markdown)
-            .map_err(AppError::Validation)?;
-        post_portal_comment(
-            &cfg.web_portal_url,
+        active.user.display_name.as_str()
+    };
+    let clean = validate_and_sanitize_comment(locked_author, "", &markdown)
+        .map_err(AppError::Validation)?;
+    let comments = client
+        .post_authenticated_comment(
+            &active.access_token,
             &clean_type,
             &clean_id,
             &clean.author,
             "",
             &clean.markdown,
-            allow_loopback,
         )
         .await
-        .map_err(AppError::Network)?
-    };
+        .map_err(|e| AppError::Network(e.to_string()))?;
 
     Ok(MarketplaceCommentsResponseDto {
         comments,
         portal_url: cfg.web_portal_url,
         target_type: clean_type,
         target_id: clean_id,
+        locked: false,
+        lock_reason: None,
+        target_exists: true,
     })
+}
+
+#[tauri::command]
+pub async fn edit_marketplace_comment(
+    comment_id: String,
+    target_type: String,
+    target_id: String,
+    markdown: String,
+) -> AppResult<MarketplaceCommentsResponseDto> {
+    let clean_type = target_type.trim().to_ascii_lowercase();
+    if !is_valid_comment_target_type(&clean_type) {
+        return Err(AppError::Validation("Invalid comment target type.".to_string()));
+    }
+    let clean_id = normalize_comment_target_id(&target_id)
+        .ok_or_else(|| AppError::Validation("Invalid comment target ID.".to_string()))?;
+
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let allow_loopback = cfg.dev_override_active || cfg.web_overridden;
+
+    let Some(stored) = ensemble_account::load_account_session(allow_loopback) else {
+        return Err(AppError::Auth(
+            "Sign in with your MizProject Account to edit comments.".to_string(),
+        ));
+    };
+
+    let client =
+        ensemble_account::MizProjectAccountClient::new(&cfg.web_portal_url, allow_loopback)
+            .map_err(|e| AppError::Auth(e.to_string()))?;
+    let active = client
+        .ensure_valid_session(&stored, allow_loopback)
+        .await
+        .map_err(|_| {
+            AppError::Auth(
+                "Your MizProject Account session expired. Please sign in again.".to_string(),
+            )
+        })?;
+    let comments = client
+        .edit_authenticated_comment(&active.access_token, &comment_id, &clean_type, &clean_id, &markdown)
+        .await
+        .map_err(|e| AppError::Network(e.to_string()))?;
+
+    Ok(MarketplaceCommentsResponseDto {
+        comments,
+        portal_url: cfg.web_portal_url,
+        target_type: clean_type,
+        target_id: clean_id,
+        locked: false,
+        lock_reason: None,
+        target_exists: true,
+    })
+}
+
+#[tauri::command]
+pub async fn delete_marketplace_comment(
+    comment_id: String,
+    target_type: String,
+    target_id: String,
+) -> AppResult<MarketplaceCommentsResponseDto> {
+    let clean_type = target_type.trim().to_ascii_lowercase();
+    if !is_valid_comment_target_type(&clean_type) {
+        return Err(AppError::Validation("Invalid comment target type.".to_string()));
+    }
+    let clean_id = normalize_comment_target_id(&target_id)
+        .ok_or_else(|| AppError::Validation("Invalid comment target ID.".to_string()))?;
+
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let allow_loopback = cfg.dev_override_active || cfg.web_overridden;
+
+    let Some(stored) = ensemble_account::load_account_session(allow_loopback) else {
+        return Err(AppError::Auth(
+            "Sign in with your MizProject Account to delete comments.".to_string(),
+        ));
+    };
+
+    let client =
+        ensemble_account::MizProjectAccountClient::new(&cfg.web_portal_url, allow_loopback)
+            .map_err(|e| AppError::Auth(e.to_string()))?;
+    let active = client
+        .ensure_valid_session(&stored, allow_loopback)
+        .await
+        .map_err(|_| {
+            AppError::Auth(
+                "Your MizProject Account session expired. Please sign in again.".to_string(),
+            )
+        })?;
+    let comments = client
+        .delete_authenticated_comment(&active.access_token, &comment_id)
+        .await
+        .map_err(|e| AppError::Network(e.to_string()))?;
+
+    Ok(MarketplaceCommentsResponseDto {
+        comments,
+        portal_url: cfg.web_portal_url,
+        target_type: clean_type,
+        target_id: clean_id,
+        locked: false,
+        lock_reason: None,
+        target_exists: true,
+    })
+}
+
+#[tauri::command]
+pub async fn report_marketplace_comment(
+    target_type: String,
+    target_handle: String,
+    target_ref_id: String,
+    reason: String,
+    details: String,
+) -> AppResult<()> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let allow_loopback = cfg.dev_override_active || cfg.web_overridden;
+
+    let Some(stored) = ensemble_account::load_account_session(allow_loopback) else {
+        return Err(AppError::Auth(
+            "Sign in with your MizProject Account to report a comment or user.".to_string(),
+        ));
+    };
+
+    let client =
+        ensemble_account::MizProjectAccountClient::new(&cfg.web_portal_url, allow_loopback)
+            .map_err(|e| AppError::Auth(e.to_string()))?;
+    let active = client
+        .ensure_valid_session(&stored, allow_loopback)
+        .await
+        .map_err(|_| {
+            AppError::Auth(
+                "Your MizProject Account session expired. Please sign in again.".to_string(),
+            )
+        })?;
+    client
+        .submit_authenticated_report(
+            &active.access_token,
+            &target_type,
+            &target_handle,
+            &target_ref_id,
+            &reason,
+            &details,
+        )
+        .await
+        .map_err(|e| AppError::Network(e.to_string()))
+}
+
+#[tauri::command]
+pub async fn solve_portal_altcha(mode: String) -> AppResult<String> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let allow_loopback = cfg.dev_override_active || cfg.web_overridden;
+    let client =
+        ensemble_account::MizProjectAccountClient::new(&cfg.web_portal_url, allow_loopback)
+            .map_err(|e| AppError::Network(e.to_string()))?;
+    client
+        .solve_altcha(&mode)
+        .await
+        .map_err(|e| AppError::Network(e.to_string()))
 }
 
 #[tauri::command]

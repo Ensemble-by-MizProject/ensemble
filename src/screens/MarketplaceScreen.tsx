@@ -12,7 +12,6 @@ import type {
   EnrichedCatalogSkillDto,
   MizProjectAccountStatusDto,
   RemoteSkillInspectionDto,
-  SamplePluginCatalogItemDto,
   SkillsMarketplaceCatalogDto,
 } from "../types/ipc";
 import {
@@ -91,12 +90,9 @@ export function MarketplaceScreen({
   const [catalogData, setCatalogData] = useState<SkillsMarketplaceCatalogDto | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
-  const [samplePlugins, setSamplePlugins] = useState<SamplePluginCatalogItemDto[]>([]);
-  const [samplePluginsLoading, setSamplePluginsLoading] = useState(false);
   const [selectedDetail, setSelectedDetail] = useState<
     | { kind: "skill"; id: string }
     | { kind: "pack"; repo: string }
-    | { kind: "plugin"; id: string }
     | null
   >(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -141,26 +137,6 @@ export function MarketplaceScreen({
     }
   }, [activeTab, liveMarketplaceEnabled, loadCatalog]);
 
-  useEffect(() => {
-    if (activeTab !== "plugins") return;
-    let active = true;
-    setSamplePluginsLoading(true);
-    void api
-      .listSamplePluginCatalog()
-      .then((items) => {
-        if (active) setSamplePlugins(items);
-      })
-      .catch(() => {
-        if (active) setSamplePlugins([]);
-      })
-      .finally(() => {
-        if (active) setSamplePluginsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [activeTab]);
-
   const openAdvisoryPage = useCallback(
     (advisoryId: string) => {
       void api
@@ -200,10 +176,8 @@ export function MarketplaceScreen({
         : null;
       return { kind: "pack", pack, skills, advisory };
     }
-    const plugin = samplePlugins.find((p) => p.id === selectedDetail.id);
-    if (!plugin) return null;
-    return { kind: "plugin", plugin, advisory: null };
-  }, [selectedDetail, catalogData, samplePlugins]);
+    return null;
+  }, [selectedDetail, catalogData]);
 
   const fandomOptions = useMemo(() => {
     const set = new Set<string>();
@@ -469,117 +443,55 @@ export function MarketplaceScreen({
                   <p className="plugins-security-banner__text">
                     Marketplace plugins are download-only <code>.er</code> scripts executed under{" "}
                     <code>#![forbid(unsafe_code)]</code> with explicit HTTPS domain quarantine and a 64 MB memory limit.
-                    Remote third-party plugin feeds are still coming soon; bundled catalog plugins can be inspected and discussed below.
+                    Bundled sample plugins live under Plugins &gt; Samples rather than the online Marketplace.
                   </p>
                 </div>
               </div>
 
-              {samplePluginsLoading ? (
-                <LoadingStateCard
-                  title="Loading plugin catalog..."
-                  detail="Fetching bundled .er plugin entries for inspection and discussion."
-                />
-              ) : samplePlugins.length === 0 ? (
-                <div className="marketplace-coming-soon">
-                  <div className="marketplace-coming-soon__icon" aria-hidden="true">
-                    <Icon name="storefront" size={32} />
-                  </div>
-                  <h2 className="marketplace-coming-soon__title">
-                    Online Plugin Marketplace: Coming soon
-                  </h2>
-                  <p className="marketplace-coming-soon__desc">
-                    Remote GitHub-verified plugin browsing and account-gated community reviews are still
-                    under construction. Configure your HTTPS repository URL or manage installed plugins right now.
-                  </p>
-                  <div className="marketplace-coming-soon__actions">
-                    <Button
-                      variant="primary"
-                      size="md"
-                      icon="science"
-                      onClick={() => onOpenPlugins("samples")}
-                    >
-                      Browse Bundled Samples
-                    </Button>
-                    <Button
-                      variant="tonal"
-                      size="md"
-                      icon="extension"
-                      onClick={() => onOpenPlugins("installed")}
-                    >
-                      Manage Installed Plugins
-                    </Button>
-                    <Button
-                      variant="text"
-                      size="md"
-                      icon="link"
-                      onClick={() => onOpenPlugins("security")}
-                    >
-                      Configure Repo URL
-                    </Button>
-                  </div>
+              <div className="marketplace-coming-soon">
+                <div className="marketplace-coming-soon__icon" aria-hidden="true">
+                  <Icon name="storefront" size={32} />
                 </div>
-              ) : (
-                <div className="plugins-catalog-grid">
-                  {samplePlugins.map((plugin) => (
-                    <article key={plugin.id} className="plugin-card">
-                      <div className="plugin-card__header">
-                        <div className="plugin-card__title-wrap">
-                          <h2 className="plugin-card__name">
-                            <button
-                              type="button"
-                              className="plugin-card__name-btn"
-                              onClick={() => setSelectedDetail({ kind: "plugin", id: plugin.id })}
-                            >
-                              {plugin.name}
-                            </button>
-                          </h2>
-                          <div className="plugin-card__meta">
-                            <code className="plugin-card__version">v{plugin.version}</code>
-                            <span className="plugin-card__dot" aria-hidden="true">
-                              ·
-                            </span>
-                            <span className="plugin-card__author">{plugin.author}</span>
-                            <span className="plugin-status-pill">Sample Catalog</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <p className="plugin-card__description">{plugin.description}</p>
-
-                      <div className="plugin-card__scopes">
-                        {plugin.scopes.map((scope) => (
-                          <span key={scope.label} className={`plugin-scope-chip is-${scope.kind}`}>
-                            <Icon name={scope.kind === "network" ? "public" : "shield_lock"} size={13} />
-                            <span>{scope.label}</span>
-                          </span>
-                        ))}
-                      </div>
-
-                      <div className="plugin-card__footer">
-                        <span className="plugin-card__filename">{plugin.filename}</span>
-                        <div className="plugin-card__footer-actions">
-                          <Button
-                            variant="outlined"
-                            size="sm"
-                            icon="forum"
-                            onClick={() => setSelectedDetail({ kind: "plugin", id: plugin.id })}
-                          >
-                            Details &amp; Comments
-                          </Button>
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            icon="extension"
-                            onClick={() => onOpenPlugins("samples")}
-                          >
-                            Open in Plugins
-                          </Button>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
+                <h2 className="marketplace-coming-soon__title">
+                  Online Plugin Marketplace: Coming soon
+                </h2>
+                <p className="marketplace-coming-soon__desc">
+                  No official <code>.er</code> plugins are published in the index yet. You can browse bundled
+                  samples in Plugins &gt; Samples, manage installed plugins, or submit a verified plugin
+                  repository on the web portal.
+                </p>
+                <div className="marketplace-coming-soon__actions">
+                  <Button
+                    variant="primary"
+                    size="md"
+                    icon="science"
+                    onClick={() => onOpenPlugins("samples")}
+                  >
+                    Browse Bundled Samples
+                  </Button>
+                  <Button
+                    variant="tonal"
+                    size="md"
+                    icon="extension"
+                    onClick={() => onOpenPlugins("installed")}
+                  >
+                    Manage Installed Plugins
+                  </Button>
+                  <Button
+                    variant="text"
+                    size="md"
+                    icon="open_in_new"
+                    onClick={() =>
+                      void api.openMarketplacePortalUrl("/plugins/submit").catch((err) => {
+                        const message = err instanceof Error ? err.message : String(err);
+                        notify(message, "warning");
+                      })
+                    }
+                  >
+                    Submit Plugin on Web Portal
+                  </Button>
                 </div>
-              )}
+              </div>
             </div>
           )}
 

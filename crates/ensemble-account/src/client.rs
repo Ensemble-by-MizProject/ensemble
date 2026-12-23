@@ -1,8 +1,8 @@
 use chrono::Utc;
 use ensemble_net::{
-    is_valid_comment_target_type, normalize_comment_target_id, sanitize_comment_markdown,
-    sanitize_single_line_text, validate_and_sanitize_comment, MarketplaceCommentDto,
-    COMMENT_AUTHOR_MAX_LENGTH, COMMENT_MAX_LENGTH, COMMENT_TAG_MAX_LENGTH,
+    fetch_and_solve_altcha, is_valid_comment_target_type, normalize_comment_target_id,
+    sanitize_comment_markdown, sanitize_single_line_text, validate_and_sanitize_comment,
+    MarketplaceCommentDto, COMMENT_AUTHOR_MAX_LENGTH, COMMENT_MAX_LENGTH, COMMENT_TAG_MAX_LENGTH,
 };
 use reqwest::{redirect, Client, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,14 @@ struct WireComment {
     markdown: String,
     #[serde(default)]
     created_at: String,
+    #[serde(default)]
+    updated_at: Option<String>,
+    #[serde(default)]
+    is_edited: bool,
+    #[serde(default)]
+    can_edit: bool,
+    #[serde(default)]
+    can_delete: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,6 +125,28 @@ struct WirePostCommentBody<'a> {
     author: &'a str,
     tag: &'a str,
     markdown: &'a str,
+    altcha_payload: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct WireEditCommentBody<'a> {
+    id: &'a str,
+    target_type: &'a str,
+    target_id: &'a str,
+    markdown: &'a str,
+    altcha_payload: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireReportBody<'a> {
+    target_type: &'a str,
+    target_handle: &'a str,
+    target_ref_id: &'a str,
+    reason: &'a str,
+    details: &'a str,
+    #[serde(rename = "altcha_payload")]
+    altcha_payload: &'a str,
 }
 
 pub fn validate_account_portal_url(raw: &str, allow_loopback: bool) -> Result<Url, AccountError> {
@@ -190,6 +220,10 @@ fn sanitize_comment(raw: WireComment) -> MarketplaceCommentDto {
         .chars()
         .take(COMMENT_MAX_LENGTH)
         .collect();
+    let updated_at = raw
+        .updated_at
+        .map(|u| sanitize_single_line_text(&u, 64))
+        .filter(|u| !u.is_empty());
     MarketplaceCommentDto {
         id: sanitize_single_line_text(&raw.id, 100),
         author: if author.is_empty() {
@@ -200,6 +234,10 @@ fn sanitize_comment(raw: WireComment) -> MarketplaceCommentDto {
         tag,
         markdown: md,
         created_at: sanitize_single_line_text(&raw.created_at, 64),
+        updated_at,
+        is_edited: raw.is_edited,
+        can_edit: raw.can_edit,
+        can_delete: raw.can_delete,
     }
 }
 
@@ -523,6 +561,12 @@ impl MizProjectAccountClient {
             .map_err(|e| AccountError::Network(format!("Invalid synced skills JSON: {}", e)))
     }
 
+    pub async fn solve_altcha(&self, mode: &str) -> Result<String, AccountError> {
+        fetch_and_solve_altcha(&self.http, &self.base_url, mode)
+            .await
+            .map_err(AccountError::Network)
+    }
+
     pub async fn post_authenticated_comment(
         &self,
         access_token: &str,
@@ -540,6 +584,7 @@ impl MizProjectAccountClient {
             .ok_or_else(|| AccountError::Validation("Invalid comment target ID.".to_string()))?;
         let checked = validate_and_sanitize_comment(author, tag, markdown)
             .map_err(AccountError::Validation)?;
+        let altcha_payload = self.solve_altcha("silent").await?;
 
         let url = self.endpoint("/api/comments")?;
         let resp = self
@@ -552,6 +597,7 @@ impl MizProjectAccountClient {
                 author: &checked.author,
                 tag: &checked.tag,
                 markdown: &checked.markdown,
+                altcha_payload: &altcha_payload,
             })
             .send()
             .await
@@ -565,6 +611,144 @@ impl MizProjectAccountClient {
         let env: WireCommentsEnvelope = serde_json::from_slice(&bytes)
             .map_err(|e| AccountError::Network(format!("Invalid comments JSON: {}", e)))?;
         Ok(env.comments.into_iter().map(sanitize_comment).collect())
+    }
+
+    pub async fn edit_authenticated_comment(
+        &self,
+        access_token: &str,
+        id: &str,
+        target_type: &str,
+        target_id: &str,
+        markdown: &str,
+    ) -> Result<Vec<MarketplaceCommentDto>, AccountError> {
+        let clean_comment_id = id.trim();
+        if clean_comment_id.is_empty() {
+            return Err(AccountError::Validation("Comment ID is required.".to_string()));
+        }
+        let clean_type = target_type.trim().to_ascii_lowercase();
+        if !is_valid_comment_target_type(&clean_type) {
+            return Err(AccountError::Validation("Invalid comment target type.".to_string()));
+        }
+        let clean_target_id = normalize_comment_target_id(target_id)
+            .ok_or_else(|| AccountError::Validation("Invalid comment target ID.".to_string()))?;
+        let checked = validate_and_sanitize_comment("member", "", markdown)
+            .map_err(AccountError::Validation)?;
+        let altcha_payload = self.solve_altcha("silent").await?;
+
+        let url = self.endpoint("/api/comments")?;
+        let resp = self
+            .http
+            .patch(url)
+            .bearer_auth(access_token)
+            .json(&WireEditCommentBody {
+                id: clean_comment_id,
+                target_type: &clean_type,
+                target_id: &clean_target_id,
+                markdown: &checked.markdown,
+                altcha_payload: &altcha_payload,
+            })
+            .send()
+            .await
+            .map_err(|e| AccountError::Network(format!("Failed editing comment: {}", e)))?;
+
+        let status = resp.status();
+        let bytes = read_bounded(resp).await?;
+        if !status.is_success() {
+            return Err(AccountError::Network(extract_error_message(&bytes, status)));
+        }
+        let env: WireCommentsEnvelope = serde_json::from_slice(&bytes)
+            .map_err(|e| AccountError::Network(format!("Invalid comments JSON: {}", e)))?;
+        Ok(env.comments.into_iter().map(sanitize_comment).collect())
+    }
+
+    pub async fn delete_authenticated_comment(
+        &self,
+        access_token: &str,
+        id: &str,
+    ) -> Result<Vec<MarketplaceCommentDto>, AccountError> {
+        let clean_comment_id = id.trim();
+        if clean_comment_id.is_empty() {
+            return Err(AccountError::Validation("Comment ID is required.".to_string()));
+        }
+        let mut url = self.endpoint("/api/comments")?;
+        url.query_pairs_mut().append_pair("id", clean_comment_id);
+
+        let resp = self
+            .http
+            .delete(url)
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|e| AccountError::Network(format!("Failed deleting comment: {}", e)))?;
+
+        let status = resp.status();
+        let bytes = read_bounded(resp).await?;
+        if !status.is_success() {
+            return Err(AccountError::Network(extract_error_message(&bytes, status)));
+        }
+        let env: WireCommentsEnvelope = serde_json::from_slice(&bytes)
+            .map_err(|e| AccountError::Network(format!("Invalid comments JSON: {}", e)))?;
+        Ok(env.comments.into_iter().map(sanitize_comment).collect())
+    }
+
+    pub async fn submit_authenticated_report(
+        &self,
+        access_token: &str,
+        target_type: &str,
+        target_handle: &str,
+        target_ref_id: &str,
+        reason: &str,
+        details: &str,
+    ) -> Result<(), AccountError> {
+        let clean_type = target_type.trim().to_ascii_lowercase();
+        if !matches!(clean_type.as_str(), "user" | "comment" | "plugin" | "skill") {
+            return Err(AccountError::Validation("Invalid report target type.".to_string()));
+        }
+        let clean_handle = target_handle.trim().trim_start_matches('@');
+        if clean_handle.is_empty() {
+            return Err(AccountError::Validation(
+                "A target handle or account is required.".to_string(),
+            ));
+        }
+        let clean_reason = reason.trim().to_ascii_lowercase();
+        if !matches!(
+            clean_reason.as_str(),
+            "spam" | "harassment" | "profanity" | "malicious_code" | "impersonation" | "other"
+        ) {
+            return Err(AccountError::Validation("Select a valid report reason.".to_string()));
+        }
+        let clean_details = details.trim();
+        let detail_len = clean_details.chars().count();
+        if !(10..=1000).contains(&detail_len) {
+            return Err(AccountError::Validation(
+                "Please include 10 to 1,000 characters explaining the issue.".to_string(),
+            ));
+        }
+        let altcha_payload = self.solve_altcha("silent").await?;
+
+        let url = self.endpoint("/api/reports")?;
+        let resp = self
+            .http
+            .post(url)
+            .bearer_auth(access_token)
+            .json(&WireReportBody {
+                target_type: &clean_type,
+                target_handle: clean_handle,
+                target_ref_id: target_ref_id.trim(),
+                reason: &clean_reason,
+                details: clean_details,
+                altcha_payload: &altcha_payload,
+            })
+            .send()
+            .await
+            .map_err(|e| AccountError::Network(format!("Failed submitting report: {}", e)))?;
+
+        let status = resp.status();
+        let bytes = read_bounded(resp).await?;
+        if !status.is_success() && status != StatusCode::CREATED {
+            return Err(AccountError::Network(extract_error_message(&bytes, status)));
+        }
+        Ok(())
     }
 }
 

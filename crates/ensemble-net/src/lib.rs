@@ -1,3 +1,4 @@
+pub mod altcha;
 pub mod client;
 pub mod marketplace_comments;
 pub mod parser;
@@ -7,13 +8,17 @@ pub mod types;
 pub mod updater;
 pub mod wrangling;
 
+pub use altcha::{
+    fetch_and_solve_altcha, solve_altcha_challenge, AltchaChallenge, MAX_ALTCHA_NUMBER,
+};
 pub use client::{Ao3AuthServer, Ao3Client};
 pub use marketplace_comments::{
-    fetch_marketplace_comments, is_valid_comment_target_type, neutralize_unsafe_markdown_links,
-    normalize_comment_target_id, post_marketplace_comment, sanitize_comment_markdown,
-    sanitize_single_line_text, strip_invisible_and_control, validate_and_sanitize_comment,
-    MarketplaceCommentDto, SanitizedCommentInput, COMMENT_AUTHOR_MAX_LENGTH,
-    COMMENT_AUTHOR_MIN_LENGTH, COMMENT_MAX_LENGTH, COMMENT_MIN_LENGTH, COMMENT_TAG_MAX_LENGTH,
+    fetch_marketplace_comments, fetch_marketplace_comments_bundle, is_valid_comment_target_type,
+    neutralize_unsafe_markdown_links, normalize_comment_target_id, post_marketplace_comment,
+    sanitize_comment_markdown, sanitize_single_line_text, strip_invisible_and_control,
+    validate_and_sanitize_comment, MarketplaceCommentDto, MarketplaceCommentsBundle,
+    SanitizedCommentInput, COMMENT_AUTHOR_MAX_LENGTH, COMMENT_AUTHOR_MIN_LENGTH,
+    COMMENT_MAX_LENGTH, COMMENT_MIN_LENGTH, COMMENT_TAG_MAX_LENGTH,
 };
 pub use parser::Ao3Parser;
 pub use session::Ao3Session;
