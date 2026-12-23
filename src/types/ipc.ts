@@ -147,6 +147,10 @@ export interface AppSettingsDto {
   flagCliPluginInstaller: boolean;
   wranglingAutocompleteEnabled: boolean;
   flagGuidedNewProjectWizard: boolean;
+  flagZstdProjectCompression: boolean;
+  flagLegacyJsonAo3proj: boolean;
+  flagEffFormatPreview: boolean;
+  flagUserGeneratedThemes: boolean;
   proseFont: string;
   codeFont: string;
   proseFontSize: number;

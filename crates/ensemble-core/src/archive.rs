@@ -5,6 +5,8 @@ use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+pub const EFF_MAGIC: [u8; 12] = *b"EFF\x01TAKO03\r\n";
+pub const EFF_MIME_TYPE: &str = "application/vnd.ensemble.takoluka+eff";
 pub const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 pub const ZIP_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
 pub const ZIP_EMPTY_MAGIC: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
@@ -78,12 +80,23 @@ fn read_bounded_stream<R: Read>(
     Ok(out)
 }
 
-/// Pure-Rust in-memory archive handler for `.ao3proj` and `.ao3projasve` containers.
-/// Supports both native Zstandard tar frames (`0x28B52FFD`) and standard PKZIP (`0x504B0304`),
-/// with zero external subprocesses (`python`, `powershell`, or `tar`).
+/// Pure-Rust in-memory archive handler for `.ao3proj`, `.ao3projasve`, and `.eff` containers.
+/// Supports Ensemble Fanfic File (`EFF\x01TAKO03\r\n`), native Zstandard tar frames (`0x28B52FFD`),
+/// and standard PKZIP (`0x504B0304`), with zero external subprocesses.
 pub struct ZstdArchive;
 
 impl ZstdArchive {
+    pub fn is_eff_archive(path: impl AsRef<Path>) -> bool {
+        let Ok(mut f) = File::open(path.as_ref()) else {
+            return false;
+        };
+        let mut header = [0u8; EFF_MAGIC.len()];
+        let Ok(n) = f.read(&mut header) else {
+            return false;
+        };
+        n == EFF_MAGIC.len() && header == EFF_MAGIC
+    }
+
     pub fn is_zstd_archive(path: impl AsRef<Path>) -> bool {
         let Ok(mut f) = File::open(path.as_ref()) else {
             return false;
@@ -95,15 +108,14 @@ impl ZstdArchive {
         if n < 4 {
             return false;
         }
+        if n >= EFF_MAGIC.len() && header[..EFF_MAGIC.len()] == EFF_MAGIC {
+            return true;
+        }
         let h4 = &header[..4];
         h4 == ZSTD_MAGIC || h4 == ZIP_MAGIC || h4 == ZIP_EMPTY_MAGIC || h4 == ZIP_SPANNED_MAGIC
     }
 
-    /// Compresses `file_entries` into `dest_path` using a Zstandard-compressed TAR container (`0x28B52FFD`).
-    pub fn compress_archive(
-        dest_path: impl AsRef<Path>,
-        file_entries: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<(), String> {
+    fn encode_tar_zstd(file_entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
         let mut tar_buf = Vec::new();
         {
             let mut builder = tar::Builder::new(&mut tar_buf);
@@ -121,20 +133,11 @@ impl ZstdArchive {
                 .finish()
                 .map_err(|e| format!("Failed to finalize tar container: {}", e))?;
         }
-
-        let compressed = zstd::stream::encode_all(Cursor::new(tar_buf), 3)
-            .map_err(|e| format!("Zstandard compression failed: {}", e))?;
-
-        let dest = dest_path.as_ref();
-        crate::fs_secure::write_private_file(dest, &compressed)
-            .map_err(|e| format!("Could not write archive '{}': {}", dest.display(), e))
+        zstd::stream::encode_all(Cursor::new(tar_buf), 3)
+            .map_err(|e| format!("Zstandard compression failed: {}", e))
     }
 
-    /// Compresses `file_entries` into a standard PKZIP Deflate container (`0x504B0304`).
-    pub fn compress_zip_archive(
-        dest_path: impl AsRef<Path>,
-        file_entries: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<(), String> {
+    fn encode_zip(file_entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
         let mut zip_buf = Cursor::new(Vec::new());
         {
             let mut zip = ZipWriter::new(&mut zip_buf);
@@ -151,13 +154,57 @@ impl ZstdArchive {
             zip.finish()
                 .map_err(|e| format!("ZIP finish failed: {}", e))?;
         }
+        Ok(zip_buf.into_inner())
+    }
 
+    /// Compresses `file_entries` into `dest_path` using a Zstandard-compressed TAR container (`0x28B52FFD`).
+    pub fn compress_archive(
+        dest_path: impl AsRef<Path>,
+        file_entries: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), String> {
+        let compressed = Self::encode_tar_zstd(file_entries)?;
         let dest = dest_path.as_ref();
-        crate::fs_secure::write_private_file(dest, zip_buf.get_ref())
+        crate::fs_secure::write_private_file(dest, &compressed)
+            .map_err(|e| format!("Could not write archive '{}': {}", dest.display(), e))
+    }
+
+    /// Compresses `file_entries` into a standard PKZIP Deflate container (`0x504B0304`).
+    pub fn compress_zip_archive(
+        dest_path: impl AsRef<Path>,
+        file_entries: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), String> {
+        let zip_bytes = Self::encode_zip(file_entries)?;
+        let dest = dest_path.as_ref();
+        crate::fs_secure::write_private_file(dest, &zip_bytes)
             .map_err(|e| format!("Could not write ZIP archive '{}': {}", dest.display(), e))
     }
 
-    /// Decompresses either a Zstandard frame (`0x28B52FFD`) or a PKZIP archive (`0x504B0304`) into `BTreeMap`.
+    /// Compresses `file_entries` into an Ensemble Fanfic File (`.eff`) container prefixed with `EFF_MAGIC`
+    /// and embedding `mimetype` = `application/vnd.ensemble.takoluka+eff`.
+    pub fn compress_eff_archive(
+        dest_path: impl AsRef<Path>,
+        file_entries: &BTreeMap<String, Vec<u8>>,
+        use_zstd: bool,
+    ) -> Result<(), String> {
+        let mut eff_entries = file_entries.clone();
+        eff_entries.insert("mimetype".to_string(), EFF_MIME_TYPE.as_bytes().to_vec());
+
+        let inner_bytes = if use_zstd {
+            Self::encode_tar_zstd(&eff_entries)?
+        } else {
+            Self::encode_zip(&eff_entries)?
+        };
+
+        let mut output = Vec::with_capacity(EFF_MAGIC.len() + inner_bytes.len());
+        output.extend_from_slice(&EFF_MAGIC);
+        output.extend_from_slice(&inner_bytes);
+
+        let dest = dest_path.as_ref();
+        crate::fs_secure::write_private_file(dest, &output)
+            .map_err(|e| format!("Could not write .eff archive '{}': {}", dest.display(), e))
+    }
+
+    /// Decompresses an `.eff` container, Zstandard frame (`0x28B52FFD`), or PKZIP archive (`0x504B0304`) into `BTreeMap`.
     pub fn decompress_archive(
         src_path: impl AsRef<Path>,
     ) -> Result<BTreeMap<String, Vec<u8>>, String> {
@@ -185,24 +232,36 @@ impl ZstdArchive {
             ));
         }
 
-        let h4 = &archive_bytes[..4];
+        let payload = if archive_bytes.len() >= EFF_MAGIC.len()
+            && archive_bytes[..EFF_MAGIC.len()] == EFF_MAGIC
+        {
+            &archive_bytes[EFF_MAGIC.len()..]
+        } else {
+            &archive_bytes[..]
+        };
+
+        if payload.len() < 4 {
+            return Err("Archive payload is smaller than 4-byte magic header".to_string());
+        }
+
+        let h4 = &payload[..4];
         if h4 == ZSTD_MAGIC {
-            let mut decoder = zstd::stream::read::Decoder::new(Cursor::new(&archive_bytes))
+            let mut decoder = zstd::stream::read::Decoder::new(Cursor::new(payload))
                 .map_err(|e| format!("Zstandard decoder init failed: {}", e))?;
             let decompressed = read_bounded_stream(
                 &mut decoder,
                 MAX_DECOMPRESSED_ARCHIVE_BYTES,
-                Some(archive_bytes.len()),
+                Some(payload.len()),
                 "Zstandard archive stream",
             )?;
             if decompressed.len() >= 4 && decompressed[..4] == ZIP_MAGIC {
-                return Self::extract_zip_bytes(&decompressed, Some(archive_bytes.len()));
+                return Self::extract_zip_bytes(&decompressed, Some(payload.len()));
             }
             return Self::extract_tar_bytes(&decompressed);
         }
 
         if h4 == ZIP_MAGIC || h4 == ZIP_EMPTY_MAGIC || h4 == ZIP_SPANNED_MAGIC {
-            return Self::extract_zip_bytes(&archive_bytes, Some(archive_bytes.len()));
+            return Self::extract_zip_bytes(payload, Some(payload.len()));
         }
 
         Err(format!(

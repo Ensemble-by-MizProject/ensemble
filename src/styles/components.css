@@ -1290,6 +1290,12 @@
 
 .switch-control.is-disabled {
   opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.switch-control.is-disabled .switch-control__label,
+.switch-control.is-disabled .m3-switch {
+  cursor: not-allowed;
 }
 
 .switch-control__text {

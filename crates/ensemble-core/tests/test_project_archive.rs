@@ -962,3 +962,167 @@ fn test_archive_private_permissions_and_prompt_guard() {
     assert!(!bidi_warnings.is_empty());
 }
 
+#[test]
+fn test_archive_pkzip_zstd_eff_and_legacy_json_options() {
+    use ensemble_core::archive::{ZIP_MAGIC, ZSTD_MAGIC};
+    use ensemble_core::{
+        EFF_MAGIC, EFF_MIME_TYPE, ProjectFormatType, ProjectLoadOptions, ProjectSaveFormat,
+        ProjectSaveOptions,
+    };
+
+    let temp_dir = tempdir().expect("tempdir");
+    let mut proj = Ao3Project::new();
+    proj.title = "Format Options Suite".to_string();
+    proj.author = "Tester".to_string();
+    proj.chapters[0].set_html_modified("<p>Round-trip test prose.</p>".to_string());
+
+    // 1. Default PKZIP .ao3proj (use_zstd: false)
+    let zip_path = temp_dir.path().join("story_zip.ao3proj");
+    ProjectSerializer::save_with_options(
+        &zip_path,
+        &proj,
+        ProjectSaveOptions {
+            use_zstd: false,
+            format: ProjectSaveFormat::Ao3Proj,
+        },
+    )
+    .expect("save pkzip .ao3proj");
+    let zip_bytes = fs::read(&zip_path).expect("read pkzip");
+    assert!(zip_bytes.starts_with(&ZIP_MAGIC));
+
+    let mut loaded_zip = Ao3Project::new();
+    let zip_report = ProjectSerializer::load_with_options(
+        &zip_path,
+        &mut loaded_zip,
+        None,
+        ProjectLoadOptions {
+            allow_legacy_json: false,
+            allow_eff: false,
+        },
+    );
+    assert!(zip_report.success, "pkzip load failed: {}", zip_report.summary_error);
+    assert_eq!(zip_report.format_type, ProjectFormatType::ModernArchiveZip);
+    assert_eq!(loaded_zip.title, "Format Options Suite");
+
+    // 2. Beta ZSTD .ao3proj (use_zstd: true)
+    let zstd_path = temp_dir.path().join("story_zstd.ao3proj");
+    ProjectSerializer::save_with_options(
+        &zstd_path,
+        &proj,
+        ProjectSaveOptions {
+            use_zstd: true,
+            format: ProjectSaveFormat::Ao3Proj,
+        },
+    )
+    .expect("save zstd .ao3proj");
+    let zstd_bytes = fs::read(&zstd_path).expect("read zstd");
+    assert!(zstd_bytes.starts_with(&ZSTD_MAGIC));
+
+    let mut loaded_zstd = Ao3Project::new();
+    let zstd_report = ProjectSerializer::load_with_options(
+        &zstd_path,
+        &mut loaded_zstd,
+        None,
+        ProjectLoadOptions {
+            allow_legacy_json: false,
+            allow_eff: false,
+        },
+    );
+    assert!(zstd_report.success, "zstd load failed: {}", zstd_report.summary_error);
+    assert_eq!(zstd_report.format_type, ProjectFormatType::ModernArchiveZstd);
+    assert_eq!(loaded_zstd.title, "Format Options Suite");
+
+    // 3. .eff Beta Preview with PKZIP and ZSTD
+    for use_zstd in [false, true] {
+        let eff_path = temp_dir.path().join(if use_zstd {
+            "story_zstd.eff"
+        } else {
+            "story_zip.eff"
+        });
+        ProjectSerializer::save_with_options(
+            &eff_path,
+            &proj,
+            ProjectSaveOptions {
+                use_zstd,
+                format: ProjectSaveFormat::Eff,
+            },
+        )
+        .expect("save .eff");
+        let eff_bytes = fs::read(&eff_path).expect("read .eff");
+        assert!(eff_bytes.starts_with(&EFF_MAGIC));
+        assert!(ZstdArchive::is_eff_archive(&eff_path));
+
+        let entries = ZstdArchive::decompress_archive(&eff_path).expect("decompress .eff");
+        assert_eq!(
+            entries.get("mimetype").map(|b| String::from_utf8_lossy(b).into_owned()),
+            Some(EFF_MIME_TYPE.to_string())
+        );
+
+        let mut blocked = Ao3Project::new();
+        let blocked_report = ProjectSerializer::load_with_options(
+            &eff_path,
+            &mut blocked,
+            None,
+            ProjectLoadOptions {
+                allow_legacy_json: false,
+                allow_eff: false,
+            },
+        );
+        assert!(!blocked_report.success);
+        assert!(blocked_report.summary_error.contains(".eff"));
+
+        let mut loaded_eff = Ao3Project::new();
+        let eff_report = ProjectSerializer::load_with_options(
+            &eff_path,
+            &mut loaded_eff,
+            None,
+            ProjectLoadOptions {
+                allow_legacy_json: false,
+                allow_eff: true,
+            },
+        );
+        assert!(eff_report.success, "eff load failed: {}", eff_report.summary_error);
+        assert_eq!(
+            eff_report.format_type,
+            ProjectFormatType::EnsembleFanficFileEff
+        );
+        assert_eq!(loaded_eff.title, "Format Options Suite");
+    }
+
+    // 4. Legacy JSON v1 gating
+    let legacy_path = temp_dir.path().join("legacy_v1.ao3proj");
+    let legacy_json = r#"{
+        "formatVersion": 1,
+        "title": "Old JSON Story",
+        "chapters": [{ "title": "Ch 1", "order": 0, "html": "<p>Legacy text</p>" }]
+    }"#;
+    fs::write(&legacy_path, legacy_json).expect("write legacy json");
+
+    let mut blocked_json = Ao3Project::new();
+    let blocked_json_report = ProjectSerializer::load_with_options(
+        &legacy_path,
+        &mut blocked_json,
+        None,
+        ProjectLoadOptions {
+            allow_legacy_json: false,
+            allow_eff: false,
+        },
+    );
+    assert!(!blocked_json_report.success);
+    assert!(blocked_json_report.summary_error.contains("Legacy JSON"));
+
+    let mut allowed_json = Ao3Project::new();
+    let allowed_json_report = ProjectSerializer::load_with_options(
+        &legacy_path,
+        &mut allowed_json,
+        None,
+        ProjectLoadOptions {
+            allow_legacy_json: true,
+            allow_eff: false,
+        },
+    );
+    assert!(allowed_json_report.success);
+    assert_eq!(allowed_json_report.format_type, ProjectFormatType::LegacyJsonV1);
+    assert_eq!(allowed_json.title, "Old JSON Story");
+}
+

@@ -156,12 +156,14 @@ pub fn get_help_topics() -> AppResult<Vec<HelpTopicDto>> {
             id: "getting-started".to_string(),
             icon: "rocket_launch".to_string(),
             title: "1. Getting Started & Exporting to AO3".to_string(),
-            summary: "Single-file .ao3proj containers, memory offloading, and AO3 HTML clipboard export.".to_string(),
+            summary: "Single-file .ao3proj containers, Beta native ZSTD compression, .eff preview format, and AO3 HTML export.".to_string(),
             content_html: r#"
-<h2>Getting Started &amp; Project Archives (.ao3proj)</h2>
-<p>Ensemble stores your story, chapters, Work Skin CSS, snapshots, and Lore Graph inside a portable <code>.ao3proj</code> archive compressed with Zstandard (zstd). Note that <code>.ao3proj</code> archives are compressed rather than encrypted at rest.</p>
+<h2>Getting Started &amp; Project Archives (.ao3proj / .eff)</h2>
+<p>By default, Ensemble saves stories, chapters, Work Skin CSS, snapshots, and Lore Graphs inside a standard PKZIP <code>.ao3proj</code> archive. Note that project archives are compressed rather than encrypted at rest.</p>
 <ul>
-  <li><strong>New or Open Project:</strong> Use <kbd>Ctrl+N</kbd> to start a new story or <kbd>Ctrl+O</kbd> to open an existing <code>.ao3proj</code> file.</li>
+  <li><strong>Native ZSTD Compression (Beta):</strong> In earlier Qt/C++ versions, ZSTD output proved too complex, unstable, and error-prone and had to be pulled. Ensemble 1.3.x brings genuine native Rust ZSTD compression behind an opt-in Beta flag in <strong>Settings &gt; Flags</strong>. Keep backups of non-compressed <code>.ao3proj</code> files while testing; ZSTD is targeted to become the default in 1.5.x or earlier.</li>
+  <li><strong>Legacy JSON v1 &amp; .eff Preview:</strong> Legacy JSON <code>.ao3proj</code> support is disabled by default (planned for phase-out in 1.5.x). The 3-letter <strong>Ensemble Fanfic File (<code>.eff</code>)</strong> container (MIME: <code>application/vnd.ensemble.takoluka+eff</code>) is also available as a Beta Preview in Flags.</li>
+  <li><strong>New or Open Project:</strong> Use <kbd>Ctrl+N</kbd> to start a new story or <kbd>Ctrl+O</kbd> to open an existing project file.</li>
   <li><strong>Chapter Memory Offloading:</strong> Inactive chapters are unloaded to disk cache and autosave so large multi-chapter works stay responsive.</li>
   <li><strong>Posting to AO3:</strong> Click <strong>Copy AO3 HTML</strong> in the titlebar (<kbd>Ctrl+Shift+C</kbd>) to copy sanitized AO3 markup into AO3's HTML editor.</li>
 </ul>

@@ -99,7 +99,7 @@ impl SingleInstanceManager {
         Some(trimmed_cmd)
     }
 
-    /// Validates that an `OPEN:<path>` target refers to an existing non-symlink `.ao3proj` or `.ao3projasve` file.
+    /// Validates that an `OPEN:<path>` target refers to an existing non-symlink `.ao3proj`, `.ao3projasve`, or `.eff` file.
     pub fn validate_open_file_argument(raw_path: &str) -> Option<PathBuf> {
         let trimmed = raw_path.trim();
         if trimmed.is_empty() || trimmed.contains('\0') {
@@ -109,7 +109,11 @@ impl SingleInstanceManager {
         let ext_ok = path
             .extension()
             .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("ao3proj") || e.eq_ignore_ascii_case("ao3projasve"))
+            .map(|e| {
+                e.eq_ignore_ascii_case("ao3proj")
+                    || e.eq_ignore_ascii_case("ao3projasve")
+                    || e.eq_ignore_ascii_case("eff")
+            })
             .unwrap_or(false);
         if !ext_ok {
             return None;
@@ -125,7 +129,11 @@ impl SingleInstanceManager {
         let canon_ext_ok = canon
             .extension()
             .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("ao3proj") || e.eq_ignore_ascii_case("ao3projasve"))
+            .map(|e| {
+                e.eq_ignore_ascii_case("ao3proj")
+                    || e.eq_ignore_ascii_case("ao3projasve")
+                    || e.eq_ignore_ascii_case("eff")
+            })
             .unwrap_or(false);
         if !canon_ext_ok || !canon.is_file() {
             return None;

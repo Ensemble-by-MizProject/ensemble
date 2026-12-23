@@ -1,7 +1,10 @@
 use crate::error::{AppError, AppResult};
 use crate::path_guard::{validate_project_open_path, validate_project_save_path};
 use crate::state::{AppState, DeletedChapterEntry, RecentProjectEntry};
-use ensemble_core::{Ao3Project, Chapter, ProjectSerializer};
+use ensemble_core::{
+    Ao3Project, Chapter, ProjectLoadOptions, ProjectSaveFormat, ProjectSaveOptions,
+    ProjectSerializer,
+};
 use ensemble_mcp::McpWorkspaceState;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -21,11 +24,20 @@ pub async fn pick_open_project_file(
     app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<Option<String>> {
+    let settings = ensemble_theme::ThemeManager::instance().settings().clone();
+    let mut allowed_exts: Vec<&str> = vec!["ao3proj", "ao3projasve"];
+    if settings.flag_eff_format_preview {
+        allowed_exts.push("eff");
+    }
+    if settings.flag_legacy_json_ao3proj {
+        allowed_exts.push("json");
+    }
+
     let (tx, rx) = tokio::sync::oneshot::channel::<Option<FilePath>>();
     app_handle
         .dialog()
         .file()
-        .add_filter("Ensemble Projects", &["ao3proj", "ao3projasve", "json"])
+        .add_filter("Ensemble Projects", &allowed_exts)
         .pick_file(move |picked| {
             let _ = tx.send(picked);
         });
@@ -44,34 +56,46 @@ pub async fn pick_save_project_file(
     app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<Option<String>> {
+    let settings = ensemble_theme::ThemeManager::instance().settings().clone();
+    let default_ext = if settings.flag_eff_format_preview {
+        "eff"
+    } else {
+        "ao3proj"
+    };
     let file_name = default_name
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| format!("{}.ao3proj", s))
-        .unwrap_or_else(|| "Untitled Work.ao3proj".to_string());
+        .map(|s| format!("{}.{}", s, default_ext))
+        .unwrap_or_else(|| format!("Untitled Work.{}", default_ext));
 
     let (tx, rx) = tokio::sync::oneshot::channel::<Option<FilePath>>();
-    app_handle
-        .dialog()
-        .file()
-        .set_file_name(file_name)
-        .add_filter("Ensemble Project", &["ao3proj"])
-        .save_file(move |picked| {
-            let _ = tx.send(picked);
-        });
+    let mut dialog = app_handle.dialog().file().set_file_name(file_name);
+    if settings.flag_eff_format_preview {
+        dialog = dialog
+            .add_filter("Ensemble Fanfic File (.eff)", &["eff"])
+            .add_filter("Ensemble Project (.ao3proj)", &["ao3proj"]);
+    } else {
+        dialog = dialog.add_filter("Ensemble Project (.ao3proj)", &["ao3proj"]);
+    }
+    dialog.save_file(move |picked| {
+        let _ = tx.send(picked);
+    });
 
     let selected = rx.await.unwrap_or(None);
     let Some(mut path_buf) = selected.and_then(dialog_file_path_to_pathbuf) else {
         return Ok(None);
     };
-    let has_ao3_ext = path_buf
+    let has_valid_ext = path_buf
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("ao3proj"))
+        .map(|e| {
+            e.eq_ignore_ascii_case("ao3proj")
+                || (settings.flag_eff_format_preview && e.eq_ignore_ascii_case("eff"))
+        })
         .unwrap_or(false);
-    if !has_ao3_ext {
-        path_buf.set_extension("ao3proj");
+    if !has_valid_ext {
+        path_buf.set_extension(default_ext);
     }
     state.approved_paths.lock().approve_project_save(&path_buf);
     Ok(Some(path_buf.to_string_lossy().to_string()))
@@ -356,9 +380,18 @@ pub async fn open_project_file(
         validate_project_open_path(&path, &approved, &recent, active_path.as_deref())?
     };
 
+    let load_options = {
+        let s = ensemble_theme::ThemeManager::instance().settings().clone();
+        ProjectLoadOptions {
+            allow_legacy_json: s.flag_legacy_json_ao3proj,
+            allow_eff: s.flag_eff_format_preview,
+        }
+    };
+
     let loaded_proj = tokio::task::spawn_blocking(move || -> AppResult<Ao3Project> {
         let mut proj = Ao3Project::new();
-        let report = ProjectSerializer::load_with_validation(&load_path, &mut proj, None);
+        let report =
+            ProjectSerializer::load_with_options(&load_path, &mut proj, None, load_options);
         if !report.success {
             return Err(AppError::Project(report.summary_error));
         }
@@ -427,9 +460,32 @@ pub async fn save_project(
         validate_project_save_path(&target_path, &approved, Some(&active_path))?
     };
     let canonical_target_str = validated_save_path.to_string_lossy().to_string();
+    let is_eff_target = validated_save_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("eff"))
+        .unwrap_or(false);
+
+    let save_options = {
+        let s = ensemble_theme::ThemeManager::instance().settings().clone();
+        if is_eff_target && !s.flag_eff_format_preview {
+            return Err(AppError::Validation(
+                "Saving as .eff requires enabling 'Ensemble Fanfic File (.eff) Format (Beta Preview)' in Settings > Flags."
+                    .to_string(),
+            ));
+        }
+        ProjectSaveOptions {
+            use_zstd: s.flag_zstd_project_compression,
+            format: if is_eff_target {
+                ProjectSaveFormat::Eff
+            } else {
+                ProjectSaveFormat::Ao3Proj
+            },
+        }
+    };
 
     tokio::task::spawn_blocking(move || -> AppResult<()> {
-        ProjectSerializer::save(&validated_save_path, &proj_snapshot)
+        ProjectSerializer::save_with_options(&validated_save_path, &proj_snapshot, save_options)
             .map_err(AppError::Project)
     })
     .await

@@ -1562,6 +1562,52 @@ export function SettingsScreen({
                       />
                     </div>
 
+                    <div className="flags-http-section" role="region" aria-labelledby="flags-formats-heading">
+                      <div className="flags-http-header">
+                        <h3 id="flags-formats-heading" className="flags-http-header__title">
+                          Project Formats &amp; Upcoming Features
+                        </h3>
+                        <p className="flags-http-header__desc">
+                          Opt-in archive formats, deprecated legacy loaders, and locked previews under active testing.
+                        </p>
+                      </div>
+
+                      <div className="flags-warning-banner" role="note">
+                        <Icon name="inventory_2" size={18} />
+                        <span>
+                          Native ZSTD compression is newly implemented in 1.3.x (earlier Qt builds did not ship working ZSTD). Keep backups of non-compressed .ao3proj files while testing.
+                        </span>
+                      </div>
+
+                      <div className="settings-switch-list">
+                        <SwitchControl
+                          label="Native ZSTD Archive Compression (Beta)"
+                          description="Save .ao3proj and .eff projects with native Rust Zstandard compression instead of standard PKZIP. Planned to become the default in 1.5.x or earlier."
+                          checked={themeState.settings.flagZstdProjectCompression}
+                          onChange={(checked) => updateSetting("flagZstdProjectCompression", checked)}
+                        />
+                        <SwitchControl
+                          label="Legacy JSON .ao3proj Support (Legacy)"
+                          description="Disabled by default. Allows opening older v1 JSON-formatted .ao3proj and .json files so you can migrate them. Planned to be phased out in 1.5.x."
+                          checked={themeState.settings.flagLegacyJsonAo3proj}
+                          onChange={(checked) => updateSetting("flagLegacyJsonAo3proj", checked)}
+                        />
+                        <SwitchControl
+                          label="Ensemble Fanfic File (.eff) Format & MIME Scheme (Beta Preview)"
+                          description="Preview the 3-letter .eff container (MIME: application/vnd.ensemble.takoluka+eff, magic header EFF\\x01TAKO03) to avoid long-extension Windows constraints and pivot away from AO3 branding."
+                          checked={themeState.settings.flagEffFormatPreview}
+                          onChange={(checked) => updateSetting("flagEffFormatPreview", checked)}
+                        />
+                        <SwitchControl
+                          label="User-Generated Themes for Ensemble (Internal Testing)"
+                          description="Allows changing Ensemble's UI appearance and behavior with custom themes. Currently greyed out and locked for internal testing."
+                          checked={false}
+                          disabled={true}
+                          onChange={() => {}}
+                        />
+                      </div>
+                    </div>
+
                     <div className="flags-http-section" role="region" aria-labelledby="flags-http-heading">
                       <div className="flags-http-header">
                         <h3 id="flags-http-heading" className="flags-http-header__title">
@@ -1609,6 +1655,10 @@ export function SettingsScreen({
                             flagAutoSnapshotAutomation: true,
                             flagCliPluginInstaller: false,
                             flagGuidedNewProjectWizard: false,
+                            flagZstdProjectCompression: false,
+                            flagLegacyJsonAo3proj: false,
+                            flagEffFormatPreview: false,
+                            flagUserGeneratedThemes: false,
                           })
                         }
                       >
@@ -1633,6 +1683,10 @@ export function SettingsScreen({
                             flagAutoSnapshotAutomation: true,
                             flagCliPluginInstaller: false,
                             flagGuidedNewProjectWizard: false,
+                            flagZstdProjectCompression: false,
+                            flagLegacyJsonAo3proj: false,
+                            flagEffFormatPreview: false,
+                            flagUserGeneratedThemes: false,
                           });
                         }}
                       >

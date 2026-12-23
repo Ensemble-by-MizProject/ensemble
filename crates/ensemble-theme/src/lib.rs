@@ -83,6 +83,14 @@ pub struct AppSettings {
     pub wrangling_autocomplete_enabled: bool,
     #[serde(default)]
     pub flag_guided_new_project_wizard: bool,
+    #[serde(default)]
+    pub flag_zstd_project_compression: bool,
+    #[serde(default)]
+    pub flag_legacy_json_ao3proj: bool,
+    #[serde(default)]
+    pub flag_eff_format_preview: bool,
+    #[serde(default)]
+    pub flag_user_generated_themes: bool,
 }
 
 fn default_true() -> bool {
@@ -121,6 +129,10 @@ impl Default for AppSettings {
             flag_cli_plugin_installer: false,
             wrangling_autocomplete_enabled: true,
             flag_guided_new_project_wizard: false,
+            flag_zstd_project_compression: false,
+            flag_legacy_json_ao3proj: false,
+            flag_eff_format_preview: false,
+            flag_user_generated_themes: false,
         }
     }
 }

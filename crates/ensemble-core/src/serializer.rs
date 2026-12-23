@@ -1,6 +1,7 @@
 use crate::agentic::AgenticData;
 use crate::archive::{
-    ZstdArchive, ZIP_EMPTY_MAGIC, ZIP_MAGIC, ZIP_SPANNED_MAGIC, ZSTD_MAGIC,
+    ZstdArchive, EFF_MAGIC, EFF_MIME_TYPE, ZIP_EMPTY_MAGIC, ZIP_MAGIC, ZIP_SPANNED_MAGIC,
+    ZSTD_MAGIC,
 };
 use crate::chapter::Chapter;
 use crate::project::Ao3Project;
@@ -21,7 +22,44 @@ pub enum ProjectFormatType {
     Unknown,
     ModernArchiveZstd,
     ModernArchiveZip,
+    EnsembleFanficFileEff,
     LegacyJsonV1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectLoadOptions {
+    pub allow_legacy_json: bool,
+    pub allow_eff: bool,
+}
+
+impl Default for ProjectLoadOptions {
+    fn default() -> Self {
+        Self {
+            allow_legacy_json: true,
+            allow_eff: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectSaveFormat {
+    Ao3Proj,
+    Eff,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectSaveOptions {
+    pub use_zstd: bool,
+    pub format: ProjectSaveFormat,
+}
+
+impl Default for ProjectSaveOptions {
+    fn default() -> Self {
+        Self {
+            use_zstd: true,
+            format: ProjectSaveFormat::Ao3Proj,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,7 +143,16 @@ impl ProjectSerializer {
     pub fn load_with_validation(
         path: impl AsRef<Path>,
         project: &mut Ao3Project,
+        progress: Option<LoadProgressCallback<'_>>,
+    ) -> ProjectLoadReport {
+        Self::load_with_options(path, project, progress, ProjectLoadOptions::default())
+    }
+
+    pub fn load_with_options(
+        path: impl AsRef<Path>,
+        project: &mut Ao3Project,
         mut progress: Option<LoadProgressCallback<'_>>,
+        options: ProjectLoadOptions,
     ) -> ProjectLoadReport {
         let path_ref = path.as_ref();
         let path_str = path_ref.to_string_lossy().to_string();
@@ -184,7 +231,10 @@ impl ProjectSerializer {
         report.header_ascii = Self::format_ascii_preview(&header_buf);
         report.raw_header_bytes = header_buf;
 
-        if report.raw_header_bytes.starts_with(&ZSTD_MAGIC) {
+        if report.raw_header_bytes.starts_with(&EFF_MAGIC) {
+            report.format_type = ProjectFormatType::EnsembleFanficFileEff;
+            report.is_legacy = false;
+        } else if report.raw_header_bytes.starts_with(&ZSTD_MAGIC) {
             report.format_type = ProjectFormatType::ModernArchiveZstd;
             report.is_legacy = false;
         } else if report.raw_header_bytes.starts_with(&ZIP_MAGIC)
@@ -234,10 +284,34 @@ impl ProjectSerializer {
             return report;
         }
 
+        if report.format_type == ProjectFormatType::EnsembleFanficFileEff && !options.allow_eff {
+            report.failed_stage = ValidationStage::MagicBytesCheck;
+            report.summary_error =
+                "Ensemble Fanfic File (.eff) support is currently a Beta Preview. Enable 'Ensemble Fanfic File (.eff) Format' in Settings > Flags to open this file."
+                    .to_string();
+            report.remediation_hint =
+                "Open Settings > Flags and enable 'Ensemble Fanfic File (.eff) Format & MIME Scheme (Beta Preview)'."
+                    .to_string();
+            return report;
+        }
+
+        if report.format_type == ProjectFormatType::LegacyJsonV1 && !options.allow_legacy_json {
+            report.failed_stage = ValidationStage::MagicBytesCheck;
+            report.summary_error =
+                "Legacy JSON .ao3proj format is disabled by default (planned for removal in 1.5.x). Enable 'Legacy JSON .ao3proj Support' in Settings > Flags to open and migrate this file."
+                    .to_string();
+            report.remediation_hint =
+                "Open Settings > Flags and enable 'Legacy JSON .ao3proj Support (Legacy)', open the file, then Save As a modern archive."
+                    .to_string();
+            return report;
+        }
+
         // STAGE 2: Structural Integrity Check
         if matches!(
             report.format_type,
-            ProjectFormatType::ModernArchiveZstd | ProjectFormatType::ModernArchiveZip
+            ProjectFormatType::ModernArchiveZstd
+                | ProjectFormatType::ModernArchiveZip
+                | ProjectFormatType::EnsembleFanficFileEff
         ) {
             if let Some(ref mut cb) = progress {
                 cb(25, "Decompressing project archive container…");
@@ -327,10 +401,10 @@ impl ProjectSerializer {
                         let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
                         if !root_tag_checked {
                             root_tag_checked = true;
-                            if name != "ao3project" && name != "project" {
+                            if name != "ao3project" && name != "project" && name != "ensembleproject" {
                                 report.failed_stage = ValidationStage::StructureCheck;
                                 report.summary_error = format!(
-                                    "Invalid manifest root element: <{}> (expected <ao3project> or <project>).",
+                                    "Invalid manifest root element: <{}> (expected <ao3project>, <ensembleproject>, or <project>).",
                                     name
                                 );
                                 report.detailed_explanation = format!(
@@ -709,14 +783,35 @@ impl ProjectSerializer {
     }
 
     pub fn save(path: impl AsRef<Path>, project: &Ao3Project) -> Result<(), String> {
+        Self::save_with_options(path, project, ProjectSaveOptions::default())
+    }
+
+    pub fn save_with_options(
+        path: impl AsRef<Path>,
+        project: &Ao3Project,
+        options: ProjectSaveOptions,
+    ) -> Result<(), String> {
         let mut file_entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
         // 1. Build metadata.xml
         let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 4);
         let _ = writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)));
 
-        let mut root = BytesStart::new("ao3project");
-        root.push_attribute(("version", "2.0"));
+        let root_tag = match options.format {
+            ProjectSaveFormat::Eff => "ensembleproject",
+            ProjectSaveFormat::Ao3Proj => "ao3project",
+        };
+        let mut root = BytesStart::new(root_tag);
+        match options.format {
+            ProjectSaveFormat::Eff => {
+                root.push_attribute(("version", "3.0"));
+                root.push_attribute(("format", "eff"));
+                root.push_attribute(("mime", EFF_MIME_TYPE));
+            }
+            ProjectSaveFormat::Ao3Proj => {
+                root.push_attribute(("version", "2.0"));
+            }
+        }
         let _ = writer.write_event(Event::Start(root));
 
         let _ = writer.write_event(Event::Start(BytesStart::new("metadata")));
@@ -837,7 +932,7 @@ impl ProjectSerializer {
         lore_el.push_attribute(("planCount", plan_cnt.as_str()));
         let _ = writer.write_event(Event::Empty(lore_el));
 
-        let _ = writer.write_event(Event::End(BytesEnd::new("ao3project")));
+        let _ = writer.write_event(Event::End(BytesEnd::new(root_tag)));
         file_entries.insert(
             "metadata.xml".to_string(),
             writer.into_inner().into_inner(),
@@ -867,8 +962,19 @@ impl ProjectSerializer {
         // 5. lore/*
         project.lore.serialize_to_archive(&mut file_entries);
 
-        // 6. Compress using ZstdArchive
-        ZstdArchive::compress_archive(path, &file_entries)
+        // 6. Compress using requested container format and codec
+        match options.format {
+            ProjectSaveFormat::Eff => {
+                ZstdArchive::compress_eff_archive(path, &file_entries, options.use_zstd)
+            }
+            ProjectSaveFormat::Ao3Proj => {
+                if options.use_zstd {
+                    ZstdArchive::compress_archive(path, &file_entries)
+                } else {
+                    ZstdArchive::compress_zip_archive(path, &file_entries)
+                }
+            }
+        }
     }
 
     fn write_text_el(writer: &mut Writer<Cursor<Vec<u8>>>, tag: &str, text: &str) {

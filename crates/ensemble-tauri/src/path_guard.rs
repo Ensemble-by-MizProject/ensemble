@@ -133,9 +133,9 @@ pub fn validate_project_open_path(
     }
 
     let candidate = Path::new(trimmed);
-    if !has_extension(candidate, &["ao3proj", "ao3projasve", "json"]) {
+    if !has_extension(candidate, &["ao3proj", "ao3projasve", "eff", "json"]) {
         return Err(AppError::Validation(
-            "Only .ao3proj or .ao3projasve project files may be opened.".to_string(),
+            "Only .ao3proj, .ao3projasve, or .eff project files may be opened.".to_string(),
         ));
     }
 
@@ -149,7 +149,7 @@ pub fn validate_project_open_path(
 
     let canon = fs::canonicalize(candidate)
         .map_err(|e| AppError::Validation(format!("Invalid project path: {}", e)))?;
-    if is_sensitive_path(&canon) || !has_extension(&canon, &["ao3proj", "ao3projasve", "json"]) {
+    if is_sensitive_path(&canon) || !has_extension(&canon, &["ao3proj", "ao3projasve", "eff", "json"]) {
         return Err(AppError::Validation(
             "Project path points to a restricted or unsupported file.".to_string(),
         ));
@@ -210,9 +210,9 @@ pub fn validate_project_save_path(
     }
 
     let target = Path::new(trimmed);
-    if !has_extension(target, &["ao3proj"]) {
+    if !has_extension(target, &["ao3proj", "eff"]) {
         return Err(AppError::Validation(
-            "Projects must be saved with a .ao3proj extension.".to_string(),
+            "Projects must be saved with a .ao3proj or .eff extension.".to_string(),
         ));
     }
 

@@ -86,6 +86,14 @@ pub struct AppSettingsDto {
     pub wrangling_autocomplete_enabled: bool,
     #[serde(default)]
     pub flag_guided_new_project_wizard: bool,
+    #[serde(default)]
+    pub flag_zstd_project_compression: bool,
+    #[serde(default)]
+    pub flag_legacy_json_ao3proj: bool,
+    #[serde(default)]
+    pub flag_eff_format_preview: bool,
+    #[serde(default)]
+    pub flag_user_generated_themes: bool,
     pub prose_font: String,
     pub code_font: String,
     pub prose_font_size: u32,
@@ -523,6 +531,10 @@ fn build_theme_state(tm: &ThemeManager) -> ThemeStateDto {
             flag_cli_plugin_installer: s.flag_cli_plugin_installer,
             wrangling_autocomplete_enabled: s.wrangling_autocomplete_enabled,
             flag_guided_new_project_wizard: s.flag_guided_new_project_wizard,
+            flag_zstd_project_compression: s.flag_zstd_project_compression,
+            flag_legacy_json_ao3proj: s.flag_legacy_json_ao3proj,
+            flag_eff_format_preview: s.flag_eff_format_preview,
+            flag_user_generated_themes: false,
             prose_font: prefs.prose_font,
             code_font: prefs.code_font,
             prose_font_size: prefs.prose_font_size,
@@ -622,6 +634,11 @@ pub fn update_app_settings(
             s.flag_cli_plugin_installer = settings.flag_cli_plugin_installer;
             s.wrangling_autocomplete_enabled = settings.wrangling_autocomplete_enabled;
             s.flag_guided_new_project_wizard = settings.flag_guided_new_project_wizard;
+            s.flag_zstd_project_compression = settings.flag_zstd_project_compression;
+            s.flag_legacy_json_ao3proj = settings.flag_legacy_json_ao3proj;
+            s.flag_eff_format_preview = settings.flag_eff_format_preview;
+            // Locked off for internal testing regardless of incoming IPC value.
+            s.flag_user_generated_themes = false;
         });
 
         (build_theme_state(&tm), tm.settings().clone())
@@ -672,6 +689,10 @@ pub fn reset_app_settings(
             s.flag_cli_plugin_installer = defaults.flag_cli_plugin_installer;
             s.wrangling_autocomplete_enabled = defaults.wrangling_autocomplete_enabled;
             s.flag_guided_new_project_wizard = defaults.flag_guided_new_project_wizard;
+            s.flag_zstd_project_compression = defaults.flag_zstd_project_compression;
+            s.flag_legacy_json_ao3proj = defaults.flag_legacy_json_ao3proj;
+            s.flag_eff_format_preview = defaults.flag_eff_format_preview;
+            s.flag_user_generated_themes = false;
         });
 
         (build_theme_state(&tm), tm.settings().clone())

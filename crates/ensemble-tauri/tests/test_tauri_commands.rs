@@ -256,11 +256,14 @@ fn single_instance_requires_auth_token_and_validates_open_target() {
     let tmp = std::env::temp_dir().join(format!("ensemble_si_test_{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&tmp).expect("mkdir");
     let valid_proj = tmp.join("work.ao3proj");
+    let valid_eff = tmp.join("work.eff");
     let invalid_file = tmp.join("secret.txt");
     std::fs::write(&valid_proj, b"stub").expect("write proj");
+    std::fs::write(&valid_eff, b"stub").expect("write eff");
     std::fs::write(&invalid_file, b"secret").expect("write txt");
 
     assert!(SingleInstanceManager::validate_open_file_argument(&valid_proj.to_string_lossy()).is_some());
+    assert!(SingleInstanceManager::validate_open_file_argument(&valid_eff.to_string_lossy()).is_some());
     assert!(SingleInstanceManager::validate_open_file_argument(&invalid_file.to_string_lossy()).is_none());
     assert!(SingleInstanceManager::validate_open_file_argument("/nonexistent/story.ao3proj").is_none());
 
@@ -645,6 +648,10 @@ fn experimental_flags_default_to_false_for_legacy_settings_json() {
     assert!(!parsed.flag_cli_plugin_installer);
     assert!(parsed.wrangling_autocomplete_enabled);
     assert!(!parsed.flag_guided_new_project_wizard);
+    assert!(!parsed.flag_zstd_project_compression);
+    assert!(!parsed.flag_legacy_json_ao3proj);
+    assert!(!parsed.flag_eff_format_preview);
+    assert!(!parsed.flag_user_generated_themes);
 }
 
 #[test]

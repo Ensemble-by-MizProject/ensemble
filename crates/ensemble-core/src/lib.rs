@@ -13,7 +13,7 @@ pub mod prompt_guard;
 pub mod serializer;
 
 pub use agentic::{AgentModelHistoryEntry, AgenticData};
-pub use archive::ZstdArchive;
+pub use archive::{ZstdArchive, EFF_MAGIC, EFF_MIME_TYPE};
 pub use chapter::Chapter;
 pub use crypto::AesCipher;
 pub use debug::{
@@ -32,5 +32,6 @@ pub use lore_graph::{
 pub use paths::AppPaths;
 pub use project::{Ao3Project, ProjectMemoryStats, DEFAULT_WORK_SKIN_CSS};
 pub use serializer::{
-    ProjectFormatType, ProjectLoadReport, ProjectSerializer, ValidationStage,
+    ProjectFormatType, ProjectLoadOptions, ProjectLoadReport, ProjectSaveFormat,
+    ProjectSaveOptions, ProjectSerializer, ValidationStage,
 };

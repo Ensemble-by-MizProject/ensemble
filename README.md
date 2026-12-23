@@ -7,7 +7,7 @@
 </p>
 
 <p align="left">
-  Ensemble is a desktop creative writing studio built for Archive of Our Own (AO3) authors using <strong>Tauri v2</strong>, <strong>React 19</strong>, <strong>TypeScript</strong>, and a 7-crate <strong>Rust</strong> backend workspace. It combines a TipTap/ProseMirror rich text editor, CodeMirror 6 Raw HTML and Work Skin CSS editors, live <code>#workskin</code> preview, AO3 HTML sanitization and inline diagnostics, visual lore mapping (<code>.grph</code>), revision snapshots, sandboxed <code>.er</code> plugins, and an embedded Model Context Protocol (MCP) server inside portable <code>.ao3proj</code> Zstandard archives.
+  Ensemble is a desktop creative writing studio built for Archive of Our Own (AO3) authors using <strong>Tauri v2</strong>, <strong>React 19</strong>, <strong>TypeScript</strong>, and a 7-crate <strong>Rust</strong> backend workspace. It combines a TipTap/ProseMirror rich text editor, CodeMirror 6 Raw HTML and Work Skin CSS editors, live <code>#workskin</code> preview, AO3 HTML sanitization and inline diagnostics, visual lore mapping (<code>.grph</code>), revision snapshots, sandboxed <code>.er</code> plugins, and an embedded Model Context Protocol (MCP) server inside portable <code>.ao3proj</code> archives (PKZIP by default, with opt-in Beta native Zstandard compression and an experimental <code>.eff</code> preview format).
 </p>
 
 <br clear="left"/>
@@ -127,14 +127,24 @@ Every `.ao3proj` archive stores its own internal snapshot ledger (`history.cmt`)
 
 ---
 
-## Project File Format (`.ao3proj`)
+## Project File Format (`.ao3proj` & `.eff` Beta Preview)
 
-Stories are stored in a portable Zstandard-compressed (`.ao3proj`) archive:
+By default, Ensemble stores stories in a portable standard PKZIP-compressed `.ao3proj` archive. Native Rust Zstandard (`.ao3proj` ZSTD) compression and the 3-letter `.eff` (**Ensemble Fanfic File**) format are available under **Settings > Flags**.
 
-- `manifest.json`: Project schema, chapter index, and revision metadata.
-- `metadata.xml`: AO3 rating, archive warnings, categories, fandoms, relationships, characters, and freeform tags.
+> [!IMPORTANT]
+> **ZSTD Compression History & Beta Notice:** Earlier Qt/C++ versions of Ensemble may have advertised ZSTD compression in the hope that C++ integration would work reliably. In practice, the output format proved overly complicated and surfaced security and stability issues, so ZSTD had to be silently pulled or left non-functional in those Qt builds. Ensemble `1.3.x` (Rust) introduces genuine native ZSTD compression via the `zstd` crate behind an opt-in **Beta** flag (**Settings > Flags > Native ZSTD Archive Compression**). Because this feature is still very new, **keep backups of non-compressed `.ao3proj` files** while testing. We plan to make ZSTD the default format in `1.5.x` or earlier.
+
+### Format Flags (Settings > Flags)
+- **Native ZSTD Archive Compression (Beta):** Off by default in `1.3.x`. Writes native ZSTD-compressed TAR frames (`0x28B52FFD`) instead of standard PKZIP for `.ao3proj` and `.eff` saves. Planned to become the default in `1.5.x` or earlier.
+- **Legacy JSON `.ao3proj` Support (Legacy):** Disabled by default. Allows opening older v1 JSON-formatted `.ao3proj` and `.json` files so you can migrate them to modern archives. Planned to be phased out in `1.5.x`.
+- **Ensemble Fanfic File (`.eff`) Format & MIME Scheme (Beta Preview):** Off by default. Previews the shorter 3-letter `.eff` container (`EFF\x01TAKO03\r\n` magic header, MIME type `application/vnd.ensemble.takoluka+eff`) to avoid long-extension constraints on Windows and pivot away from AO3 branding.
+- **User-Generated Themes for Ensemble (Internal Testing):** Visible in Flags but currently greyed out and locked for internal testing.
+
+### Archive Contents
+- `mimetype`: Embedded in `.eff` archives (`application/vnd.ensemble.takoluka+eff`).
+- `metadata.xml`: Project schema (`<ao3project>` for `.ao3proj`, `<ensembleproject>` for `.eff`), AO3 rating, archive warnings, categories, fandoms, relationships, characters, and freeform tags.
 - `chapters/`: Individual chapter HTML files (1-based indexing with memory offloading for inactive chapters).
-- `workskin.css`: Custom AO3 Work Skin stylesheet.
+- `stylesheet/workskin.css`: Custom AO3 Work Skin stylesheet.
 - `history.cmt` & `history/`: Snapshot commit log and unified diffs.
 - `lore/`: Narrative graph (`.grph`), entities, timeline events, conflicts, and story plans.
 - `agentic-datas/`: Shared and per-agent AI workspace memory.
