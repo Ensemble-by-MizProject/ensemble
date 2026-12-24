@@ -2,6 +2,7 @@ pub mod activity;
 pub mod bridge;
 pub mod community_registry;
 pub mod installer;
+pub mod llama;
 pub mod resources;
 pub mod security;
 pub mod server;

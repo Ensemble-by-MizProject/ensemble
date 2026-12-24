@@ -198,6 +198,31 @@ pub fn acknowledge_mcp_warning(
 }
 
 #[tauri::command]
+pub async fn ask_llama(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    endpoint: String,
+    model: String,
+    prompt: String,
+    include_project: bool,
+) -> AppResult<ensemble_mcp::llama::LlamaReply> {
+    if window.label() != "main" {
+        return Err(AppError::Validation("Use the main Ensemble window.".into()));
+    }
+    let ipc = if include_project {
+        if !state.handler.security().config().allow_mcp_access || !state.mcp_server.is_running() {
+            return Err(AppError::Validation("Enable MCP access to include project details.".into()));
+        }
+        Some(state.mcp_server.ipc_path())
+    } else {
+        None
+    };
+    ensemble_mcp::llama::ask(&endpoint, &model, &prompt, ipc.as_deref())
+        .await
+        .map_err(|e| AppError::Network(e.to_string()))
+}
+
+#[tauri::command]
 pub fn test_mcp_connection(state: State<'_, AppState>) -> AppResult<McpTestResult> {
     Ok(state.mcp_server.test_connection())
 }

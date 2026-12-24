@@ -9,6 +9,7 @@ import { Icon } from "../ui/Icon";
 import { ModalDialog } from "../ui/ModalDialog";
 import { ErrorStateCard, LoadingStateCard } from "../ui/StateCards";
 import { SwitchControl } from "../ui/SwitchControl";
+import { isLocalHost, LocalServiceWarning } from "./LocalServiceWarning";
 
 export interface PluginSecurityReviewModalProps {
   open: boolean;
@@ -315,7 +316,7 @@ export function PluginSecurityReviewModal({
                     : "Security vulnerabilities in third-party plugins are often discovered only after release. Before installing, make sure you downloaded this plugin from a trusted source repository or a developer you trust, and check with the community if you are unsure."}
               </p>
               <p className="security-review-advisory__sub">
-                Ensemble enforces a 64 MB memory cap, isolated plugin storage, and HTTPS domain
+                Ensemble enforces a memory cap, isolated plugin storage, and host
                 allowlists, but no sandbox can judge a developer&apos;s intent or how remote servers
                 handle data you allow a plugin to send.
               </p>
@@ -620,15 +621,16 @@ export function PluginSecurityReviewModal({
               </div>
             ) : (
               <div className="security-review-network-box">
+                <LocalServiceWarning hosts={allDomainKeys} />
                 <div className="security-review-network-box__master">
                   <SwitchControl
-                    label="Allow outbound HTTPS requests"
+                    label="Allow network requests"
                     description={
                       review.usesHttpPost
                         ? "Script contains HTTP POST/GET calls. Keep disabled unless you trust every approved host below."
                         : review.usesHttpGet
                           ? "Script contains HTTP GET calls. Leave off to keep it strictly offline."
-                          : "Enable only if you expect this plugin to make HTTPS requests."
+                          : "Enable only if you expect this plugin to make network requests."
                     }
                     checked={draftPermissions.allowNetwork}
                     onChange={(next) =>
@@ -660,9 +662,8 @@ export function PluginSecurityReviewModal({
                   <div className="security-review-inline-warn" role="status">
                     <Icon name="warning" size={16} />
                     <span>
-                      This script constructs request URLs dynamically (not just fixed string
-                      literals). Outbound calls will still fail unless the exact target HTTPS
-                      domain is approved below.
+                      This script builds URLs at runtime. Ensemble blocks requests to hosts you
+                      haven’t approved.
                     </span>
                   </div>
                 )}
@@ -685,9 +686,9 @@ export function PluginSecurityReviewModal({
                             <code className="security-domain-item__host">{domain}</code>
                             <span className="security-review-domain-row__hint">
                               {!draftPermissions.allowNetwork
-                                ? "Blocked (outbound HTTPS is off)"
+                                ? "Blocked (network access is off)"
                                 : domainAllowed
-                                  ? "Allowed for HTTPS requests"
+                                  ? isLocalHost(domain) ? "Local HTTP and HTTPS allowed" : "Host approved"
                                   : "Blocked unless toggled on"}
                             </span>
                           </div>

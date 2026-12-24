@@ -20,6 +20,19 @@ use std::path::{Path, PathBuf};
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
 pub enum CliCommand {
+    /// Send a prompt to a local llama.cpp server and print the reply
+    Llama {
+        #[arg(long, default_value = ensemble_mcp::llama::DEFAULT_ENDPOINT)]
+        endpoint: String,
+        /// Model ID (auto-detected for single-model servers)
+        #[arg(long, default_value = "")]
+        model: String,
+        /// Share only the open project's title and chapter and word counts via MCP
+        #[arg(long)]
+        include_project: bool,
+        /// Prompt text, or - to read from stdin
+        prompt: String,
+    },
     /// Manage Ensemble plugins and community skills from GitHub or local paths
     #[command(visible_alias = "skill")]
     Plugin {
@@ -168,6 +181,18 @@ impl UninstallTarget {
 
 pub fn run_cli_command(cmd: CliCommand) -> i32 {
     match cmd {
+        CliCommand::Llama { endpoint, model, include_project, prompt } => {
+            match run_llama(&endpoint, &model, include_project, prompt) {
+                Ok(reply) => {
+                    println!("{}", reply.text);
+                    0
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    1
+                }
+            }
+        }
         CliCommand::Plugin { action } => match action {
             PluginCliAction::List => run_list_command(),
             PluginCliAction::Install(args) => {
@@ -184,6 +209,22 @@ pub fn run_cli_command(cmd: CliCommand) -> i32 {
             }
         },
     }
+}
+
+fn run_llama(
+    endpoint: &str,
+    model: &str,
+    include_project: bool,
+    mut prompt: String,
+) -> Result<ensemble_mcp::llama::LlamaReply, Box<dyn std::error::Error>> {
+    use std::io::Read;
+    if prompt == "-" {
+        prompt.clear();
+        io::stdin().take(16_001).read_to_string(&mut prompt)?;
+    }
+    let ipc = include_project.then(ensemble_mcp::McpBridge::resolve_ipc_path);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    Ok(runtime.block_on(ensemble_mcp::llama::ask(endpoint, model, &prompt, ipc.as_deref()))?)
 }
 
 fn ensure_cli_flag_enabled() -> bool {
@@ -927,6 +968,9 @@ fn run_local_install(
                 }
                 if !detected_domains.is_empty() {
                     println!("      domains: {}", detected_domains.join(", "));
+                    if detected_domains.iter().any(|d| matches!(d.as_str(), "localhost" | "127.0.0.1")) {
+                        println!("      Warning: {}", ensemble_plugin_engine::permissions::LOCAL_SERVICE_WARNING);
+                    }
                 }
                 if let Some(ref err) = syntax_error {
                     println!("      syntax error: {}", err);

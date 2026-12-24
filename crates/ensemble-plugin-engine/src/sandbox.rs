@@ -2029,7 +2029,6 @@ impl PluginSandbox {
                         ));
                     }
 
-                    // 2. Parse URL and enforce HTTPS-only unless experimental HTTP flag is explicitly enabled
                     let parsed = url::Url::parse(url_str).map_err(|_| {
                         PluginLogger::log_event(
                             &lock.plugin_id,
@@ -2047,12 +2046,13 @@ impl PluginSandbox {
                         )
                     })?;
 
-                    let allow_http = lock.context.allow_insecure_http_requests;
+                    let allow_http = lock.context.allow_insecure_http_requests
+                        || ensemble_core::is_exact_loopback_url(url_str.trim(), &analysis.parsed_host);
                     let scheme = parsed.scheme().to_lowercase();
                     let scheme_allowed = scheme == "https" || (allow_http && scheme == "http");
                     if !scheme_allowed {
                         let violation_msg = format!(
-                            "Security Violation: Non-HTTPS communication attempted via '{}://' ('{}'). All plugin communications must strictly use HTTPS. Attempts to degrade communication protections are prohibited.",
+                            "Security Violation: Non-HTTPS communication attempted via '{}://' ('{}'). Only approved localhost and 127.0.0.1 requests may use HTTP by default.",
                             scheme, analysis.character_id_representation
                         );
                         lock.trigger_security_quarantine(
@@ -2135,12 +2135,16 @@ impl PluginSandbox {
                     (lock.plugin_id.clone(), parsed, allow_http)
                 };
 
-                // 4. Build strict zero-redirect client (HTTPS-only unless experimental flag is enabled)
-                let client = reqwest::blocking::Client::builder()
+                let local = matches!(parsed_url.host_str(), Some("localhost" | "127.0.0.1"));
+                let mut builder = reqwest::blocking::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .https_only(!allow_http)
                     .timeout(Duration::from_secs(10))
-                    .user_agent(format!("EnsemblePluginEngine/1.0 (Plugin: {})", plugin_id))
+                    .user_agent(format!("EnsemblePluginEngine/1.0 (Plugin: {})", plugin_id));
+                if local {
+                    builder = builder.no_proxy().resolve("localhost", ([127, 0, 0, 1], 0).into());
+                }
+                let client = builder
                     .build()
                     .map_err(|e| ScriptTrap::new(format!("NetworkError: {}", e), 0))?;
 
@@ -2154,6 +2158,9 @@ impl PluginSandbox {
                 };
 
                 for (hk, hv) in custom_headers {
+                    if local && hk.eq_ignore_ascii_case("host") {
+                        return Err(ScriptTrap::new("PermissionError: Cannot override the local Host header", 0));
+                    }
                     req_builder = req_builder.header(hk.as_str(), hv.as_str());
                 }
 
@@ -2217,13 +2224,10 @@ impl PluginSandbox {
                     ));
                 }
 
-                let mut raw_bytes = resp
-                    .bytes()
-                    .map(|b| b.to_vec())
-                    .unwrap_or_default();
-                if raw_bytes.len() > 512 * 1024 {
-                    raw_bytes.truncate(512 * 1024);
-                }
+                use std::io::Read;
+                let mut raw_bytes = Vec::new();
+                resp.take(512 * 1024).read_to_end(&mut raw_bytes)
+                    .map_err(|e| ScriptTrap::new(format!("NetworkError: {e}"), 0))?;
                 guard.alloc_bytes(raw_bytes.len(), 0)?;
                 let body_str = String::from_utf8_lossy(&raw_bytes).into_owned();
 
@@ -2919,6 +2923,70 @@ mod tests {
             ScriptValue::NativeFunc(_, callable) => callable(&args, &mut guard),
             _ => Err(ScriptTrap::new("not native fn", 0)),
         }
+    }
+
+    #[test]
+    fn loopback_requires_exact_permission_and_never_exempts_browser() {
+        let sandbox = PluginSandbox::new("local", "local_test");
+        let local = "http://localhost:8080/v1/models";
+        let request = |url: &str| invoke_ns_fn(&sandbox, "http", "get", vec![ScriptValue::from_string(url)]);
+        assert!(request(local).unwrap_err().message.contains("disabled"));
+        sandbox.set_permissions(PluginPermissions {
+            allow_network: true,
+            allowed_domains: BTreeMap::from([("*".into(), true)]),
+            ..Default::default()
+        });
+        assert!(request(local).unwrap_err().message.contains("not authorized"));
+        assert!(!sandbox.has_security_violation());
+        for url in [
+            "http://localhost.example", "http://127.0.0.2", "http://127.1",
+            "http://2130706433", "http://local%68ost", "http://localhost@other.example",
+            "http://user@localhost", "http://[::1]", "http://localhost.",
+        ] {
+            assert!(request(url).is_err(), "{url}");
+            assert!(sandbox.has_security_violation(), "{url}");
+            sandbox.clear_security_violation();
+        }
+        assert!(invoke_ns_fn(&sandbox, "browser", "open", vec![ScriptValue::from_string(local)]).is_err());
+        assert!(sandbox.has_security_violation());
+        let audit = crate::PluginScanner::audit_script(&format!("http.get(\"{local}\")"));
+        assert!(audit.risk_reasons.iter().any(|reason| reason.contains("proxy")));
+        assert!(!audit.recommended_permissions.allow_network);
+        assert!(audit.scan_report.url_security_findings[0].violation_summary.is_none());
+        let browser = crate::PluginScanner::audit_script(&format!("browser.open(\"{local}\")"));
+        assert!(browser.scan_report.url_security_findings[0].violation_summary.is_some());
+    }
+
+    #[test]
+    fn default_loopback_post_reaches_local_service_and_blocks_redirects() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for status in ["200 OK", "307 Temporary Redirect"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0; 1024];
+                let n = stream.read(&mut buf).unwrap();
+                assert!(buf[..n].starts_with(b"POST /v1/chat/completions "));
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").unwrap();
+            }
+        });
+        let sandbox = PluginSandbox::new("loopback", "loopback_test");
+        sandbox.set_permissions(PluginPermissions {
+            allow_network: true,
+            allowed_domains: BTreeMap::from([("localhost".into(), true), ("127.0.0.1".into(), true)]),
+            ..Default::default()
+        });
+        let post = |host: &str| invoke_ns_fn(&sandbox, "http", "post", vec![
+            ScriptValue::from_string(format!("http://{host}:{port}/v1/chat/completions")),
+            ScriptValue::from_string("{}"),
+            ScriptValue::from_string("application/json"),
+        ]);
+        let ScriptValue::Dict(response) = post("localhost").unwrap() else { panic!("missing response") };
+        assert_eq!(response.lock()["status"].as_number(), 200.0);
+        assert!(post("127.0.0.1").is_err());
+        assert!(sandbox.has_security_violation());
+        server.join().unwrap();
     }
 
     #[test]

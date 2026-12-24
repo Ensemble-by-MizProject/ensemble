@@ -1,6 +1,6 @@
 # Ensemble MCP Server Guide (`v1.3.0`)
 
-Ensemble embeds a native `rmcp` MCP server inside the running desktop studio (`ao3-typewriter`). On first launch MCP access is **disabled by default** until the author acknowledges the AI safety/ToS warning in Settings or StatusBar. When enabled, it exposes **zero listening TCP ports** by default: external harnesses connect through the stdio-to-IPC bridge (`ensemble --mcp-bridge`) over a private Local OS IPC socket or Named Pipe.
+Ensemble embeds a native `rmcp` MCP server inside the running desktop studio (`ensemble`). On first launch MCP access is **disabled by default** until the author acknowledges the AI safety/ToS warning in Settings or StatusBar. When enabled, it exposes **zero listening TCP ports** by default: external harnesses connect through the stdio-to-IPC bridge (`ensemble --mcp-bridge`) over a private Local OS IPC socket or Named Pipe.
 
 ---
 
@@ -25,6 +25,28 @@ Example client configuration:
   }
 }
 ```
+
+### Ask a local llama.cpp model
+
+Start a local server with a GGUF file. These settings use two CPU threads, one slot and a small context.
+
+```sh
+llama-server -m /path/to/model.gguf -dev none -t 2 -tb 2 -fa on -np 1 -c 2048 --host 127.0.0.1 --port 8080
+```
+
+Open **Settings > AI & MCP Server > Ask llama.cpp**. Use `http://127.0.0.1:8080/v1` or the full `/v1/chat/completions` URL. Ensemble also accepts `localhost` and pins it to IPv4 loopback. Leave the model ID blank to detect a single model through `GET /v1/models`. For multiple models, enter the exact ID. Ensemble remembers the successful endpoint and model setting on this device.
+
+Check which program listens on the port. A proxy can forward prompts to other servers. Each prompt starts a new conversation. Ensemble requests up to 256 reply tokens and displays the response as text. For Qwen, it requests that the chat template disable thinking.
+
+Other tools can call the same connector from the command line.
+
+```sh
+ensemble llama "Suggest a chapter title about an empty lighthouse."
+echo "Suggest a subtitle for this project." | ensemble llama --include-project -
+ensemble llama --endpoint http://localhost:8080/v1 --model my-model "Suggest a short scene prompt."
+```
+
+By default, Ensemble sends only your prompt. **Include project details** or `--include-project` requires an open project and MCP access. The connector calls `get_project_summary` through local IPC and shares only the title, chapter count and word count. It cannot apply edits. External agents that need more tools can use `ensemble --mcp-bridge` under the access policies below. Neither workflow requires turning on the MCP HTTP server or relaxing plugin HTTPS rules.
 
 ### Opt-in Transport: Hardened Streamable HTTP
 Streamable HTTP is **off by default**. Enable **Enable local Streamable HTTP endpoint** in **Settings > AI Agents & MCP** when you need direct HTTP access for tools on the same machine.

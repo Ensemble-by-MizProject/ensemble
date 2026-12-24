@@ -46,7 +46,7 @@ const EDITORIAL_TIPS: EditorialTip[] = [
   },
   {
     title: "Connect local assistants via MCP",
-    body: "Enable the embedded WebSocket MCP server at ws://127.0.0.1:26303 in Settings to let local tools inspect chapters and Lore Graph entities.",
+    body: "Open Settings, then AI & MCP Server to ask llama.cpp a question or connect an MCP client through the local bridge.",
   },
 ];
 

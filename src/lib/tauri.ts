@@ -26,6 +26,7 @@ import type {
   HelpTopicDto,
   HtmlLintResponseDto,
   InstalledSkillInfoDto,
+  LlamaReplyDto,
   LoreWorkspaceDto,
   MarketplaceCommentDto,
   MarketplaceCommentsResponseDto,
@@ -1872,6 +1873,11 @@ export const api = {
     browserFallbackState.themeState.settings.allowMcpAccess = enableMcp;
     browserFallbackState.themeState.settings.mcpEnabled = enableMcp;
     return api.getMcpStatus();
+  },
+
+  async askLlama(endpoint: string, model: string, prompt: string, includeProject: boolean): Promise<LlamaReplyDto> {
+    if (!isTauriRuntime()) throw new Error("Open Ensemble on your desktop to contact llama.cpp.");
+    return invoke("ask_llama", { endpoint, model, prompt, includeProject });
   },
 
   async testMcpConnection(): Promise<McpTestResultDto> {

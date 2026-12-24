@@ -364,6 +364,7 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::mcp::set_mcp_enabled",
         "commands::mcp::acknowledge_mcp_warning",
         "commands::mcp::test_mcp_connection",
+        "commands::mcp::ask_llama",
         "commands::mcp::resolve_mcp_approval",
         "commands::mcp::revoke_mcp_grants",
         "commands::mcp::rotate_mcp_token",
@@ -754,6 +755,15 @@ fn cli_args_parse_plugin_subcommands_and_project_file() {
     let open_proj = parse_cli_args_from(["ensemble", "story.ao3proj"]).expect("parse project file");
     assert_eq!(open_proj.project_file.as_deref(), Some("story.ao3proj"));
     assert!(open_proj.command.is_none());
+
+    let llama = parse_cli_args_from(["ensemble", "llama", "--include-project", "-"])
+        .expect("parse llama stdin request");
+    assert_eq!(llama.command, Some(CliCommand::Llama {
+        endpoint: ensemble_mcp::llama::DEFAULT_ENDPOINT.into(),
+        model: String::new(),
+        include_project: true,
+        prompt: "-".into(),
+    }));
 
     let single = parse_cli_args_from([
         "ensemble",

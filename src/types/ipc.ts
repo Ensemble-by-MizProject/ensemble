@@ -442,6 +442,11 @@ export interface PendingApprovalRequestDto {
   expiresAt: string;
 }
 
+export interface LlamaReplyDto {
+  model: string;
+  text: string;
+}
+
 export interface McpTestResultDto {
   success: boolean;
   serverRunning: boolean;

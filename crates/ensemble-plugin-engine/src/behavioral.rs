@@ -598,14 +598,17 @@ pub fn run_plugin_behavioral_audit(
             severity: "fail".to_string(),
             detail,
         });
-    } else if static_audit.uses_dynamic_urls {
+    } else if static_audit.uses_dynamic_urls || static_audit.scan_report.has_local_host() {
         checks.push(PluginBehavioralCheckResult {
             id: "network_https_and_no_redirect_probe".to_string(),
             label: "Network HTTPS & No-Redirect Probe".to_string(),
             passed: true,
             severity: "warning".to_string(),
-            detail: "All literal URLs use HTTPS with no homographs, but dynamic URL expressions were detected and remain subject to runtime HTTPS-only and no-redirect enforcement."
-                .to_string(),
+            detail: if static_audit.scan_report.has_local_host() {
+                crate::permissions::LOCAL_SERVICE_WARNING.to_string()
+            } else {
+                "The plugin builds URLs at runtime. Ensemble checks each host and blocks redirects.".into()
+            },
         });
     } else {
         checks.push(PluginBehavioralCheckResult {

@@ -14,6 +14,23 @@ pub mod serializer;
 
 pub const APP_VERSION: &str = env!("ENSEMBLE_BUILD_VERSION");
 
+/// Check the original authority too. URL parsers normalize numeric aliases like 127.1.
+pub fn is_exact_loopback_url(raw: &str, parsed_host: &str) -> bool {
+    if !matches!(parsed_host, "localhost" | "127.0.0.1") || raw.contains(['\\', '\r', '\n', '\t']) {
+        return false;
+    }
+    let Some((_, rest)) = raw.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.split_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok_and(|p| p != 0) => host,
+        Some(_) => return false,
+        None => authority,
+    };
+    host.eq_ignore_ascii_case(parsed_host)
+}
+
 pub use agentic::{AgentModelHistoryEntry, AgenticData};
 pub use archive::{ZstdArchive, EFF_MAGIC, EFF_MIME_TYPE};
 pub use chapter::Chapter;

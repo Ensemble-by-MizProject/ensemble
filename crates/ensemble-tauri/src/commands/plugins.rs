@@ -509,13 +509,17 @@ fn build_scopes_for_metadata(meta: &PluginMetadata) -> Vec<PluginPermissionScope
     if meta.permissions.allow_network || meta.scan_report.uses_network {
         if meta.scan_report.detected_domains.is_empty() {
             scopes.push(PluginPermissionScopeDto {
-                label: "HTTPS Network".to_string(),
+                label: "Network".to_string(),
                 kind: "network".to_string(),
             });
         } else {
             for domain in &meta.scan_report.detected_domains {
                 scopes.push(PluginPermissionScopeDto {
-                    label: format!("HTTPS: {}", domain),
+                    label: if matches!(domain.as_str(), "localhost" | "127.0.0.1") {
+                        format!("Local service: {domain}")
+                    } else {
+                        format!("HTTPS: {domain}")
+                    },
                     kind: "network".to_string(),
                 });
             }
@@ -1394,12 +1398,8 @@ fn build_security_review_dto(
     if requests_outbound_http {
         capabilities.push(PluginCapabilityItemDto {
             id: "network".to_string(),
-            title: "Contact external HTTPS servers".to_string(),
-            detail: if audit.uses_http_post {
-                "Attempts outbound HTTP GET or POST requests over HTTPS. Off by default until you enable network access and approve each domain.".to_string()
-            } else {
-                "Attempts outbound HTTP GET requests over HTTPS. Off by default until you enable network access and approve each domain.".to_string()
-            },
+            title: "Send network requests".to_string(),
+            detail: "Network access starts off. Approve each host separately. Only localhost and 127.0.0.1 can use HTTP by default.".to_string(),
             icon: "public".to_string(),
             severity: if audit.uses_http_post && audit.scan_report.uses_editor_read {
                 "alert".to_string()

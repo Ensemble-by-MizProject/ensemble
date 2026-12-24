@@ -1011,6 +1011,78 @@
   color: var(--color-text-secondary);
 }
 
+.local-model__connection {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: var(--space-md);
+}
+
+.local-model label:not(.switch-control__label) {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-xs);
+  font-weight: 500;
+}
+
+.local-model :is(input, textarea) {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-outline);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  background: var(--color-surface-base);
+  font: 13px/1.5 var(--font-mono);
+}
+
+.local-model input::placeholder {
+  color: var(--color-text-secondary);
+  opacity: 1;
+}
+
+.local-model textarea {
+  resize: vertical;
+}
+
+.local-model textarea, .local-model__reply p {
+  font: 15px/1.6 var(--font-prose);
+}
+
+.local-model__reply p {
+  margin: var(--space-sm) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.local-model .settings-mcp-test-result {
+  overflow-wrap: anywhere;
+}
+
+.local-model :is(input, textarea):hover:enabled {
+  border-color: var(--color-accent-text);
+}
+
+:is(.local-model, .security-review-network-box) .switch-control.is-disabled {
+  opacity: 1;
+}
+
+:is(.local-model, .security-review-network-box) .switch-control.is-disabled .m3-switch {
+  opacity: 0.5;
+}
+
+.local-model button, .security-review-network-box .m3-switch {
+  min-height: 44px;
+}
+
+:is(.local-model, .security-review-network-box) .m3-switch:hover:enabled .m3-switch__track {
+  outline: 1px solid var(--color-accent-text);
+}
+
+:is(.local-model, .security-review-network-box) .m3-switch:active:enabled .m3-switch__thumb {
+  width: 20px;
+}
+
 .settings-mcp-test-result {
   padding: 10px 12px;
   border-radius: var(--radius-md);

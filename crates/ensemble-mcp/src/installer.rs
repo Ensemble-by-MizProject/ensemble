@@ -151,6 +151,10 @@ Ensemble (`ao3-typewriter`) embeds an `rmcp` MCP server inside the running deskt
 }}
 ```
 
+## Local llama.cpp prompts
+
+Use `{exe} llama --endpoint http://127.0.0.1:8080/v1 -` to send one prompt on stdin. The connector detects a single model or accepts `--model ID`. Verify the listening program first. Local proxies can forward text to other servers. Only use `--include-project` with the author's permission to share the open project's title, chapter count and word count through MCP. The connector cannot edit a project.
+
 ## Bundled Agentic Skills (Offline, Progressive Disclosure)
 
 Install MCP Client Config extracts {skill_count} self-contained skills locally (zero external skill host dependency) under `~/.config/Ensemble/skills/` and detected `~/.agents/skills/`, `~/.gemini/antigravity/skills/`, and `~/.claude/skills/` folders. Older or fileless harnesses can also read `ensemble://guide/co-authoring` or the individual skill URIs below:

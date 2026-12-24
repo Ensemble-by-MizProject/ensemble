@@ -20,6 +20,7 @@ import {
   type SamplePluginCatalogItemDto,
 } from "../types/ipc";
 import { PluginSecurityReviewModal } from "../components/plugins/PluginSecurityReviewModal";
+import { LocalServiceWarning } from "../components/plugins/LocalServiceWarning";
 import { PluginWindowModal } from "../components/plugins/PluginWindowModal";
 import { Button } from "../components/ui/Button";
 import { ContextualPillPopover } from "../components/ui/ContextualPillPopover";
@@ -239,7 +240,7 @@ export function PluginsScreen({
     [plugins],
   );
 
-  const allowedHttpsDomains = useMemo(() => {
+  const approvedHosts = useMemo(() => {
     const domainMap = new Map<string, string[]>();
     for (const plugin of plugins) {
       for (const domain of plugin.allowedDomains) {
@@ -1184,7 +1185,7 @@ export function PluginsScreen({
                                   <Icon name="public" size={14} />
                                   <span>
                                     {plugin.allowedDomains.length > 0
-                                      ? `HTTPS: ${plugin.allowedDomains.join(", ")}`
+                                      ? `Hosts: ${plugin.allowedDomains.join(", ")}`
                                       : "Offline only"}
                                   </span>
                                 </span>
@@ -1304,7 +1305,7 @@ export function PluginsScreen({
                     <EmptyStateCard
                       icon="tune"
                       title="No plugins installed"
-                      description="Install a local .er script or bundled sample to configure per-plugin capabilities and approved HTTPS domains."
+                      description="Install a local .er script or bundled sample to configure permissions and approved hosts."
                       actionLabel="Browse Samples"
                       actionIcon="science"
                       onAction={() => setActiveTab("samples")}
@@ -1488,7 +1489,7 @@ export function PluginsScreen({
                                   description={
                                     selectedPermissionPlugin.permissions.allowNetwork
                                       ? "Scoped strictly to approved HTTPS domains with redirects blocked."
-                                      : "Requires outbound HTTPS access and approved domains."
+                                      : "Requires network access and approved hosts."
                                   }
                                   checked={selectedPermissionPlugin.permissions.allowBrowser}
                                   disabled={
@@ -1510,19 +1511,20 @@ export function PluginsScreen({
                             <div className="permissions-detail-section">
                               <div className="permissions-detail-section__head">
                                 <h3 className="permissions-detail-section__title">
-                                  Approved HTTPS Domains
+                                  Approved hosts
                                 </h3>
                                 <span className="plugin-status-pill is-muted">
                                   {selectedPermissionPlugin.permissions.allowNetwork
-                                    ? "Outbound HTTPS On"
-                                    : "Outbound HTTPS Off"}
+                                    ? "Network on"
+                                    : "Network off"}
                                 </span>
                               </div>
+                              <LocalServiceWarning hosts={[...selectedPermissionPlugin.detectedDomains, ...selectedPermissionPlugin.allowedDomains]} />
                               {selectedPermissionPlugin.allowedDomains.length === 0 ? (
                                 <div className="security-well">
                                   <Icon name="wifi_off" size={16} />
                                   <span>
-                                    No outbound HTTPS domains approved for this plugin.
+                                    You haven’t approved any hosts for this plugin.
                                   </span>
                                 </div>
                               ) : (
@@ -1536,7 +1538,7 @@ export function PluginsScreen({
                                       <span className="security-domain-item__plugins">
                                         {selectedPermissionPlugin.permissions.allowNetwork
                                           ? "Allowed when plugin runs"
-                                          : "Blocked until Outbound HTTPS is enabled in Full Security Review"}
+                                          : "Enable network access in Full Security Review to use this host"}
                                       </span>
                                     </li>
                                   ))}
@@ -1579,14 +1581,13 @@ export function PluginsScreen({
                     </div>
                     <div className="plugins-security-banner__body">
                       <div className="plugins-security-banner__title">
-                        Sandboxed Execution (64 MB cap and HTTPS quarantine)
+                        Sandboxed execution and network restrictions
                       </div>
                       <p className="plugins-security-banner__text">
-                        Every <code>.er</code> plugin runs in a pure-Rust interpreter (
-                        <code>#![forbid(unsafe_code)]</code>) with a 64 MB memory limit, isolated plugin
-                        storage, and automatic quarantine for unapproved network requests. Plugins cannot
-                        read your system clipboard and receive <code>null</code> unless you explicitly paste
-                        text yourself.
+                        Ensemble isolates each <code>.er</code> plugin’s storage and blocks requests
+                        to unapproved hosts. Plugins can use HTTP on localhost or 127.0.0.1 only
+                        with your permission. Check the program on the port before granting access.
+                        It could forward your writing to another server.
                       </p>
                     </div>
                   </div>
@@ -1598,7 +1599,7 @@ export function PluginsScreen({
                       <h2 className="security-card__title">Per-Plugin Permissions Summary</h2>
                     </div>
                     <p className="security-card__desc">
-                      Manage capability toggles and approved HTTPS domains per plugin on the
+                      Manage permissions and approved hosts for each plugin on the
                       dedicated Permissions page.
                     </p>
                     <div className="security-summary-stats">
@@ -1628,7 +1629,7 @@ export function PluginsScreen({
                         <span className="security-summary-stat__value">
                           {permissionCounts.network}
                         </span>
-                        <span className="security-summary-stat__label">HTTPS</span>
+                        <span className="security-summary-stat__label">Network</span>
                       </div>
                     </div>
                     <div>
@@ -1645,22 +1646,22 @@ export function PluginsScreen({
                   <section className="security-card">
                     <div className="security-card__header">
                       <Icon name="public" size={18} />
-                      <h2 className="security-card__title">Allowed HTTPS Domains</h2>
+                      <h2 className="security-card__title">Approved hosts</h2>
                     </div>
                     <p className="security-card__desc">
-                      Outbound network access is denied by default. Only HTTPS domains declared in an
-                      approved plugin manifest are permitted.
+                      Network access starts off. Remote requests require HTTPS by default.
                     </p>
-                    {allowedHttpsDomains.length === 0 ? (
+                    <LocalServiceWarning hosts={approvedHosts.map((entry) => entry.domain)} />
+                    {approvedHosts.length === 0 ? (
                       <div className="security-well">
                         <Icon name="wifi_off" size={16} />
                         <span>
-                          No installed plugins currently request outbound HTTPS access.
+                          You haven’t approved any hosts for installed plugins.
                         </span>
                       </div>
                     ) : (
                       <ul className="security-domain-list">
-                        {allowedHttpsDomains.map((entry) => (
+                        {approvedHosts.map((entry) => (
                           <li key={entry.domain} className="security-domain-item">
                             <code className="security-domain-item__host">{entry.domain}</code>
                             <span className="security-domain-item__plugins">

@@ -296,7 +296,8 @@ export function M3LoadingIndicator({
     const totalShapes = SHAPE_SEQUENCE.length;
 
     const tick = (now: number) => {
-      const elapsedMs = now - start;
+      // The first frame timestamp can predate the effect that requested it.
+      const elapsedMs = Math.max(0, now - start);
       const stepFloat = elapsedMs / MS_PER_SHAPE;
       const stepIndex = Math.floor(stepFloat);
       const localSec = (elapsedMs - stepIndex * MS_PER_SHAPE) / 1000;

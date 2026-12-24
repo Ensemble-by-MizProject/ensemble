@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { api } from "../lib/tauri";
+import { LocalModelForm } from "../components/LocalModelForm";
 import { InsecureHttpWarningModal } from "../components/modals/InsecureHttpWarningModal";
 import { Button } from "../components/ui/Button";
 import { Icon } from "../components/ui/Icon";
@@ -81,7 +82,7 @@ const CATEGORIES: CategoryMeta[] = [
     id: "mcp",
     label: "AI & MCP Server",
     icon: "hub",
-    keywords: "mcp ipc streamable http bearer 26303 ask write read-only approval revision reload client config revoke",
+    keywords: "mcp ipc streamable http bearer 26303 ask write read-only approval revision reload client config revoke llama.cpp local model prompt",
   },
   {
     id: "plugins",
@@ -251,7 +252,7 @@ const HTTP_OVERRIDE_FLAGS: {
     key: "flagAllowHttpPlugins",
     label: "Allow HTTP Requests in Ensemble Plugins",
     description:
-      "Allow .er plugins using http.get() or http.post() to send unencrypted http:// requests to allowlisted domains (zero-redirect and homograph blocks still apply).",
+      "Allow unencrypted requests to approved remote hosts. Leave this off for llama.cpp. Approved localhost and 127.0.0.1 requests already work.",
   },
 ];
 
@@ -503,7 +504,7 @@ export function SettingsScreen({
   const showMcpServer = isSearching
     ? matchesFilter(
         normalizedQuery,
-        "ai embedded mcp server local ipc streamable http bearer 26303 ask write read-only approval revision reload install client config reset mcp defaults",
+        "ai embedded mcp server local ipc streamable http bearer 26303 ask write read-only approval revision reload install client config reset mcp defaults llama.cpp model prompt",
         mcpStatus.endpoint || mcpStatus.ipcPath,
       )
     : activeCategory === "mcp";
@@ -956,6 +957,12 @@ export function SettingsScreen({
             )}
 
             {showMcpServer && (
+              <LocalModelForm
+                canShare={hasActiveProject && mcpStatus.running && mcpStatus.allowMcpAccess}
+              />
+            )}
+
+            {showMcpServer && (
               <section className="settings-card" aria-labelledby="settings-heading-mcp">
                 <div className="settings-card__header">
                   <div>
@@ -1158,21 +1165,12 @@ export function SettingsScreen({
                   <Icon name="menu_book" size={18} className="settings-security-well__icon" />
                   <div className="settings-security-well__body">
                     <div className="settings-security-well__title">
-                      Bundled Agentic Skills (Offline) &amp; AGY Wrapper (Coming Soon)
+                      Connect other MCP clients
                     </div>
                     <p className="settings-security-well__desc">
-                      Install MCP Client Config extracts 12 focused co-authoring skills locally (
-                      <code>ensemble-studio</code>, <code>ensemble-canon-research</code>,{" "}
-                      <code>ensemble-fandom-indexing</code>,{" "}
-                      <code>ensemble-crackfic-oneshot</code>,{" "}
-                      <code>ensemble-original-worldbuilding</code>,{" "}
-                      <code>ensemble-mature-gore</code>,{" "}
-                      <code>ensemble-mature-relationships</code>,{" "}
-                      <code>ensemble-shipping-guidelines</code>,{" "}
-                      <code>ensemble-localization</code>, <code>ensemble-rtl-cjk</code>,{" "}
-                      <code>ensemble-gender-orientations</code>,{" "}
-                      <code>ensemble-reader-evaluation</code>), updates the legacy manual, and exposes{" "}
-                      <code>ensemble://guide/*</code> resources. One-click Antigravity plugin packaging is marked Coming Soon.
+                      In any MCP client that supports stdio, set the command to the path of the
+                      Ensemble executable and add <code>--mcp-bridge</code> as its argument.
+                      Install MCP Client Config also installs the bundled writing skills locally.
                     </p>
                   </div>
                 </div>
@@ -1187,7 +1185,7 @@ export function SettingsScreen({
                       Plugins & Security Sandbox
                     </h2>
                     <p className="settings-card__subtitle">
-                      Ensemble executes .er plugins inside a memory-capped, #![forbid(unsafe_code)] AST interpreter with explicit HTTPS domain quarantine.
+                      Each .er plugin needs permission to contact a host. HTTPS is the default for remote requests.
                     </p>
                   </div>
                 </div>
@@ -1196,10 +1194,13 @@ export function SettingsScreen({
                   <Icon name="shield" size={18} className="settings-security-well__icon" />
                   <div className="settings-security-well__body">
                     <div className="settings-security-well__title">
-                      Zero native code execution, 64 MB per-plugin memory cap
+                      Check local services before granting access
                     </div>
                     <p className="settings-security-well__desc">
-                      Plugins cannot access arbitrary filesystem paths or undeclared hosts. Outbound network calls outside a plugin's allowlist are quarantined automatically.
+                      Approving localhost or 127.0.0.1 lets a plugin use HTTP on any port of that host. A local
+                      program can act as a proxy and forward your writing elsewhere. Check which
+                      program listens on the port. If you distrust either the program or the plugin,
+                      leave network access off.
                     </p>
                   </div>
                 </div>

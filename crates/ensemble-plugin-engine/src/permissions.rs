@@ -52,6 +52,9 @@ impl PluginPermissions {
         if let Some(&allowed) = self.allowed_domains.get(&clean_host) {
             return allowed;
         }
+        if matches!(clean_host.as_str(), "localhost" | "127.0.0.1") {
+            return false;
+        }
         // Check wildcard domain entries like "*.example.com" or "*"
         for (pattern, &allowed) in &self.allowed_domains {
             if !allowed {
@@ -333,9 +336,11 @@ pub fn analyze_url_security(raw_url: &str) -> UrlSecurityAnalysis {
             "Deceptive IDN Punycode Homograph Link Detected! Host '{}' (Link Character-ID View: {}) uses Punycode ('xn--') internationalized domain encoding. This is not allowed in Ensemble as it is an attempt to misguide users with lookalike characters.",
             parsed_host, character_id_representation
         ))
-    } else if is_valid_url && !is_https {
+    } else if is_valid_url && !is_https
+        && !(scheme == "http" && ensemble_core::is_exact_loopback_url(trimmed, &parsed_host))
+    {
         Some(format!(
-            "Non-HTTPS communication attempted via '{}://' ('{}'). All plugin communications must strictly use HTTPS. Attempts to degrade communication protections are prohibited.",
+            "Non-HTTPS communication attempted via '{}://' ('{}'). Only approved localhost and 127.0.0.1 requests may use HTTP by default.",
             scheme, character_id_representation
         ))
     } else {
@@ -376,6 +381,22 @@ pub struct PluginScanReport {
     pub detected_urls: Vec<String>,
     pub detected_domains: Vec<String>,
     pub url_security_findings: Vec<UrlSecurityAnalysis>,
+}
+
+pub const LOCAL_SERVICE_WARNING: &str = "Check which program listens on the local port. It could act as a proxy and forward your writing elsewhere. Leave access off unless you trust both the plugin and that program.";
+
+impl PluginScanReport {
+    pub fn has_local_host(&self) -> bool {
+        self.detected_domains.iter().any(|h| matches!(h.as_str(), "localhost" | "127.0.0.1"))
+    }
+}
+
+fn analyze_browser_url(raw: &str) -> UrlSecurityAnalysis {
+    let mut analysis = analyze_url_security(raw);
+    if analysis.scheme == "http" && analysis.violation_summary.is_none() {
+        analysis.violation_summary = Some("The plugin browser requires HTTPS by default, including for local pages.".into());
+    }
+    analysis
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -815,8 +836,10 @@ impl PluginScanner {
                 }
             }
         }
+        let mut browser_urls = std::collections::HashSet::new();
         for caps in BROWSER_CALL_RE.captures_iter(source_code) {
             if let Some(m) = caps.get(1) {
+                browser_urls.insert(m.as_str().trim());
                 let target = m.as_str().trim().to_string();
                 if !target.is_empty() && !candidate_urls.contains(&target) {
                     candidate_urls.push(target);
@@ -828,7 +851,11 @@ impl PluginScanner {
             if !report.detected_urls.contains(&url_str) {
                 report.detected_urls.push(url_str.clone());
             }
-            let analysis = analyze_url_security(&url_str);
+            let analysis = if browser_urls.contains(url_str.as_str()) {
+                analyze_browser_url(&url_str)
+            } else {
+                analyze_url_security(&url_str)
+            };
             if !analysis.raw_host.is_empty() && !analysis.has_homograph_or_non_ascii {
                 let host_lower = analysis.raw_host.to_lowercase();
                 if !report.detected_domains.contains(&host_lower) {
@@ -917,7 +944,7 @@ impl PluginScanner {
         for url_str in &ctx.browser_literal_urls {
             if !scan_report.detected_urls.contains(url_str) {
                 scan_report.detected_urls.push(url_str.clone());
-                let analysis = analyze_url_security(url_str);
+                let analysis = analyze_browser_url(url_str);
                 if !analysis.raw_host.is_empty() && !analysis.has_homograph_or_non_ascii {
                     let host_lower = analysis.raw_host.to_lowercase();
                     if !scan_report.detected_domains.contains(&host_lower) {
@@ -936,6 +963,9 @@ impl PluginScanner {
         let requests_outbound_http = ctx.uses_http_get || ctx.uses_http_post;
 
         let mut risk_reasons = Vec::new();
+        if scan_report.has_local_host() {
+            risk_reasons.push(LOCAL_SERVICE_WARNING.to_string());
+        }
         if !syntax_valid {
             risk_reasons.push("Script has syntax errors and cannot be loaded safely.".to_string());
         }
@@ -964,7 +994,7 @@ impl PluginScanner {
         }
         if ctx.uses_dynamic_urls {
             risk_reasons.push(
-                "Builds request URLs at runtime; only explicitly allowed HTTPS domains can be contacted."
+                "Builds URLs at runtime. Each destination still needs permission."
                     .to_string(),
             );
         }

@@ -72,8 +72,11 @@ where
 pub fn run() {
     let args = CliArgs::parse();
 
-    init_debug_system();
-    log::info!("Starting Ensemble v1.3.0 (Tauri v2)");
+    // A prompt from another process must not truncate the studio's active debug log.
+    if !matches!(args.command, Some(cli_plugins::CliCommand::Llama { .. })) {
+        init_debug_system();
+        log::info!("Starting Ensemble v1.3.0 (Tauri v2)");
+    }
 
     if let Some(cmd) = args.command {
         let exit_code = cli_plugins::run_cli_command(cmd);
@@ -318,6 +321,7 @@ pub fn run() {
             commands::mcp::set_mcp_enabled,
             commands::mcp::acknowledge_mcp_warning,
             commands::mcp::test_mcp_connection,
+            commands::mcp::ask_llama,
             commands::mcp::resolve_mcp_approval,
             commands::mcp::revoke_mcp_grants,
             commands::mcp::rotate_mcp_token,
