@@ -46,6 +46,9 @@ import type {
   PluginOverlayDescriptorDto,
   PluginPermissionsDto,
   PluginSecurityReviewDto,
+  PluginVfsEntryDto,
+  PluginVfsListDto,
+  PluginVfsPickResultDto,
   PluginWindowDescriptorDto,
   ProjectMetadataDto,
   RemoteSkillInspectionDto,
@@ -282,6 +285,7 @@ const browserFallbackState: {
         allowEditorOverlays: true,
         allowLinterDiagnostics: true,
         allowBrowser: false,
+        allowExternalFiles: false,
         allowedDomains: {},
       },
       scopes: [
@@ -1142,6 +1146,8 @@ export const api = {
       usesLinterDiagnostics: false,
       usesBrowser: false,
       usesClipboardRead: false,
+      usesExternalFiles: false,
+      usesVfs: false,
       detectedDomains: ["quotes.example.org"],
       urlFindings: [
         {
@@ -1164,6 +1170,7 @@ export const api = {
         allowEditorOverlays: false,
         allowLinterDiagnostics: false,
         allowBrowser: false,
+        allowExternalFiles: false,
         allowedDomains: { "quotes.example.org": false },
       },
       currentPermissions: existing?.permissions ?? null,
@@ -1272,6 +1279,8 @@ export const api = {
       usesLinterDiagnostics: false,
       usesBrowser: false,
       usesClipboardRead: false,
+      usesExternalFiles: false,
+      usesVfs: false,
       detectedDomains: isNetSample ? ["archiveofourown.org"] : [],
       urlFindings: isNetSample
         ? [
@@ -1296,6 +1305,7 @@ export const api = {
         allowEditorOverlays: false,
         allowLinterDiagnostics: false,
         allowBrowser: false,
+        allowExternalFiles: false,
         allowedDomains: isNetSample ? { "archiveofourown.org": false } : {},
       },
       currentPermissions: existing?.permissions ?? null,
@@ -1368,6 +1378,8 @@ export const api = {
       usesLinterDiagnostics: plugin.permissions.allowLinterDiagnostics,
       usesBrowser: plugin.permissions.allowBrowser,
       usesClipboardRead: false,
+      usesExternalFiles: plugin.permissions.allowExternalFiles,
+      usesVfs: plugin.permissions.allowExternalFiles,
       detectedDomains: plugin.detectedDomains,
       urlFindings: plugin.detectedDomains.map((d) => ({
         rawUrl: `https://${d}`,
@@ -1439,6 +1451,7 @@ export const api = {
         allowEditorOverlays: true,
         allowLinterDiagnostics: true,
         allowBrowser: false,
+        allowExternalFiles: false,
         allowedDomains: Object.fromEntries(defaultDetected.map((d) => [d, false])),
       };
       const allowedDomains = resolvedPerms.allowNetwork
@@ -1651,6 +1664,67 @@ export const api = {
       browserFallbackState.pluginDiagnostics = [];
     }
     return structuredClone(browserFallbackState.pluginDiagnostics);
+  },
+
+  async pickPluginSandboxFiles(
+    pluginId: string,
+    options?: {
+      acceptExtensions?: string[];
+      destination?: "picked" | "project";
+      widgetId?: string;
+      callback?: string | null;
+      widgetValues?: Record<string, string>;
+    },
+  ): Promise<PluginVfsPickResultDto | null> {
+    if (isTauriRuntime()) {
+      return invoke("pick_plugin_sandbox_files", {
+        request: {
+          pluginId,
+          acceptExtensions: options?.acceptExtensions ?? null,
+          destination: options?.destination ?? null,
+          widgetId: options?.widgetId ?? null,
+          callback: options?.callback ?? null,
+          widgetValues: options?.widgetValues ?? null,
+        },
+      });
+    }
+    throw new Error("Sandboxed file picking is available inside the Ensemble desktop app.");
+  },
+
+  async listPluginVfsFiles(pluginId: string): Promise<PluginVfsListDto> {
+    if (isTauriRuntime()) {
+      return invoke("list_plugin_vfs_files", { pluginId });
+    }
+    const target = browserFallbackState.plugins.find((p) => p.id === pluginId);
+    return {
+      entries: [],
+      allowExternalFiles: Boolean(target?.permissions.allowExternalFiles),
+      hasActiveProject: browserFallbackState.workspace.hasProject,
+      totalDiskBytes: 0,
+      maxDiskBytes: 64 * 1024 * 1024,
+    };
+  },
+
+  async copyPluginVfsFile(
+    pluginId: string,
+    sourceVirtualPath: string,
+    destinationMount: "storage" | "project",
+  ): Promise<PluginVfsEntryDto> {
+    if (isTauriRuntime()) {
+      return invoke("copy_plugin_vfs_file", {
+        pluginId,
+        sourceVirtualPath,
+        destinationMount,
+      });
+    }
+    throw new Error("Sandboxed virtual file copy is available inside the Ensemble desktop app.");
+  },
+
+  async deletePluginVfsFile(pluginId: string, virtualPath: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke("delete_plugin_vfs_file", { pluginId, virtualPath });
+    }
+    return false;
   },
 
   async browserSessionStatus(sessionId: string): Promise<BrowserSessionStatusDto> {

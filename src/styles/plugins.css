@@ -3055,3 +3055,199 @@
   gap: 6px;
   flex-wrap: wrap;
 }
+
+.permissions-external-files-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-container);
+  cursor: pointer;
+}
+
+.permissions-external-files-check:focus-within {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.permissions-external-files-check input[type="checkbox"] {
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-accent-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.permissions-external-files-check__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.permissions-external-files-check__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.permissions-external-files-check__desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.plugin-vfs-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.plugin-vfs-picker-row__hint {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.plugin-vfs-path-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-container);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.plugin-vfs-drawer {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md, 10px);
+  background-color: var(--color-surface-container-low, var(--color-surface-container));
+  overflow: hidden;
+}
+
+.plugin-vfs-drawer__toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.plugin-vfs-drawer__toggle:hover {
+  background-color: var(--color-surface-container-high, var(--color-surface-container));
+}
+
+.plugin-vfs-drawer__toggle:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.plugin-vfs-drawer__toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plugin-vfs-drawer__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.plugin-vfs-drawer__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.plugin-vfs-drawer__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.plugin-vfs-drawer__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.plugin-vfs-drawer__hint,
+.plugin-vfs-drawer__empty {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.plugin-vfs-drawer__state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.plugin-vfs-drawer__state.is-error {
+  color: var(--color-accent-text);
+}
+
+.plugin-vfs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.plugin-vfs-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-base);
+}
+
+.plugin-vfs-row__info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.plugin-vfs-row__meta {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.plugin-vfs-row__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: wrap;
+}

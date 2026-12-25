@@ -199,6 +199,7 @@ export interface PluginPermissionsDto {
   allowEditorOverlays: boolean;
   allowLinterDiagnostics: boolean;
   allowBrowser: boolean;
+  allowExternalFiles: boolean;
   allowedDomains: Record<string, boolean>;
 }
 
@@ -293,6 +294,7 @@ export interface PluginCapabilityItemDto {
     | "allowEditorOverlays"
     | "allowLinterDiagnostics"
     | "allowBrowser"
+    | "allowExternalFiles"
     | null;
   apis: string[];
 }
@@ -329,6 +331,8 @@ export interface PluginSecurityReviewDto {
   usesLinterDiagnostics: boolean;
   usesBrowser: boolean;
   usesClipboardRead: boolean;
+  usesExternalFiles: boolean;
+  usesVfs: boolean;
   detectedDomains: string[];
   urlFindings: PluginUrlFindingDto[];
   recommendedPermissions: PluginPermissionsDto;
@@ -371,10 +375,34 @@ export interface SamplePluginCatalogItemDto {
 
 export interface PluginWidgetDescriptorDto {
   id: string;
-  kind: "label" | "input" | "textarea" | "button";
+  kind: "label" | "input" | "textarea" | "button" | "file_picker";
   text: string;
   value: string;
   callback: string | null;
+  accept?: string | null;
+}
+
+export interface PluginVfsEntryDto {
+  virtualPath: string;
+  mount: "picked" | "storage" | "project";
+  name: string;
+  sizeBytes: number;
+  mimeType: string;
+  sha256: string;
+  modifiedAt: string;
+}
+
+export interface PluginVfsListDto {
+  entries: PluginVfsEntryDto[];
+  allowExternalFiles: boolean;
+  hasActiveProject: boolean;
+  totalDiskBytes: number;
+  maxDiskBytes: number;
+}
+
+export interface PluginVfsPickResultDto {
+  entry: PluginVfsEntryDto;
+  execution: PluginExecutionResultDto | null;
 }
 
 export interface PluginWindowDescriptorDto {

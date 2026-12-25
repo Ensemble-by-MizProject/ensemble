@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -9,6 +10,8 @@ import {
 import { api } from "../../lib/tauri";
 import type {
   PluginExecutionResultDto,
+  PluginVfsEntryDto,
+  PluginVfsListDto,
   PluginWidgetDescriptorDto,
   PluginWindowDescriptorDto,
 } from "../../types/ipc";
@@ -69,11 +72,30 @@ function buildInitialValues(
 ): Record<string, string> {
   const next: Record<string, string> = {};
   for (const widget of widgets) {
-    if (widget.kind === "input" || widget.kind === "textarea") {
+    if (
+      widget.kind === "input" ||
+      widget.kind === "textarea" ||
+      widget.kind === "file_picker"
+    ) {
       next[widget.id] = widget.value ?? "";
     }
   }
   return next;
+}
+
+function formatVfsBytes(bytes: number): string {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function parseAcceptExtensions(accept?: string | null): string[] | undefined {
+  if (!accept) return undefined;
+  const exts = accept
+    .split(",")
+    .map((item) => item.trim().replace(/^\./, "").toLowerCase())
+    .filter((item) => /^[a-z0-9]{1,12}$/.test(item));
+  return exts.length > 0 ? exts : undefined;
 }
 
 function formatWidgetFallbackLabel(id: string): string {
@@ -126,8 +148,43 @@ function FloatingPluginCard({
   const [busyWidgetId, setBusyWidgetId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<FeedbackNotice | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
+  const [vfsOpen, setVfsOpen] = useState(false);
+  const [vfsLoading, setVfsLoading] = useState(false);
+  const [vfsError, setVfsError] = useState<string | null>(null);
+  const [vfsBusyPath, setVfsBusyPath] = useState<string | null>(null);
+  const [vfsState, setVfsState] = useState<PluginVfsListDto | null>(null);
 
   const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  const refreshVfs = useCallback(async () => {
+    setVfsLoading(true);
+    setVfsError(null);
+    try {
+      const data = await api.listPluginVfsFiles(pluginId);
+      setVfsState(data);
+    } catch (err) {
+      setVfsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setVfsLoading(false);
+    }
+  }, [pluginId]);
+
+  const hasFilePickerWidget = useMemo(
+    () => (effectiveWindow.widgets ?? []).some((w) => w.kind === "file_picker"),
+    [effectiveWindow.widgets],
+  );
+
+  useEffect(() => {
+    if (hasFilePickerWidget) {
+      setVfsOpen(true);
+    }
+  }, [hasFilePickerWidget]);
+
+  useEffect(() => {
+    if (vfsOpen || hasFilePickerWidget) {
+      void refreshVfs();
+    }
+  }, [vfsOpen, hasFilePickerWidget, refreshVfs]);
 
   useEffect(() => {
     setValues((prev) => ({
@@ -279,12 +336,165 @@ function FloatingPluginCard({
           onUpdateWindow(pluginId, result.openWindow);
         }
       }
+      if (vfsOpen || hasFilePickerWidget || result.workspaceModified) {
+        void refreshVfs();
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setFeedback({ tone: "danger", text: message });
       onNotify?.(message, "danger");
     } finally {
       setBusyWidgetId(null);
+    }
+  };
+
+  const applyExecutionPayload = (result: PluginExecutionResultDto) => {
+    onExecutionResult?.(result);
+    if (result.logs.length > 0) {
+      setLogs(result.logs);
+    }
+    if (result.quarantines.length > 0) {
+      const q = result.quarantines[0];
+      const msg = `${q.pluginName} quarantined: ${q.reason} (${q.targetUrl})`;
+      setFeedback({ tone: "danger", text: msg });
+      onNotify?.(msg, "danger");
+    } else if (result.errors.length > 0) {
+      const msg = result.errors.join(" ");
+      setFeedback({ tone: "danger", text: msg });
+      onNotify?.(msg, "danger");
+    } else if (result.toastMessage) {
+      setFeedback({ tone: "success", text: result.toastMessage });
+      onNotify?.(result.toastMessage, "success");
+    } else if (result.statusMessage) {
+      setFeedback({ tone: "info", text: result.statusMessage });
+      onNotify?.(result.statusMessage, "info");
+    }
+    if (result.openWindow) {
+      if (!result.openWindow.visible) {
+        if (!session.pinned) onClose(pluginId);
+      } else {
+        setValues((prev) => ({
+          ...prev,
+          ...buildInitialValues(result.openWindow?.widgets ?? []),
+        }));
+        onUpdateWindow(pluginId, result.openWindow);
+      }
+    }
+  };
+
+  const handlePickSandboxFile = async (
+    widget?: PluginWidgetDescriptorDto,
+    destination: "picked" | "project" = "picked",
+  ) => {
+    const busyKey = widget?.id ?? "__vfs_attach__";
+    if (busyWidgetId) return;
+    setBusyWidgetId(busyKey);
+    setFeedback(null);
+    setVfsError(null);
+    try {
+      const picked = await api.pickPluginSandboxFiles(pluginId, {
+        acceptExtensions: parseAcceptExtensions(widget?.accept),
+        destination,
+        widgetId: widget?.id,
+        callback: widget?.callback ?? null,
+        widgetValues: values,
+      });
+      if (!picked) {
+        return;
+      }
+      if (widget) {
+        setValues((prev) => ({ ...prev, [widget.id]: picked.entry.virtualPath }));
+      }
+      setVfsOpen(true);
+      if (picked.execution) {
+        applyExecutionPayload(picked.execution);
+      } else {
+        const msg = `Copied file into sandbox as ${picked.entry.virtualPath}. Real host folders remain hidden.`;
+        setFeedback({ tone: "success", text: msg });
+        onNotify?.(msg, "success");
+      }
+      await refreshVfs();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setVfsError(message);
+      setFeedback({ tone: "danger", text: message });
+      onNotify?.(message, "danger");
+    } finally {
+      setBusyWidgetId(null);
+    }
+  };
+
+  const handleCopyVfsEntry = async (
+    entry: PluginVfsEntryDto,
+    destination: "storage" | "project",
+  ) => {
+    setVfsBusyPath(entry.virtualPath);
+    setVfsError(null);
+    try {
+      const copied = await api.copyPluginVfsFile(
+        pluginId,
+        entry.virtualPath,
+        destination,
+      );
+      const msg =
+        destination === "project"
+          ? `Saved ${copied.virtualPath} inside the active project archive.`
+          : `Copied to persistent plugin storage at ${copied.virtualPath}.`;
+      setFeedback({ tone: "success", text: msg });
+      onNotify?.(msg, "success");
+      if (destination === "project") {
+        onExecutionResult?.({
+          workspaceModified: true,
+          statusMessage: null,
+          toastMessage: msg,
+          logs: [],
+          openWindow: null,
+          overlaysUpdated: false,
+          diagnosticsUpdated: false,
+          browserSessionOpened: null,
+          quarantines: [],
+          errors: [],
+        });
+      }
+      await refreshVfs();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setVfsError(message);
+      onNotify?.(message, "danger");
+    } finally {
+      setVfsBusyPath(null);
+    }
+  };
+
+  const handleDeleteVfsEntry = async (entry: PluginVfsEntryDto) => {
+    setVfsBusyPath(entry.virtualPath);
+    setVfsError(null);
+    try {
+      await api.deletePluginVfsFile(pluginId, entry.virtualPath);
+      const msg = `Removed ${entry.virtualPath} from plugin sandbox.`;
+      setFeedback({ tone: "info", text: msg });
+      onNotify?.(msg, "info");
+      if (entry.mount === "project") {
+        onExecutionResult?.({
+          workspaceModified: true,
+          statusMessage: null,
+          toastMessage: null,
+          logs: [],
+          openWindow: null,
+          overlaysUpdated: false,
+          diagnosticsUpdated: false,
+          browserSessionOpened: null,
+          quarantines: [],
+          errors: [],
+        });
+      }
+      await refreshVfs();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setVfsError(message);
+      onNotify?.(message, "danger");
+    } finally {
+      setVfsBusyPath(null);
     }
   };
 
@@ -461,6 +671,46 @@ function FloatingPluginCard({
                 );
               }
 
+              if (widget.kind === "file_picker") {
+                const attachedPath = values[widget.id] || widget.value || "";
+                const checkingSandbox = vfsLoading || !vfsState;
+                const externalAllowed = Boolean(vfsState?.allowExternalFiles);
+                return (
+                  <div key={widget.id} className="plugin-window-modal__field">
+                    <span className="plugin-window-modal__field-label">
+                      {widget.text || formatWidgetFallbackLabel(widget.id)}
+                    </span>
+                    <div className="plugin-vfs-picker-row">
+                      <Button
+                        type="button"
+                        variant="outlined"
+                        size="sm"
+                        icon="upload_file"
+                        disabled={busyWidgetId !== null || checkingSandbox || !externalAllowed}
+                        onClick={() => void handlePickSandboxFile(widget, "picked")}
+                      >
+                        {busyWidgetId === widget.id
+                          ? "Copying..."
+                          : checkingSandbox
+                            ? "Checking sandbox..."
+                            : "Choose File into Sandbox..."}
+                      </Button>
+                      {attachedPath ? (
+                        <code className="plugin-vfs-path-chip">{attachedPath}</code>
+                      ) : (
+                        <span className="plugin-vfs-picker-row__hint">
+                          {checkingSandbox
+                            ? "Checking sandbox permissions..."
+                            : externalAllowed
+                              ? "Host folder paths stay hidden."
+                              : "Enable external files in Plugins > Permissions."}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
               return null;
             })}
 
@@ -484,6 +734,153 @@ function FloatingPluginCard({
             )}
           </div>
         )}
+
+        <section className="plugin-vfs-drawer" aria-label="Sandboxed virtual files">
+          <button
+            type="button"
+            className="plugin-vfs-drawer__toggle"
+            aria-expanded={vfsOpen}
+            onClick={() => setVfsOpen((open) => !open)}
+          >
+            <span className="plugin-vfs-drawer__toggle-left">
+              <Icon name="folder_managed" size={15} />
+              <span>
+                Sandboxed Files (Pseudo-FS)
+                {vfsState ? ` (${vfsState.entries.length})` : ""}
+              </span>
+            </span>
+            <Icon name={vfsOpen ? "expand_less" : "expand_more"} size={16} />
+          </button>
+
+          {vfsOpen && (
+            <div className="plugin-vfs-drawer__body">
+              <div className="plugin-vfs-drawer__toolbar">
+                <span className="plugin-vfs-drawer__meta">
+                  <Icon name="shield_lock" size={13} />
+                  <span>
+                    Host folders hidden
+                    {vfsState
+                      ? ` · ${formatVfsBytes(vfsState.totalDiskBytes)} / ${formatVfsBytes(vfsState.maxDiskBytes)}`
+                      : ""}
+                  </span>
+                </span>
+                <div className="plugin-vfs-drawer__actions">
+                  <Button
+                    type="button"
+                    variant="text"
+                    size="sm"
+                    icon="refresh"
+                    disabled={vfsLoading}
+                    onClick={() => void refreshVfs()}
+                  >
+                    Refresh
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outlined"
+                    size="sm"
+                    icon="upload_file"
+                    disabled={
+                      busyWidgetId !== null || !(vfsState?.allowExternalFiles ?? false)
+                    }
+                    title={
+                      vfsState?.allowExternalFiles
+                        ? "Copy a file from your computer into /picked/"
+                        : "Enable 'Allow grabbing files outside Ensemble's boundary' in Plugins > Permissions first"
+                    }
+                    onClick={() => void handlePickSandboxFile(undefined, "picked")}
+                  >
+                    Attach File
+                  </Button>
+                </div>
+              </div>
+
+              {vfsState && !vfsState.allowExternalFiles && (
+                <p className="plugin-vfs-drawer__hint" role="note">
+                  External file picking is off by default. Enable{" "}
+                  <strong>Allow grabbing files outside Ensemble&apos;s boundary</strong> in{" "}
+                  Plugins &gt; Permissions to attach files into <code>/picked/</code>.
+                </p>
+              )}
+
+              {vfsLoading ? (
+                <div className="plugin-vfs-drawer__state" role="status">
+                  <M3LoadingIndicator size="compact" contained={false} label="Loading files..." />
+                  <span>Reading isolated virtual mounts...</span>
+                </div>
+              ) : vfsError ? (
+                <div className="plugin-vfs-drawer__state is-error" role="alert">
+                  <Icon name="error" size={15} />
+                  <span>{vfsError}</span>
+                  <Button
+                    type="button"
+                    variant="text"
+                    size="sm"
+                    onClick={() => void refreshVfs()}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : !vfsState || vfsState.entries.length === 0 ? (
+                <p className="plugin-vfs-drawer__empty">
+                  No files in this plugin&apos;s pseudo-FS yet. Files you attach appear under{" "}
+                  <code>/picked/</code>, plugin data under <code>/storage/</code>, and project
+                  assets under <code>/project/</code>.
+                </p>
+              ) : (
+                <ul className="plugin-vfs-list">
+                  {vfsState.entries.map((entry) => {
+                    const rowBusy = vfsBusyPath === entry.virtualPath;
+                    return (
+                      <li key={entry.virtualPath} className="plugin-vfs-row">
+                        <div className="plugin-vfs-row__info">
+                          <code className="plugin-vfs-path-chip">{entry.virtualPath}</code>
+                          <span className="plugin-vfs-row__meta">
+                            {formatVfsBytes(entry.sizeBytes)} · {entry.mimeType}
+                          </span>
+                        </div>
+                        <div className="plugin-vfs-row__actions">
+                          {entry.mount === "picked" && (
+                            <Button
+                              type="button"
+                              variant="text"
+                              size="sm"
+                              disabled={rowBusy}
+                              onClick={() => void handleCopyVfsEntry(entry, "storage")}
+                            >
+                              Save Local
+                            </Button>
+                          )}
+                          {entry.mount !== "project" && vfsState.hasActiveProject && (
+                            <Button
+                              type="button"
+                              variant="text"
+                              size="sm"
+                              disabled={rowBusy}
+                              onClick={() => void handleCopyVfsEntry(entry, "project")}
+                            >
+                              Save to Project
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="text"
+                            size="sm"
+                            disabled={rowBusy}
+                            aria-label={`Remove ${entry.virtualPath}`}
+                            onClick={() => void handleDeleteVfsEntry(entry)}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
 
         {logs.length > 0 && (
           <div className="plugin-window-modal__logs">

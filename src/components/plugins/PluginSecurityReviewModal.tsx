@@ -55,6 +55,7 @@ function getInitialPermissions(
     allowEditorOverlays: base.allowEditorOverlays,
     allowLinterDiagnostics: base.allowLinterDiagnostics,
     allowBrowser: mode === "edit" ? base.allowBrowser : false,
+    allowExternalFiles: mode === "edit" ? Boolean(base.allowExternalFiles) : false,
     allowedDomains: domainMap,
   };
 }
@@ -87,6 +88,7 @@ export function PluginSecurityReviewModal({
   onConfirm,
 }: PluginSecurityReviewModalProps) {
   const trustCheckId = useId();
+  const externalFilesCheckId = useId();
   const verifyHashInputId = useId();
   const [draftPermissions, setDraftPermissions] = useState<PluginPermissionsDto>({
     allowEditorRead: false,
@@ -97,6 +99,7 @@ export function PluginSecurityReviewModal({
     allowEditorOverlays: false,
     allowLinterDiagnostics: false,
     allowBrowser: false,
+    allowExternalFiles: false,
     allowedDomains: {},
   });
   const [trustConfirmed, setTrustConfirmed] = useState(false);
@@ -125,7 +128,8 @@ export function PluginSecurityReviewModal({
     (review?.sourceKind === "local" ||
       review?.riskLevel !== "standard" ||
       draftPermissions.allowNetwork ||
-      draftPermissions.allowBrowser);
+      draftPermissions.allowBrowser ||
+      draftPermissions.allowExternalFiles);
 
   const violatingUrlFindings =
     review?.urlFindings.filter((f) => Boolean(f.violationSummary)) ?? [];
@@ -603,6 +607,38 @@ export function PluginSecurityReviewModal({
                 </span>
               </div>
             )}
+          </section>
+
+          <section
+            className="security-review-section"
+            aria-label="External file boundary and pseudo-FS"
+          >
+            <h3 className="security-review-section__title">
+              File Boundary Access (Sandboxed Pseudo-FS)
+            </h3>
+            <label
+              className="security-review-confirm-check"
+              htmlFor={externalFilesCheckId}
+            >
+              <input
+                id={externalFilesCheckId}
+                type="checkbox"
+                checked={Boolean(draftPermissions.allowExternalFiles)}
+                onChange={(e) =>
+                  setDraftPermissions((prev) => ({
+                    ...prev,
+                    allowExternalFiles: e.target.checked,
+                  }))
+                }
+              />
+              <span>
+                Allow grabbing files outside Ensemble&apos;s boundary (Sandboxed Pseudo-FS).
+                Off by default. When enabled, you can pick files from your device to copy into
+                this plugin&apos;s isolated virtual folders (<code>/picked/</code>,{" "}
+                <code>/storage/</code>, or <code>/project/</code>). Real host folder paths are
+                never exposed to the plugin.
+              </span>
+            </label>
           </section>
 
           <section className="security-review-section" aria-label="Domains and external access">

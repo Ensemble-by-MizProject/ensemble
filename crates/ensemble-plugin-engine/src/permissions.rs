@@ -19,6 +19,8 @@ pub struct PluginPermissions {
     pub allow_linter_diagnostics: bool,
     #[serde(default)]
     pub allow_browser: bool,
+    #[serde(default)]
+    pub allow_external_files: bool,
     /// Per-domain allow/deny map (domain -> true if allowed, false if denied)
     pub allowed_domains: BTreeMap<String, bool>,
 }
@@ -34,6 +36,7 @@ impl Default for PluginPermissions {
             allow_editor_overlays: false,
             allow_linter_diagnostics: false,
             allow_browser: false,
+            allow_external_files: false,
             allowed_domains: BTreeMap::new(),
         }
     }
@@ -378,6 +381,10 @@ pub struct PluginScanReport {
     pub uses_browser: bool,
     #[serde(default)]
     pub uses_clipboard_read: bool,
+    #[serde(default)]
+    pub uses_external_files: bool,
+    #[serde(default)]
+    pub uses_vfs: bool,
     pub detected_urls: Vec<String>,
     pub detected_domains: Vec<String>,
     pub url_security_findings: Vec<UrlSecurityAnalysis>,
@@ -423,6 +430,10 @@ pub struct PluginStaticSecurityAudit {
     pub uses_browser: bool,
     #[serde(default)]
     pub uses_clipboard_read: bool,
+    #[serde(default)]
+    pub uses_external_files: bool,
+    #[serde(default)]
+    pub uses_vfs: bool,
     pub runs_on_chapter_change: bool,
     pub runs_top_level_code: bool,
     pub toolbar_hooks: Vec<String>,
@@ -445,6 +456,8 @@ struct AuditWalkContext {
     uses_linter_diagnostics: bool,
     uses_browser: bool,
     uses_clipboard_read: bool,
+    uses_external_files: bool,
+    uses_vfs: bool,
     uses_http_get: bool,
     uses_http_post: bool,
     uses_http_inspect: bool,
@@ -592,6 +605,7 @@ fn walk_ast_for_audit(node: &AstNode, ctx: &mut AuditWalkContext) {
                             | "linter"
                             | "browser"
                             | "clipboard"
+                            | "files"
                     ) {
                         ctx.detected_apis.insert(format!("{}.{}", ns, member));
                     }
@@ -660,12 +674,34 @@ fn walk_ast_for_audit(node: &AstNode, ctx: &mut AuditWalkContext) {
                             }
                         }
                         "storage" => ctx.uses_storage = true,
+                        "files" => {
+                            ctx.uses_vfs = true;
+                            if let Some(AstNode::StringExpr { value, .. }) = arguments.first() {
+                                if value.trim().starts_with("/picked") {
+                                    ctx.uses_external_files = true;
+                                }
+                            }
+                            if let Some(AstNode::StringExpr { value, .. }) = arguments.get(1) {
+                                if value.trim().starts_with("/picked") {
+                                    ctx.uses_external_files = true;
+                                }
+                            }
+                            if member == "list"
+                                && arguments.is_empty()
+                                && ctx.uses_external_files
+                            {
+                                ctx.uses_external_files = true;
+                            }
+                        }
                         "ui" => {
                             ctx.uses_ui = true;
                             if member == "register_context_menu" {
                                 if let Some(AstNode::StringExpr { value, .. }) = arguments.first() {
                                     push_unique_hook(&mut ctx.context_menu_hooks, value.clone());
                                 }
+                            } else if member == "add_file_picker" {
+                                ctx.uses_external_files = true;
+                                ctx.uses_vfs = true;
                             }
                         }
                         "plugins" => {
@@ -813,6 +849,15 @@ impl PluginScanner {
             report.uses_clipboard_read = true;
         }
 
+        // 3f. Sandboxed pseudo-FS and external file picker detection
+        if source_code.contains("files.") {
+            report.uses_vfs = true;
+        }
+        if source_code.contains("ui.add_file_picker") || source_code.contains("\"/picked") || source_code.contains("'/picked") {
+            report.uses_external_files = true;
+            report.uses_vfs = true;
+        }
+
         // 4. Network & URL / Domain detection
         if source_code.contains("http.") {
             report.uses_network = true;
@@ -938,6 +983,12 @@ impl PluginScanner {
         if ctx.uses_clipboard_read {
             scan_report.uses_clipboard_read = true;
         }
+        if ctx.uses_external_files {
+            scan_report.uses_external_files = true;
+        }
+        if ctx.uses_vfs {
+            scan_report.uses_vfs = true;
+        }
         if ctx.uses_http_get || ctx.uses_http_post {
             scan_report.uses_network = true;
         }
@@ -984,6 +1035,17 @@ impl PluginScanner {
         if scan_report.uses_browser {
             risk_reasons.push(
                 "Requests the sandboxed browser pane; browser access is off by default, HTTPS-only, and enforces no redirects."
+                    .to_string(),
+            );
+        }
+        if scan_report.uses_external_files {
+            risk_reasons.push(
+                "Requests user-picked files from outside Ensemble's boundary. Access is off by default; selected files are copied into an isolated virtual pseudo-FS (/picked/, /storage/, /project/) so host folder paths are never exposed."
+                    .to_string(),
+            );
+        } else if scan_report.uses_vfs {
+            risk_reasons.push(
+                "Uses the isolated virtual pseudo-FS (files.*) scoped strictly to virtual paths under /picked/, /storage/, and /project/."
                     .to_string(),
             );
         }
@@ -1040,12 +1102,14 @@ impl PluginScanner {
         let risk_level = if !syntax_valid
             || has_url_violation
             || (scan_report.uses_editor_read && ctx.uses_http_post)
+            || (scan_report.uses_external_files && ctx.uses_http_post)
             || (scan_report.uses_clipboard_read
                 && (requests_outbound_http || scan_report.uses_browser))
         {
             "alert".to_string()
         } else if requests_outbound_http
             || scan_report.uses_browser
+            || scan_report.uses_external_files
             || scan_report.uses_clipboard_read
             || scan_report.uses_editor_write
             || ctx.uses_multi_chapter_read
@@ -1075,6 +1139,7 @@ impl PluginScanner {
             allow_editor_overlays: scan_report.uses_editor_overlays,
             allow_linter_diagnostics: scan_report.uses_linter_diagnostics,
             allow_browser: false,
+            allow_external_files: false,
             allowed_domains,
         };
 
@@ -1082,6 +1147,8 @@ impl PluginScanner {
         let uses_linter_diagnostics = scan_report.uses_linter_diagnostics;
         let uses_browser = scan_report.uses_browser;
         let uses_clipboard_read = scan_report.uses_clipboard_read;
+        let uses_external_files = scan_report.uses_external_files;
+        let uses_vfs = scan_report.uses_vfs;
 
         PluginStaticSecurityAudit {
             sha256_hex,
@@ -1102,6 +1169,8 @@ impl PluginScanner {
             uses_linter_diagnostics,
             uses_browser,
             uses_clipboard_read,
+            uses_external_files,
+            uses_vfs,
             runs_on_chapter_change: ctx.runs_on_chapter_change,
             runs_top_level_code: ctx.runs_top_level_code,
             toolbar_hooks: ctx.toolbar_hooks,

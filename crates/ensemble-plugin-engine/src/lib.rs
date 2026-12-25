@@ -10,6 +10,7 @@ pub mod parser;
 pub mod permissions;
 pub mod sandbox;
 pub mod value;
+pub mod vfs;
 
 pub use behavioral::{
     run_plugin_behavioral_audit, PluginBehavioralAuditReport, PluginBehavioralCheckResult,
@@ -32,3 +33,8 @@ pub use sandbox::{
     PluginOverlayDescriptor, PluginPendingAction, PluginSandbox,
 };
 pub use value::ScriptValue;
+pub use vfs::{
+    guess_mime_type, parse_virtual_path, sanitize_vfs_filename, sha256_hex, PluginVfsEntry,
+    PluginVfsStore, VfsMount, MAX_VFS_BASE64_READ_BYTES, MAX_VFS_FILENAME_CHARS,
+    MAX_VFS_FILE_BYTES, MAX_VFS_FILE_COUNT, MAX_VFS_TEXT_READ_BYTES, MAX_VFS_TOTAL_BYTES,
+};

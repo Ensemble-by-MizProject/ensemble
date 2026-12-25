@@ -263,13 +263,15 @@ export function PluginsScreen({
     let diagnostics = 0;
     let browser = 0;
     let network = 0;
+    let externalFiles = 0;
     for (const plugin of plugins) {
       if (plugin.permissions.allowEditorOverlays) overlays += 1;
       if (plugin.permissions.allowLinterDiagnostics) diagnostics += 1;
       if (plugin.permissions.allowBrowser) browser += 1;
       if (plugin.permissions.allowNetwork) network += 1;
+      if (plugin.permissions.allowExternalFiles) externalFiles += 1;
     }
-    return { overlays, diagnostics, browser, network };
+    return { overlays, diagnostics, browser, network, externalFiles };
   }, [plugins]);
 
   const effectivePermissionPluginId = useMemo(() => {
@@ -294,6 +296,7 @@ export function PluginsScreen({
     if (plugin.permissions.allowLinterDiagnostics) count += 1;
     if (plugin.permissions.allowBrowser) count += 1;
     if (plugin.permissions.allowNetwork) count += 1;
+    if (plugin.permissions.allowExternalFiles) count += 1;
     return count;
   };
 
@@ -496,7 +499,11 @@ export function PluginsScreen({
 
   const handleQuickPermissionToggle = async (
     plugin: PluginInfoDto,
-    key: "allowEditorOverlays" | "allowLinterDiagnostics" | "allowBrowser",
+    key:
+      | "allowEditorOverlays"
+      | "allowLinterDiagnostics"
+      | "allowBrowser"
+      | "allowExternalFiles",
     checked: boolean,
   ) => {
     setBusyPluginId(plugin.id);
@@ -1213,6 +1220,12 @@ export function PluginsScreen({
                                     <span>In-App Browser (HTTPS, No-Redirect)</span>
                                   </span>
                                 )}
+                                {plugin.permissions.allowExternalFiles && (
+                                  <span className="plugin-scope-chip is-sandbox">
+                                    <Icon name="folder_managed" size={13} />
+                                    <span>Sandboxed Files (Pseudo-FS)</span>
+                                  </span>
+                                )}
                                 {plugin.scopes.map((scope) => (
                                   <span
                                     key={`${plugin.id}-inst-${scope.label}`}
@@ -1505,6 +1518,39 @@ export function PluginsScreen({
                                     )
                                   }
                                 />
+                                <label
+                                  className="permissions-external-files-check"
+                                  htmlFor={`ext-files-${selectedPermissionPlugin.id}`}
+                                >
+                                  <input
+                                    id={`ext-files-${selectedPermissionPlugin.id}`}
+                                    type="checkbox"
+                                    checked={Boolean(
+                                      selectedPermissionPlugin.permissions.allowExternalFiles,
+                                    )}
+                                    disabled={busyPluginId === selectedPermissionPlugin.id}
+                                    onChange={(e) =>
+                                      void handleQuickPermissionToggle(
+                                        selectedPermissionPlugin,
+                                        "allowExternalFiles",
+                                        e.target.checked,
+                                      )
+                                    }
+                                  />
+                                  <span className="permissions-external-files-check__copy">
+                                    <strong className="permissions-external-files-check__title">
+                                      Allow grabbing files outside Ensemble&apos;s boundary
+                                      (Sandboxed Pseudo-FS)
+                                    </strong>
+                                    <span className="permissions-external-files-check__desc">
+                                      Disabled by default. Lets you pick files from your computer
+                                      to copy into isolated virtual paths (
+                                      <code>/picked/</code>, <code>/storage/</code>, or{" "}
+                                      <code>/project/</code>). Plugins never see your real folder
+                                      paths.
+                                    </span>
+                                  </span>
+                                </label>
                               </div>
                             </div>
 
@@ -1630,6 +1676,12 @@ export function PluginsScreen({
                           {permissionCounts.network}
                         </span>
                         <span className="security-summary-stat__label">Network</span>
+                      </div>
+                      <div className="security-summary-stat">
+                        <span className="security-summary-stat__value">
+                          {permissionCounts.externalFiles}
+                        </span>
+                        <span className="security-summary-stat__label">Pseudo-FS</span>
                       </div>
                     </div>
                     <div>

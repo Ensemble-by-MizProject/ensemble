@@ -565,6 +565,29 @@ impl ProjectSerializer {
 
             let _ = project.lore.deserialize_from_archive(&entries);
 
+            project.plugin_assets.clear();
+            let mut plugin_assets_total = 0usize;
+            for (k, v) in &entries {
+                if let Some(rest) = k.strip_prefix("plugin-assets/") {
+                    let mut parts = rest.split('/');
+                    if let (Some(pid), Some(filename), None) =
+                        (parts.next(), parts.next(), parts.next())
+                    {
+                        if let Ok(validated_key) =
+                            Ao3Project::validate_plugin_asset_rel_path(pid, filename)
+                        {
+                            if v.len() <= Ao3Project::MAX_PLUGIN_ASSET_FILE_BYTES
+                                && plugin_assets_total.saturating_add(v.len())
+                                    <= Ao3Project::MAX_PLUGIN_ASSETS_TOTAL_BYTES
+                            {
+                                plugin_assets_total += v.len();
+                                project.plugin_assets.insert(validated_key, v.clone());
+                            }
+                        }
+                    }
+                }
+            }
+
             let mut has_non_zero = false;
             let mut seen_orders = HashSet::new();
             let mut has_duplicate_orders = false;
@@ -961,6 +984,22 @@ impl ProjectSerializer {
 
         // 5. lore/*
         project.lore.serialize_to_archive(&mut file_entries);
+
+        // 5b. plugin-assets/<plugin_id>/<filename>
+        for (key, bytes) in &project.plugin_assets {
+            if let Some(rest) = key.strip_prefix("plugin-assets/") {
+                let mut parts = rest.split('/');
+                if let (Some(pid), Some(filename), None) =
+                    (parts.next(), parts.next(), parts.next())
+                {
+                    if let Ok(validated_key) =
+                        Ao3Project::validate_plugin_asset_rel_path(pid, filename)
+                    {
+                        file_entries.insert(validated_key, bytes.clone());
+                    }
+                }
+            }
+        }
 
         // 6. Compress using requested container format and codec
         match options.format {

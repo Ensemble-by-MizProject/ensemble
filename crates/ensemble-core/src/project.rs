@@ -36,6 +36,7 @@ pub struct Ao3Project {
     pub work_skin_css: String,
     pub agentic_data: AgenticData,
     pub lore: LoreManager,
+    pub plugin_assets: BTreeMap<String, Vec<u8>>,
     pub chapters: Vec<Chapter>,
     pub active_chapter_index: usize,
     pub dirty: bool,
@@ -72,6 +73,7 @@ impl Ao3Project {
             work_skin_css: DEFAULT_WORK_SKIN_CSS.to_string(),
             agentic_data: AgenticData::new(),
             lore: LoreManager::new(),
+            plugin_assets: BTreeMap::new(),
             chapters: Vec::new(),
             active_chapter_index: 0,
             dirty: false,
@@ -108,6 +110,7 @@ impl Ao3Project {
         self.agentic_data.clear();
         self.lore.clear();
         self.lore.ensure_defaults();
+        self.plugin_assets.clear();
         self.work_skin_css = DEFAULT_WORK_SKIN_CSS.to_string();
 
         let mut ch = Chapter::new("Chapter 1", 0);
@@ -140,6 +143,92 @@ impl Ao3Project {
         if !tag.is_empty() && !self.tags.iter().any(|t| t == tag) {
             self.tags.push(tag.to_string());
         }
+    }
+
+    pub const MAX_PLUGIN_ASSET_FILE_BYTES: usize = 16 * 1024 * 1024;
+    pub const MAX_PLUGIN_ASSETS_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+    pub const MAX_PLUGIN_ASSET_FILENAME_CHARS: usize = 96;
+
+    pub fn validate_plugin_asset_rel_path(plugin_id: &str, filename: &str) -> Result<String, String> {
+        let pid = plugin_id.trim();
+        if pid.is_empty()
+            || pid.len() > 64
+            || pid.starts_with('.')
+            || !pid
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(format!("Invalid plugin id for project asset: '{}'", plugin_id));
+        }
+
+        let name = filename.trim();
+        if name.is_empty()
+            || name.len() > Self::MAX_PLUGIN_ASSET_FILENAME_CHARS
+            || name.starts_with('.')
+            || name == "."
+            || name == ".."
+            || name.contains("..")
+            || name.contains('/')
+            || name.contains('\\')
+            || name.contains('\0')
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        {
+            return Err(format!("Invalid filename for project plugin asset: '{}'", filename));
+        }
+
+        Ok(format!("plugin-assets/{}/{}", pid, name))
+    }
+
+    pub fn put_plugin_asset(
+        &mut self,
+        plugin_id: &str,
+        filename: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, String> {
+        let key = Self::validate_plugin_asset_rel_path(plugin_id, filename)?;
+        if bytes.len() > Self::MAX_PLUGIN_ASSET_FILE_BYTES {
+            return Err(format!(
+                "Plugin asset '{}' exceeds per-file limit ({} bytes)",
+                filename,
+                Self::MAX_PLUGIN_ASSET_FILE_BYTES
+            ));
+        }
+        let existing_len = self.plugin_assets.get(&key).map(Vec::len).unwrap_or(0);
+        let current_total: usize = self.plugin_assets.values().map(Vec::len).sum();
+        let next_total = current_total
+            .saturating_sub(existing_len)
+            .checked_add(bytes.len())
+            .ok_or_else(|| "Plugin asset size overflow".to_string())?;
+        if next_total > Self::MAX_PLUGIN_ASSETS_TOTAL_BYTES {
+            return Err(format!(
+                "Project plugin assets exceed total quota ({} bytes)",
+                Self::MAX_PLUGIN_ASSETS_TOTAL_BYTES
+            ));
+        }
+        self.plugin_assets.insert(key.clone(), bytes);
+        Ok(key)
+    }
+
+    pub fn remove_plugin_asset(&mut self, plugin_id: &str, filename: &str) -> bool {
+        let Ok(key) = Self::validate_plugin_asset_rel_path(plugin_id, filename) else {
+            return false;
+        };
+        self.plugin_assets.remove(&key).is_some()
+    }
+
+    pub fn plugin_assets_for(&self, plugin_id: &str) -> BTreeMap<String, Vec<u8>> {
+        let prefix = format!("plugin-assets/{}/", plugin_id.trim());
+        let mut out = BTreeMap::new();
+        for (key, bytes) in &self.plugin_assets {
+            if let Some(name) = key.strip_prefix(&prefix) {
+                if !name.contains('/') {
+                    out.insert(name.to_string(), bytes.clone());
+                }
+            }
+        }
+        out
     }
 
     pub fn active_chapter(&self) -> Option<&Chapter> {

@@ -3,6 +3,11 @@ use crate::guard::ScriptTrap;
 use crate::logger::PluginLogger;
 use crate::permissions::PluginPermissions;
 use crate::value::ScriptValue;
+use crate::vfs::{
+    parse_virtual_path, sanitize_vfs_filename, PluginVfsEntry, PluginVfsStore, VfsMount,
+    MAX_VFS_BASE64_READ_BYTES, MAX_VFS_FILE_BYTES, MAX_VFS_TEXT_READ_BYTES,
+};
+use base64::Engine as _;
 use ensemble_core::paths::AppPaths;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -38,6 +43,7 @@ pub struct PluginHostContext {
     pub chapters: Vec<ChapterSummary>,
     pub ui_widget_values: BTreeMap<String, String>,
     pub user_provided_clipboard: Option<String>,
+    pub project_plugin_assets: BTreeMap<String, Vec<u8>>,
     pub allow_insecure_http_requests: bool,
     pub allow_insecure_http_browser: bool,
 }
@@ -91,6 +97,7 @@ pub enum PluginActionType {
     UiCloseWindow,
     UiClearWindow,
     UiShowMessageBox,
+    UiAddFilePicker,
     EditorAddOverlay,
     EditorRemoveOverlay,
     EditorClearOverlays,
@@ -98,6 +105,8 @@ pub enum PluginActionType {
     LinterClearDiagnostics,
     BrowserOpenUrl,
     BrowserClose,
+    VfsSaveToProject,
+    VfsDeleteProjectAsset,
 }
 
 #[derive(Debug, Clone)]
@@ -561,6 +570,9 @@ impl PluginSandbox {
 
             // 9. `clipboard` namespace (always null unless user explicitly supplied text)
             e.define("clipboard", self.build_clipboard_namespace());
+
+            // 10. `files` namespace (isolated virtual pseudo-FS: /picked, /storage, /project)
+            e.define("files", self.build_files_namespace());
         }
         env
     }
@@ -1454,6 +1466,66 @@ impl PluginSandbox {
             ),
         );
 
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "add_file_picker".to_string(),
+            ScriptValue::from_native(
+                "ui.add_file_picker",
+                Arc::new(move |args, _guard| {
+                    let mut lock = inner.lock();
+                    if !lock.permissions.allow_ui {
+                        return Err(ScriptTrap::new(
+                            "PermissionError: UI access is disabled for this plugin",
+                            0,
+                        ));
+                    }
+                    if args.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "TypeError: ui.add_file_picker(widget_id, [label], [accept_csv], [callback_func_name]) requires at least 1 argument",
+                            0,
+                        ));
+                    }
+                    let wid = sanitize_plain_text(&args[0].as_string(), 64);
+                    if wid.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "ValueError: ui.add_file_picker requires a non-empty widget_id",
+                            0,
+                        ));
+                    }
+                    let label = if args.len() >= 2 {
+                        sanitize_plain_text(&args[1].as_string(), MAX_DESCRIPTOR_TEXT_CHARS)
+                    } else {
+                        "Attach file into sandbox".to_string()
+                    };
+                    let accept = if args.len() >= 3 {
+                        sanitize_plain_text(&args[2].as_string(), 128)
+                    } else {
+                        String::new()
+                    };
+                    let callback = if args.len() >= 4 {
+                        sanitize_plain_text(&args[3].as_string(), 128)
+                    } else {
+                        String::new()
+                    };
+                    let meta = serde_json::json!({
+                        "accept": accept,
+                        "callback": callback,
+                    })
+                    .to_string();
+                    let pid = lock.plugin_id.clone();
+                    lock.pending_actions.push(PluginPendingAction {
+                        action_type: PluginActionType::UiAddFilePicker,
+                        source_plugin_id: pid,
+                        payload: wid,
+                        secondary_payload: label,
+                        tertiary_payload: meta,
+                        ..Default::default()
+                    });
+                    Ok(ScriptValue::None)
+                }),
+            ),
+        );
+
         ScriptValue::from_dict(ns)
     }
 
@@ -1543,6 +1615,66 @@ impl PluginSandbox {
                         true,
                         &format!("{} -> {}", label, func_name),
                     );
+                    Ok(ScriptValue::None)
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "add_file_picker".to_string(),
+            ScriptValue::from_native(
+                "ui.add_file_picker",
+                Arc::new(move |args, _guard| {
+                    let mut lock = inner.lock();
+                    if !lock.permissions.allow_ui {
+                        return Err(ScriptTrap::new(
+                            "PermissionError: UI access is disabled for this plugin",
+                            0,
+                        ));
+                    }
+                    if args.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "TypeError: ui.add_file_picker(widget_id, [label], [accept_csv], [callback_func_name]) requires at least 1 argument",
+                            0,
+                        ));
+                    }
+                    let wid = sanitize_plain_text(&args[0].as_string(), 64);
+                    if wid.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "ValueError: ui.add_file_picker requires a non-empty widget_id",
+                            0,
+                        ));
+                    }
+                    let label = if args.len() >= 2 {
+                        sanitize_plain_text(&args[1].as_string(), MAX_DESCRIPTOR_TEXT_CHARS)
+                    } else {
+                        "Attach file into sandbox".to_string()
+                    };
+                    let accept = if args.len() >= 3 {
+                        sanitize_plain_text(&args[2].as_string(), 128)
+                    } else {
+                        String::new()
+                    };
+                    let callback = if args.len() >= 4 {
+                        sanitize_plain_text(&args[3].as_string(), 128)
+                    } else {
+                        String::new()
+                    };
+                    let meta = serde_json::json!({
+                        "accept": accept,
+                        "callback": callback,
+                    })
+                    .to_string();
+                    let pid = lock.plugin_id.clone();
+                    lock.pending_actions.push(PluginPendingAction {
+                        action_type: PluginActionType::UiAddFilePicker,
+                        source_plugin_id: pid,
+                        payload: wid,
+                        secondary_payload: label,
+                        tertiary_payload: meta,
+                        ..Default::default()
+                    });
                     Ok(ScriptValue::None)
                 }),
             ),
@@ -1982,6 +2114,66 @@ impl PluginSandbox {
                         true,
                         &format!("{} -> {}", label, func_name),
                     );
+                    Ok(ScriptValue::None)
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "add_file_picker".to_string(),
+            ScriptValue::from_native(
+                "ui.add_file_picker",
+                Arc::new(move |args, _guard| {
+                    let mut lock = inner.lock();
+                    if !lock.permissions.allow_ui {
+                        return Err(ScriptTrap::new(
+                            "PermissionError: UI access is disabled for this plugin",
+                            0,
+                        ));
+                    }
+                    if args.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "TypeError: ui.add_file_picker(widget_id, [label], [accept_csv], [callback_func_name]) requires at least 1 argument",
+                            0,
+                        ));
+                    }
+                    let wid = sanitize_plain_text(&args[0].as_string(), 64);
+                    if wid.is_empty() {
+                        return Err(ScriptTrap::new(
+                            "ValueError: ui.add_file_picker requires a non-empty widget_id",
+                            0,
+                        ));
+                    }
+                    let label = if args.len() >= 2 {
+                        sanitize_plain_text(&args[1].as_string(), MAX_DESCRIPTOR_TEXT_CHARS)
+                    } else {
+                        "Attach file into sandbox".to_string()
+                    };
+                    let accept = if args.len() >= 3 {
+                        sanitize_plain_text(&args[2].as_string(), 128)
+                    } else {
+                        String::new()
+                    };
+                    let callback = if args.len() >= 4 {
+                        sanitize_plain_text(&args[3].as_string(), 128)
+                    } else {
+                        String::new()
+                    };
+                    let meta = serde_json::json!({
+                        "accept": accept,
+                        "callback": callback,
+                    })
+                    .to_string();
+                    let pid = lock.plugin_id.clone();
+                    lock.pending_actions.push(PluginPendingAction {
+                        action_type: PluginActionType::UiAddFilePicker,
+                        source_plugin_id: pid,
+                        payload: wid,
+                        secondary_payload: label,
+                        tertiary_payload: meta,
+                        ..Default::default()
+                    });
                     Ok(ScriptValue::None)
                 }),
             ),
@@ -2865,6 +3057,535 @@ impl PluginSandbox {
         ScriptValue::from_dict(ns)
     }
 
+    fn entry_to_script_dict(entry: &PluginVfsEntry) -> ScriptValue {
+        let mut map = BTreeMap::new();
+        map.insert(
+            "virtual_path".to_string(),
+            ScriptValue::from_string(entry.virtual_path.clone()),
+        );
+        map.insert(
+            "mount".to_string(),
+            ScriptValue::from_string(entry.mount.as_str().to_string()),
+        );
+        map.insert("name".to_string(), ScriptValue::from_string(entry.name.clone()));
+        map.insert(
+            "size_bytes".to_string(),
+            ScriptValue::from_number(entry.size_bytes as f64),
+        );
+        map.insert(
+            "mime_type".to_string(),
+            ScriptValue::from_string(entry.mime_type.clone()),
+        );
+        map.insert(
+            "sha256".to_string(),
+            ScriptValue::from_string(entry.sha256.clone()),
+        );
+        map.insert(
+            "modified_at".to_string(),
+            ScriptValue::from_string(entry.modified_at.clone()),
+        );
+        ScriptValue::from_dict(map)
+    }
+
+    fn check_vfs_mount_read(lock: &SandboxInner, mount: VfsMount) -> Result<(), ScriptTrap> {
+        match mount {
+            VfsMount::Picked if !lock.permissions.allow_external_files => Err(ScriptTrap::new(
+                "PermissionError: external file access (/picked/) is disabled. Enable 'Allow grabbing files outside Ensemble's boundary' in Plugins > Permissions.",
+                0,
+            )),
+            VfsMount::Storage if !lock.permissions.allow_storage => Err(ScriptTrap::new(
+                "PermissionError: plugin storage access (/storage/) is disabled for this plugin",
+                0,
+            )),
+            VfsMount::Project
+                if !(lock.permissions.allow_storage || lock.permissions.allow_editor_read) =>
+            {
+                Err(ScriptTrap::new(
+                    "PermissionError: reading project assets (/project/) requires storage or editor read permission",
+                    0,
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn check_vfs_mount_write(lock: &SandboxInner, mount: VfsMount) -> Result<(), ScriptTrap> {
+        match mount {
+            VfsMount::Picked => Err(ScriptTrap::new(
+                "PermissionError: /picked/ is read-only to plugins; copy into /storage/ or /project/ instead",
+                0,
+            )),
+            VfsMount::Storage if !lock.permissions.allow_storage => Err(ScriptTrap::new(
+                "PermissionError: writing to /storage/ requires storage permission",
+                0,
+            )),
+            VfsMount::Project if !lock.permissions.allow_editor_write => Err(ScriptTrap::new(
+                "PermissionError: writing to /project/ requires editor write permission",
+                0,
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    fn read_vfs_bytes(lock: &SandboxInner, mount: VfsMount, name: &str) -> Result<Vec<u8>, ScriptTrap> {
+        Self::check_vfs_mount_read(lock, mount)?;
+        match mount {
+            VfsMount::Project => {
+                let safe = sanitize_vfs_filename(name).map_err(|e| ScriptTrap::new(e, 0))?;
+                lock.context
+                    .project_plugin_assets
+                    .get(&safe)
+                    .cloned()
+                    .ok_or_else(|| {
+                        ScriptTrap::new(
+                            format!(
+                                "FileNotFoundError: '{}' does not exist in active project assets.",
+                                mount.virtual_path(&safe)
+                            ),
+                            0,
+                        )
+                    })
+            }
+            VfsMount::Picked | VfsMount::Storage => {
+                let store = PluginVfsStore::for_secret(&lock.secret_uidp);
+                store
+                    .read_disk_bytes(mount, name)
+                    .map_err(|e| ScriptTrap::new(e, 0))
+            }
+        }
+    }
+
+    fn write_vfs_bytes(
+        lock: &mut SandboxInner,
+        mount: VfsMount,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<PluginVfsEntry, ScriptTrap> {
+        Self::check_vfs_mount_write(lock, mount)?;
+        if bytes.len() > MAX_VFS_FILE_BYTES {
+            return Err(ScriptTrap::new(
+                format!(
+                    "ResourceError: file exceeds maximum allowed size ({} bytes).",
+                    MAX_VFS_FILE_BYTES
+                ),
+                0,
+            ));
+        }
+        let safe = sanitize_vfs_filename(name).map_err(|e| ScriptTrap::new(e, 0))?;
+        match mount {
+            VfsMount::Picked => Err(ScriptTrap::new(
+                "PermissionError: /picked/ is read-only to plugins",
+                0,
+            )),
+            VfsMount::Storage => {
+                let store = PluginVfsStore::for_secret(&lock.secret_uidp);
+                store
+                    .write_storage_bytes(&safe, &bytes)
+                    .map_err(|e| ScriptTrap::new(e, 0))
+            }
+            VfsMount::Project => {
+                let entry = PluginVfsStore::project_entry(&safe, &bytes)
+                    .map_err(|e| ScriptTrap::new(e, 0))?;
+                let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                lock.context.project_plugin_assets.insert(safe.clone(), bytes);
+                let pid = lock.plugin_id.clone();
+                lock.pending_actions.push(PluginPendingAction {
+                    action_type: PluginActionType::VfsSaveToProject,
+                    source_plugin_id: pid,
+                    payload: safe,
+                    secondary_payload: b64,
+                    ..Default::default()
+                });
+                Ok(entry)
+            }
+        }
+    }
+
+    fn build_files_namespace(&self) -> ScriptValue {
+        let mut ns = BTreeMap::new();
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "list".to_string(),
+            ScriptValue::from_native(
+                "files.list",
+                Arc::new(move |args, guard| {
+                    let lock = inner.lock();
+                    let explicit_mount = if let Some(first) = args.first() {
+                        let m = VfsMount::parse_name(&first.as_string())
+                            .map_err(|e| ScriptTrap::new(e, 0))?;
+                        Self::check_vfs_mount_read(&lock, m)?;
+                        Some(m)
+                    } else {
+                        None
+                    };
+
+                    let store = PluginVfsStore::for_secret(&lock.secret_uidp);
+                    let mut entries: Vec<PluginVfsEntry> = Vec::new();
+                    match explicit_mount {
+                        Some(VfsMount::Picked) => {
+                            entries.extend(store.list_disk_entries(Some(VfsMount::Picked)));
+                        }
+                        Some(VfsMount::Storage) => {
+                            entries.extend(store.list_disk_entries(Some(VfsMount::Storage)));
+                        }
+                        Some(VfsMount::Project) => {
+                            for (name, bytes) in &lock.context.project_plugin_assets {
+                                if let Ok(e) = PluginVfsStore::project_entry(name, bytes) {
+                                    entries.push(e);
+                                }
+                            }
+                        }
+                        None => {
+                            if lock.permissions.allow_external_files {
+                                entries.extend(store.list_disk_entries(Some(VfsMount::Picked)));
+                            }
+                            if lock.permissions.allow_storage {
+                                entries.extend(store.list_disk_entries(Some(VfsMount::Storage)));
+                            }
+                            if lock.permissions.allow_storage || lock.permissions.allow_editor_read {
+                                for (name, bytes) in &lock.context.project_plugin_assets {
+                                    if let Ok(e) = PluginVfsStore::project_entry(name, bytes) {
+                                        entries.push(e);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    entries.sort_by(|a, b| a.virtual_path.cmp(&b.virtual_path));
+                    guard.alloc_bytes(entries.len().saturating_mul(256), 0)?;
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "FILES",
+                        "list",
+                        true,
+                        &format!("count={}", entries.len()),
+                    );
+                    Ok(ScriptValue::from_list(
+                        entries.iter().map(Self::entry_to_script_dict).collect(),
+                    ))
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "stat".to_string(),
+            ScriptValue::from_native(
+                "files.stat",
+                Arc::new(move |args, _guard| {
+                    if args.len() != 1 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: files.stat(virtual_path) requires 1 argument",
+                            0,
+                        ));
+                    }
+                    let (mount, name) = parse_virtual_path(&args[0].as_string())
+                        .map_err(|e| ScriptTrap::new(e, 0))?;
+                    let lock = inner.lock();
+                    Self::check_vfs_mount_read(&lock, mount)?;
+                    let entry = match mount {
+                        VfsMount::Project => lock
+                            .context
+                            .project_plugin_assets
+                            .get(&name)
+                            .and_then(|bytes| PluginVfsStore::project_entry(&name, bytes).ok()),
+                        VfsMount::Picked | VfsMount::Storage => {
+                            let store = PluginVfsStore::for_secret(&lock.secret_uidp);
+                            store
+                                .stat_disk_entry(mount, &name)
+                                .map_err(|e| ScriptTrap::new(e, 0))?
+                        }
+                    };
+                    Ok(match entry {
+                        Some(e) => Self::entry_to_script_dict(&e),
+                        None => ScriptValue::None,
+                    })
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "exists".to_string(),
+            ScriptValue::from_native(
+                "files.exists",
+                Arc::new(move |args, _guard| {
+                    if args.len() != 1 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: files.exists(virtual_path) requires 1 argument",
+                            0,
+                        ));
+                    }
+                    let (mount, name) = parse_virtual_path(&args[0].as_string())
+                        .map_err(|e| ScriptTrap::new(e, 0))?;
+                    let lock = inner.lock();
+                    Self::check_vfs_mount_read(&lock, mount)?;
+                    let exists = match mount {
+                        VfsMount::Project => lock.context.project_plugin_assets.contains_key(&name),
+                        VfsMount::Picked | VfsMount::Storage => {
+                            let store = PluginVfsStore::for_secret(&lock.secret_uidp);
+                            store
+                                .stat_disk_entry(mount, &name)
+                                .map_err(|e| ScriptTrap::new(e, 0))?
+                                .is_some()
+                        }
+                    };
+                    Ok(ScriptValue::from_bool(exists))
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "read_text".to_string(),
+            ScriptValue::from_native(
+                "files.read_text",
+                Arc::new(move |args, guard| {
+                    if args.len() != 1 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: files.read_text(virtual_path) requires 1 argument",
+                            0,
+                        ));
+                    }
+                    let (mount, name) = parse_virtual_path(&args[0].as_string())
+                        .map_err(|e| ScriptTrap::new(e, 0))?;
+                    let lock = inner.lock();
+                    let bytes = Self::read_vfs_bytes(&lock, mount, &name)?;
+                    if bytes.len() > MAX_VFS_TEXT_READ_BYTES {
+                        return Err(ScriptTrap::new(
+                            format!(
+                                "ResourceError: text read exceeds {} bytes limit; use smaller file",
+                                MAX_VFS_TEXT_READ_BYTES
+                            ),
+                            0,
+                        ));
+                    }
+                    let text = String::from_utf8(bytes).map_err(|_| {
+                        ScriptTrap::new(
+                            "ValueError: file is not valid UTF-8 text; use files.read_base64()",
+                            0,
+                        )
+                    })?;
+                    guard.alloc_bytes(text.len(), 0)?;
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "FILES",
+                        "read_text",
+                        true,
+                        &mount.virtual_path(&name),
+                    );
+                    Ok(ScriptValue::from_string(text))
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "read_base64".to_string(),
+            ScriptValue::from_native(
+                "files.read_base64",
+                Arc::new(move |args, guard| {
+                    if args.len() != 1 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: files.read_base64(virtual_path) requires 1 argument",
+                            0,
+                        ));
+                    }
+                    let (mount, name) = parse_virtual_path(&args[0].as_string())
+                        .map_err(|e| ScriptTrap::new(e, 0))?;
+                    let lock = inner.lock();
+                    let bytes = Self::read_vfs_bytes(&lock, mount, &name)?;
+                    if bytes.len() > MAX_VFS_BASE64_READ_BYTES {
+                        return Err(ScriptTrap::new(
+                            format!(
+                                "ResourceError: base64 read exceeds {} bytes limit",
+                                MAX_VFS_BASE64_READ_BYTES
+                            ),
+                            0,
+                        ));
+                    }
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    guard.alloc_bytes(b64.len(), 0)?;
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "FILES",
+                        "read_base64",
+                        true,
+                        &mount.virtual_path(&name),
+                    );
+                    Ok(ScriptValue::from_string(b64))
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "write_text".to_string(),
+            ScriptValue::from_native(
+                "files.write_text",
+                Arc::new(move |args, _guard| {
+                    if args.len() != 2 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: files.write_text(virtual_path, text) requires 2 arguments",
+                            0,
+                        ));
+                    }
+                    let (mount, name) = parse_virtual_path(&args[0].as_string())
+                        .map_err(|e| ScriptTrap::new(e, 0))?;
+                    let bytes = args[1].as_string().into_bytes();
+                    let mut lock = inner.lock();
+                    let entry = Self::write_vfs_bytes(&mut lock, mount, &name, bytes)?;
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "FILES",
+                        "write_text",
+                        true,
+                        &entry.virtual_path,
+                    );
+                    Ok(Self::entry_to_script_dict(&entry))
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "write_base64".to_string(),
+            ScriptValue::from_native(
+                "files.write_base64",
+                Arc::new(move |args, _guard| {
+                    if args.len() != 2 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: files.write_base64(virtual_path, base64_data) requires 2 arguments",
+                            0,
+                        ));
+                    }
+                    let (mount, name) = parse_virtual_path(&args[0].as_string())
+                        .map_err(|e| ScriptTrap::new(e, 0))?;
+                    let raw_b64 = args[1].as_string();
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(raw_b64.trim())
+                        .map_err(|e| ScriptTrap::new(format!("ValueError: invalid base64: {}", e), 0))?;
+                    let mut lock = inner.lock();
+                    let entry = Self::write_vfs_bytes(&mut lock, mount, &name, bytes)?;
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "FILES",
+                        "write_base64",
+                        true,
+                        &entry.virtual_path,
+                    );
+                    Ok(Self::entry_to_script_dict(&entry))
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "copy".to_string(),
+            ScriptValue::from_native(
+                "files.copy",
+                Arc::new(move |args, _guard| {
+                    if args.len() != 2 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: files.copy(src_virtual_path, dest_virtual_path) requires 2 arguments",
+                            0,
+                        ));
+                    }
+                    let (src_mount, src_name) = parse_virtual_path(&args[0].as_string())
+                        .map_err(|e| ScriptTrap::new(e, 0))?;
+                    let (dst_mount, dst_name) = parse_virtual_path(&args[1].as_string())
+                        .map_err(|e| ScriptTrap::new(e, 0))?;
+                    let mut lock = inner.lock();
+                    let bytes = Self::read_vfs_bytes(&lock, src_mount, &src_name)?;
+                    let entry = Self::write_vfs_bytes(&mut lock, dst_mount, &dst_name, bytes)?;
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "FILES",
+                        "copy",
+                        true,
+                        &format!("{} -> {}", src_mount.virtual_path(&src_name), entry.virtual_path),
+                    );
+                    Ok(Self::entry_to_script_dict(&entry))
+                }),
+            ),
+        );
+
+        let inner = Arc::clone(&self.inner);
+        ns.insert(
+            "delete".to_string(),
+            ScriptValue::from_native(
+                "files.delete",
+                Arc::new(move |args, _guard| {
+                    if args.len() != 1 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: files.delete(virtual_path) requires 1 argument",
+                            0,
+                        ));
+                    }
+                    let (mount, name) = parse_virtual_path(&args[0].as_string())
+                        .map_err(|e| ScriptTrap::new(e, 0))?;
+                    let mut lock = inner.lock();
+                    let deleted = match mount {
+                        VfsMount::Picked => {
+                            if !lock.permissions.allow_external_files {
+                                return Err(ScriptTrap::new(
+                                    "PermissionError: deleting from /picked/ requires external file access",
+                                    0,
+                                ));
+                            }
+                            let store = PluginVfsStore::for_secret(&lock.secret_uidp);
+                            store
+                                .delete_disk_file(VfsMount::Picked, &name)
+                                .map_err(|e| ScriptTrap::new(e, 0))?
+                        }
+                        VfsMount::Storage => {
+                            if !lock.permissions.allow_storage {
+                                return Err(ScriptTrap::new(
+                                    "PermissionError: deleting from /storage/ requires storage permission",
+                                    0,
+                                ));
+                            }
+                            let store = PluginVfsStore::for_secret(&lock.secret_uidp);
+                            store
+                                .delete_disk_file(VfsMount::Storage, &name)
+                                .map_err(|e| ScriptTrap::new(e, 0))?
+                        }
+                        VfsMount::Project => {
+                            if !lock.permissions.allow_editor_write {
+                                return Err(ScriptTrap::new(
+                                    "PermissionError: deleting from /project/ requires editor write permission",
+                                    0,
+                                ));
+                            }
+                            let existed = lock.context.project_plugin_assets.remove(&name).is_some();
+                            if existed {
+                                let pid = lock.plugin_id.clone();
+                                lock.pending_actions.push(PluginPendingAction {
+                                    action_type: PluginActionType::VfsDeleteProjectAsset,
+                                    source_plugin_id: pid,
+                                    payload: name.clone(),
+                                    ..Default::default()
+                                });
+                            }
+                            existed
+                        }
+                    };
+                    PluginLogger::log_event(
+                        &lock.plugin_id,
+                        "FILES",
+                        "delete",
+                        true,
+                        &format!("{} deleted={}", mount.virtual_path(&name), deleted),
+                    );
+                    Ok(ScriptValue::from_bool(deleted))
+                }),
+            ),
+        );
+
+        ScriptValue::from_dict(ns)
+    }
+
     fn build_clipboard_namespace(&self) -> ScriptValue {
         let mut ns = BTreeMap::new();
 
@@ -3191,5 +3912,115 @@ mod tests {
         );
         assert!(res_homograph.is_err());
         assert!(sb.has_security_violation());
+    }
+
+    #[test]
+    fn vfs_files_namespace_enforces_permissions_and_copy_flows() {
+        let uidp = format!("vfs_sb_{}", Uuid::new_v4().simple());
+        let sb = PluginSandbox::new("vfs_tester", &uidp);
+        let store = PluginVfsStore::for_secret(&uidp);
+
+        let host_tmp = tempfile::tempdir().expect("host tmpdir");
+        let sample_host_file = host_tmp.path().join("note.txt");
+        fs::write(&sample_host_file, b"hello pseudo fs").expect("write sample");
+        let imported = store
+            .import_host_file_into_picked(&sample_host_file)
+            .expect("import host file");
+        assert_eq!(imported.virtual_path, "/picked/note.txt");
+
+        // By default allow_external_files is false, so /picked/ read is denied.
+        let denied = invoke_ns_fn(
+            &sb,
+            "files",
+            "read_text",
+            vec![ScriptValue::from_string("/picked/note.txt")],
+        );
+        assert!(denied
+            .expect_err("picked read must be denied by default")
+            .message
+            .contains("PermissionError"));
+
+        // Host path traversal always raises SecurityError regardless of permissions.
+        sb.set_permissions(PluginPermissions {
+            allow_external_files: true,
+            allow_storage: true,
+            allow_editor_read: true,
+            allow_editor_write: true,
+            ..Default::default()
+        });
+        let trav = invoke_ns_fn(
+            &sb,
+            "files",
+            "read_text",
+            vec![ScriptValue::from_string("/etc/passwd")],
+        );
+        assert!(trav
+            .expect_err("host path must raise SecurityError")
+            .message
+            .contains("SecurityError"));
+
+        // Valid /picked/ read succeeds and never exposes host dir path.
+        let read_ok = invoke_ns_fn(
+            &sb,
+            "files",
+            "read_text",
+            vec![ScriptValue::from_string("/picked/note.txt")],
+        )
+        .expect("picked read should succeed");
+        assert_eq!(read_ok.as_string(), "hello pseudo fs");
+
+        // Writing directly to /picked/ is blocked.
+        let ro_err = invoke_ns_fn(
+            &sb,
+            "files",
+            "write_text",
+            vec![
+                ScriptValue::from_string("/picked/note.txt"),
+                ScriptValue::from_string("overwrite"),
+            ],
+        );
+        assert!(ro_err
+            .expect_err("/picked/ must be read-only to plugins")
+            .message
+            .contains("PermissionError"));
+
+        // Copy /picked/ -> /storage/ and /picked/ -> /project/.
+        let copied_storage = invoke_ns_fn(
+            &sb,
+            "files",
+            "copy",
+            vec![
+                ScriptValue::from_string("/picked/note.txt"),
+                ScriptValue::from_string("/storage/saved.txt"),
+            ],
+        )
+        .expect("copy to /storage/ should succeed");
+        if let ScriptValue::Dict(d) = copied_storage {
+            assert_eq!(d.lock()["virtual_path"].as_string(), "/storage/saved.txt");
+        } else {
+            panic!("expected entry dict");
+        }
+
+        let copied_project = invoke_ns_fn(
+            &sb,
+            "files",
+            "copy",
+            vec![
+                ScriptValue::from_string("/picked/note.txt"),
+                ScriptValue::from_string("/project/attached.txt"),
+            ],
+        )
+        .expect("copy to /project/ should succeed");
+        if let ScriptValue::Dict(d) = copied_project {
+            assert_eq!(d.lock()["virtual_path"].as_string(), "/project/attached.txt");
+        } else {
+            panic!("expected entry dict");
+        }
+        let actions = sb.take_pending_actions();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action_type, PluginActionType::VfsSaveToProject);
+        assert_eq!(actions[0].payload, "attached.txt");
+
+        let _ = fs::remove_dir_all(AppPaths::plugin_store_dir().join(&uidp));
     }
 }

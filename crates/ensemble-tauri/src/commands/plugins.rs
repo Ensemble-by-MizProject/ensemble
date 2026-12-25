@@ -3,10 +3,13 @@ use crate::path_guard::validate_plugin_file_path;
 use crate::state::{AppState, PluginWidgetDescriptor, PluginWindowDescriptor};
 use ensemble_core::AppPaths;
 use ensemble_plugin_engine::{
-    analyze_url_security, ChapterSummary, PluginActionType, PluginDiagnosticDescriptor,
-    PluginHostContext, PluginManager, PluginMetadata, PluginOverlayDescriptor,
-    PluginPendingAction, PluginPermissions, PluginScanner, PluginStaticSecurityAudit,
+    analyze_url_security, parse_virtual_path, sanitize_vfs_filename, ChapterSummary,
+    PluginActionType, PluginDiagnosticDescriptor, PluginHostContext, PluginManager,
+    PluginMetadata, PluginOverlayDescriptor, PluginPendingAction, PluginPermissions,
+    PluginScanner, PluginStaticSecurityAudit, PluginVfsEntry, PluginVfsStore, VfsMount,
+    MAX_VFS_FILE_BYTES, MAX_VFS_TOTAL_BYTES,
 };
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -48,6 +51,8 @@ pub struct PluginPermissionsDto {
     pub allow_linter_diagnostics: bool,
     #[serde(default)]
     pub allow_browser: bool,
+    #[serde(default)]
+    pub allow_external_files: bool,
     pub allowed_domains: BTreeMap<String, bool>,
 }
 
@@ -62,6 +67,7 @@ impl From<PluginPermissions> for PluginPermissionsDto {
             allow_editor_overlays: p.allow_editor_overlays,
             allow_linter_diagnostics: p.allow_linter_diagnostics,
             allow_browser: p.allow_browser,
+            allow_external_files: p.allow_external_files,
             allowed_domains: p.allowed_domains,
         }
     }
@@ -85,6 +91,7 @@ impl From<PluginPermissionsDto> for PluginPermissions {
             allow_editor_overlays: dto.allow_editor_overlays,
             allow_linter_diagnostics: dto.allow_linter_diagnostics,
             allow_browser: dto.allow_browser,
+            allow_external_files: dto.allow_external_files,
             allowed_domains: domains,
         }
     }
@@ -149,6 +156,8 @@ pub struct PluginSecurityReviewDto {
     pub uses_linter_diagnostics: bool,
     pub uses_browser: bool,
     pub uses_clipboard_read: bool,
+    pub uses_external_files: bool,
+    pub uses_vfs: bool,
     pub detected_domains: Vec<String>,
     pub url_findings: Vec<PluginUrlFindingDto>,
     pub recommended_permissions: PluginPermissionsDto,
@@ -506,6 +515,12 @@ fn build_scopes_for_metadata(meta: &PluginMetadata) -> Vec<PluginPermissionScope
             kind: "network".to_string(),
         });
     }
+    if meta.permissions.allow_external_files || meta.scan_report.uses_external_files {
+        scopes.push(PluginPermissionScopeDto {
+            label: "Sandboxed Files (External)".to_string(),
+            kind: "sandbox".to_string(),
+        });
+    }
     if meta.permissions.allow_network || meta.scan_report.uses_network {
         if meta.scan_report.detected_domains.is_empty() {
             scopes.push(PluginPermissionScopeDto {
@@ -592,6 +607,7 @@ fn build_host_context(
     state: &AppState,
     widget_values: BTreeMap<String, String>,
     selected_text: String,
+    plugin_id: Option<&str>,
 ) -> PluginHostContext {
     let app_settings = ensemble_theme::AppSettings::load();
     let ws_arc = state.handler.workspace();
@@ -606,6 +622,9 @@ fn build_host_context(
         };
     };
     let active_idx = proj.active_chapter_index;
+    let project_plugin_assets = plugin_id
+        .map(|pid| proj.plugin_assets_for(pid))
+        .unwrap_or_default();
 
     let chapters: Vec<ChapterSummary> = proj
         .chapters
@@ -641,6 +660,7 @@ fn build_host_context(
         chapters,
         ui_widget_values: widget_values,
         user_provided_clipboard: None,
+        project_plugin_assets,
         allow_insecure_http_requests: app_settings.flag_allow_http_plugins,
         allow_insecure_http_browser: app_settings.flag_allow_http_plugin_browser,
     }
@@ -676,6 +696,8 @@ fn apply_pending_actions(
             PluginActionType::ReplaceSelection => Some("Replace selection"),
             PluginActionType::SetWorkSkinCss => Some("Update Work Skin CSS"),
             PluginActionType::SetChapterTitle => Some("Rename chapter"),
+            PluginActionType::VfsSaveToProject => Some("Save plugin file to project"),
+            PluginActionType::VfsDeleteProjectAsset => Some("Remove plugin file from project"),
             _ => None,
         };
         if let Some(lbl) = label {
@@ -800,6 +822,7 @@ fn apply_pending_actions(
                         text: act.secondary_payload,
                         value: String::new(),
                         callback: None,
+                        accept: None,
                     });
                 }
             }
@@ -812,6 +835,7 @@ fn apply_pending_actions(
                         text: act.secondary_payload,
                         value: act.tertiary_payload,
                         callback: None,
+                        accept: None,
                     });
                 }
             }
@@ -824,6 +848,7 @@ fn apply_pending_actions(
                         text: String::new(),
                         value: act.secondary_payload,
                         callback: None,
+                        accept: None,
                     });
                 }
             }
@@ -840,7 +865,79 @@ fn apply_pending_actions(
                         } else {
                             Some(act.tertiary_payload)
                         },
+                        accept: None,
                     });
+                }
+            }
+            PluginActionType::UiAddFilePicker => {
+                let mut accept: Option<String> = None;
+                let mut callback: Option<String> = None;
+                if let Ok(meta) = serde_json::from_str::<serde_json::Value>(&act.tertiary_payload) {
+                    accept = meta
+                        .get("accept")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    callback = meta
+                        .get("callback")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                }
+                let mut wins = state.plugin_windows.lock();
+                if let Some(win) = wins.get_mut(&pid) {
+                    win.widgets.push(PluginWidgetDescriptor {
+                        id: act.payload,
+                        kind: "file_picker".to_string(),
+                        text: act.secondary_payload,
+                        value: String::new(),
+                        callback,
+                        accept,
+                    });
+                }
+            }
+            PluginActionType::VfsSaveToProject => {
+                let filename = act.payload;
+                match base64::engine::general_purpose::STANDARD.decode(act.secondary_payload.trim()) {
+                    Ok(bytes) => {
+                        let res = state.handler.with_project_mut(|proj| {
+                            let stored = proj.put_plugin_asset(&pid, &filename, bytes)?;
+                            proj.mark_dirty_by(&format!("plugin:{}", pid));
+                            Ok::<String, String>(stored)
+                        });
+                        match res {
+                            Some(Ok(_)) => {
+                                workspace_modified = true;
+                            }
+                            Some(Err(err)) => {
+                                extra_errors.push(format!("{}: {}", pid, err));
+                            }
+                            None => {
+                                extra_errors.push(format!(
+                                    "{}: Cannot save '{}' to /project/ because no project is open.",
+                                    pid, filename
+                                ));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        extra_errors.push(format!("{}: Invalid base64 for '{}': {}", pid, filename, e));
+                    }
+                }
+            }
+            PluginActionType::VfsDeleteProjectAsset => {
+                let filename = act.payload;
+                let removed = state.handler.with_project_mut(|proj| {
+                    let ok = proj.remove_plugin_asset(&pid, &filename);
+                    if ok {
+                        proj.mark_dirty_by(&format!("plugin:{}", pid));
+                    }
+                    ok
+                });
+                if removed == Some(true) {
+                    workspace_modified = true;
                 }
             }
             PluginActionType::UiSetWidgetText => {
@@ -1530,6 +1627,30 @@ fn build_security_review_dto(
         });
     }
 
+    let file_apis: Vec<String> = audit
+        .detected_apis
+        .iter()
+        .filter(|api| api.starts_with("files.") || api.as_str() == "ui.add_file_picker")
+        .cloned()
+        .collect();
+    if audit.uses_external_files || audit.scan_report.uses_external_files || audit.uses_vfs {
+        capabilities.push(PluginCapabilityItemDto {
+            id: "external_files".to_string(),
+            title: "Pick external files into sandboxed pseudo-FS".to_string(),
+            detail: "When enabled, you can choose files from your computer to copy into this plugin's isolated virtual filesystem (/picked/, /storage/, or /project/). Host directory paths are never exposed.".to_string(),
+            icon: "folder_managed".to_string(),
+            severity: if audit.uses_http_post {
+                "alert".to_string()
+            } else {
+                "elevated".to_string()
+            },
+            permission_key: Some("allowExternalFiles".to_string()),
+            apis: file_apis,
+        });
+    } else {
+        unused_capabilities.push("External file picker (pseudo-FS)".to_string());
+    }
+
     let mut hooks = Vec::new();
     for label in &audit.toolbar_hooks {
         hooks.push(format!("Toolbar action: {}", label));
@@ -1597,6 +1718,8 @@ fn build_security_review_dto(
             || audit.scan_report.uses_linter_diagnostics,
         uses_browser: audit.uses_browser || audit.scan_report.uses_browser,
         uses_clipboard_read: audit.uses_clipboard_read || audit.scan_report.uses_clipboard_read,
+        uses_external_files: audit.uses_external_files || audit.scan_report.uses_external_files,
+        uses_vfs: audit.uses_vfs || audit.scan_report.uses_vfs,
         detected_domains: audit.scan_report.detected_domains,
         url_findings,
         recommended_permissions: PluginPermissionsDto::from(audit.recommended_permissions),
@@ -1960,7 +2083,12 @@ pub fn run_plugin_action(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<PluginExecutionResultDto> {
-    let ctx = build_host_context(&state, BTreeMap::new(), selected_text.unwrap_or_default());
+    let ctx = build_host_context(
+        &state,
+        BTreeMap::new(),
+        selected_text.unwrap_or_default(),
+        Some(&plugin_id),
+    );
 
     let (actions, errors, quarantines) = {
         let mut pm = state.plugin_manager.lock();
@@ -2020,7 +2148,7 @@ pub fn trigger_plugin_widget_callback(
         }
     }
 
-    let ctx = build_host_context(&state, widget_values, String::new());
+    let ctx = build_host_context(&state, widget_values, String::new(), Some(&plugin_id));
 
     let (actions, errors, quarantines) = {
         let mut pm = state.plugin_manager.lock();
@@ -2212,4 +2340,328 @@ pub fn set_marketplace_repo_url(url: String) -> AppResult<String> {
 
     ensemble_core::fs_secure::write_private_file(&marketplace_repo_config_path(), trimmed.as_bytes())?;
     Ok(trimmed.to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginVfsListDto {
+    pub entries: Vec<PluginVfsEntry>,
+    pub allow_external_files: bool,
+    pub has_active_project: bool,
+    pub total_disk_bytes: usize,
+    pub max_disk_bytes: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginVfsPickResultDto {
+    pub entry: PluginVfsEntry,
+    pub execution: Option<PluginExecutionResultDto>,
+}
+
+fn require_plugin_vfs_context(
+    state: &AppState,
+    plugin_id: &str,
+) -> AppResult<(PluginMetadata, PluginVfsStore)> {
+    let pm = state.plugin_manager.lock();
+    let meta = pm
+        .plugins()
+        .into_iter()
+        .find(|p| p.id == plugin_id)
+        .ok_or_else(|| AppError::Plugin(format!("Plugin '{}' is not installed.", plugin_id)))?;
+    let secret = pm
+        .plugin_secret_uidp(plugin_id)
+        .ok_or_else(|| AppError::Plugin(format!("Sandbox store unavailable for '{}'.", plugin_id)))?;
+    Ok((meta, PluginVfsStore::for_secret(&secret)))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginVfsPickRequestDto {
+    pub plugin_id: String,
+    pub accept_extensions: Option<Vec<String>>,
+    pub destination: Option<String>,
+    pub widget_id: Option<String>,
+    pub callback: Option<String>,
+    pub widget_values: Option<BTreeMap<String, String>>,
+}
+
+#[tauri::command]
+pub async fn pick_plugin_sandbox_files(
+    request: PluginVfsPickRequestDto,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Option<PluginVfsPickResultDto>> {
+    let PluginVfsPickRequestDto {
+        plugin_id,
+        accept_extensions,
+        destination,
+        widget_id,
+        callback,
+        widget_values,
+    } = request;
+    let (meta, store) = require_plugin_vfs_context(&state, &plugin_id)?;
+    if meta.quarantined {
+        return Err(AppError::Plugin(format!(
+            "Plugin '{}' is quarantined and cannot receive files.",
+            meta.name
+        )));
+    }
+    if !meta.enabled {
+        return Err(AppError::Plugin(format!(
+            "Plugin '{}' is disabled. Enable it before attaching files.",
+            meta.name
+        )));
+    }
+    if !meta.permissions.allow_external_files {
+        return Err(AppError::Validation(
+            "External file picking is disabled for this plugin. Enable 'Allow grabbing files outside Ensemble's boundary' in Plugins > Permissions first.".to_string(),
+        ));
+    }
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<FilePath>>();
+    let mut dialog = app_handle.dialog().file();
+    if let Some(exts) = accept_extensions {
+        let clean_exts: Vec<String> = exts
+            .into_iter()
+            .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+            .filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()))
+            .take(24)
+            .collect();
+        if !clean_exts.is_empty() {
+            let refs: Vec<&str> = clean_exts.iter().map(String::as_str).collect();
+            dialog = dialog.add_filter("Allowed Plugin Files", &refs);
+        }
+    }
+    dialog.pick_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+
+    let selected = rx.await.unwrap_or(None);
+    let host_path = match selected {
+        Some(FilePath::Path(p)) => p,
+        Some(FilePath::Url(u)) => match u.to_file_path() {
+            Ok(p) => p,
+            Err(_) => return Ok(None),
+        },
+        None => return Ok(None),
+    };
+
+    let mut entry = store
+        .import_host_file_into_picked(&host_path)
+        .map_err(AppError::Plugin)?;
+
+    if destination
+        .as_deref()
+        .is_some_and(|d| d.trim().eq_ignore_ascii_case("project"))
+    {
+        let bytes = store
+            .read_disk_bytes(VfsMount::Picked, &entry.name)
+            .map_err(AppError::Plugin)?;
+        let saved = state.handler.with_project_mut(|proj| {
+            proj.put_plugin_asset(&plugin_id, &entry.name, bytes.clone())?;
+            proj.mark_dirty_by(&format!("plugin-file:{}", plugin_id));
+            PluginVfsStore::project_entry(&entry.name, &bytes)
+        });
+        match saved {
+            Some(Ok(proj_entry)) => {
+                entry = proj_entry;
+                let _ = app_handle.emit("workspace-updated", ());
+            }
+            Some(Err(err)) => return Err(AppError::Plugin(err)),
+            None => {
+                return Err(AppError::Validation(
+                    "No project is currently open to save this file into.".to_string(),
+                ));
+            }
+        }
+    }
+
+    let mut execution: Option<PluginExecutionResultDto> = None;
+    let mut merged_values = widget_values.unwrap_or_default();
+    if let Some(wid) = widget_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        merged_values.insert(wid.to_string(), entry.virtual_path.clone());
+        let mut wins = state.plugin_windows.lock();
+        if let Some(win) = wins.get_mut(&plugin_id) {
+            for w in &mut win.widgets {
+                if w.id == wid {
+                    w.value = entry.virtual_path.clone();
+                } else if let Some(val) = merged_values.get(&w.id) {
+                    w.value = val.clone();
+                }
+            }
+        }
+    }
+
+    if let Some(cb) = callback.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let cb_widget_id = widget_id.as_deref().unwrap_or("file_picker").to_string();
+        let ctx = build_host_context(&state, merged_values, String::new(), Some(&plugin_id));
+        let (actions, errors, quarantines) = {
+            let mut pm = state.plugin_manager.lock();
+            pm.trigger_ui_widget_callback(&plugin_id, cb, &cb_widget_id, &ctx);
+            (
+                pm.take_emitted_actions(),
+                pm.take_emitted_errors(),
+                pm.take_emitted_quarantines(),
+            )
+        };
+        let mut exec = apply_pending_actions(
+            &app_handle,
+            &state,
+            actions,
+            errors,
+            quarantines,
+            Some(format!("Attached {} into sandbox", entry.virtual_path)),
+        );
+        if exec.open_window.is_none() {
+            let wins = state.plugin_windows.lock();
+            if let Some(win) = wins.get(&plugin_id) {
+                if win.visible {
+                    exec.open_window = Some(win.clone());
+                }
+            }
+        }
+        execution = Some(exec);
+    }
+
+    Ok(Some(PluginVfsPickResultDto { entry, execution }))
+}
+
+#[tauri::command]
+pub fn list_plugin_vfs_files(
+    plugin_id: String,
+    state: State<'_, AppState>,
+) -> AppResult<PluginVfsListDto> {
+    let (meta, store) = require_plugin_vfs_context(&state, &plugin_id)?;
+    let mut entries = store.list_disk_entries(None);
+    let (total_disk_bytes, _) = store.disk_usage();
+
+    let (has_active_project, project_entries) = {
+        let ws_arc = state.handler.workspace();
+        let ws = ws_arc.lock();
+        if let Some(proj) = ws.project.as_ref() {
+            let mut list = Vec::new();
+            for (name, bytes) in proj.plugin_assets_for(&plugin_id) {
+                if let Ok(entry) = PluginVfsStore::project_entry(&name, &bytes) {
+                    list.push(entry);
+                }
+            }
+            (true, list)
+        } else {
+            (false, Vec::new())
+        }
+    };
+    entries.extend(project_entries);
+    entries.sort_by(|a, b| a.virtual_path.cmp(&b.virtual_path));
+
+    Ok(PluginVfsListDto {
+        entries,
+        allow_external_files: meta.permissions.allow_external_files,
+        has_active_project,
+        total_disk_bytes,
+        max_disk_bytes: MAX_VFS_TOTAL_BYTES,
+    })
+}
+
+#[tauri::command]
+pub fn copy_plugin_vfs_file(
+    plugin_id: String,
+    source_virtual_path: String,
+    destination_mount: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<PluginVfsEntry> {
+    let (_meta, store) = require_plugin_vfs_context(&state, &plugin_id)?;
+    let (src_mount, src_name) =
+        parse_virtual_path(&source_virtual_path).map_err(AppError::Validation)?;
+    let dst_mount = VfsMount::parse_name(&destination_mount).map_err(AppError::Validation)?;
+    if dst_mount == VfsMount::Picked {
+        return Err(AppError::Validation(
+            "Destination mount must be 'storage' or 'project'.".to_string(),
+        ));
+    }
+
+    let bytes = match src_mount {
+        VfsMount::Picked | VfsMount::Storage => store
+            .read_disk_bytes(src_mount, &src_name)
+            .map_err(AppError::Plugin)?,
+        VfsMount::Project => {
+            let safe = sanitize_vfs_filename(&src_name).map_err(AppError::Validation)?;
+            let found = state.handler.with_project_mut(|proj| {
+                proj.plugin_assets_for(&plugin_id).get(&safe).cloned()
+            });
+            match found.flatten() {
+                Some(data) => data,
+                None => {
+                    return Err(AppError::Plugin(format!(
+                        "Project asset '{}' not found.",
+                        source_virtual_path
+                    )));
+                }
+            }
+        }
+    };
+
+    if bytes.len() > MAX_VFS_FILE_BYTES {
+        return Err(AppError::Plugin(format!(
+            "File exceeds maximum size ({} bytes).",
+            MAX_VFS_FILE_BYTES
+        )));
+    }
+
+    match dst_mount {
+        VfsMount::Storage => store
+            .write_storage_bytes(&src_name, &bytes)
+            .map_err(AppError::Plugin),
+        VfsMount::Project => {
+            let res = state.handler.with_project_mut(|proj| {
+                proj.put_plugin_asset(&plugin_id, &src_name, bytes.clone())?;
+                proj.mark_dirty_by(&format!("plugin-file:{}", plugin_id));
+                PluginVfsStore::project_entry(&src_name, &bytes)
+            });
+            match res {
+                Some(Ok(entry)) => {
+                    let _ = app.emit("workspace-updated", ());
+                    Ok(entry)
+                }
+                Some(Err(err)) => Err(AppError::Plugin(err)),
+                None => Err(AppError::Validation(
+                    "Open or create a project before saving plugin files into the project archive."
+                        .to_string(),
+                )),
+            }
+        }
+        VfsMount::Picked => unreachable!(),
+    }
+}
+
+#[tauri::command]
+pub fn delete_plugin_vfs_file(
+    plugin_id: String,
+    virtual_path: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<bool> {
+    let (_meta, store) = require_plugin_vfs_context(&state, &plugin_id)?;
+    let (mount, name) = parse_virtual_path(&virtual_path).map_err(AppError::Validation)?;
+    match mount {
+        VfsMount::Picked | VfsMount::Storage => store
+            .delete_disk_file(mount, &name)
+            .map_err(AppError::Plugin),
+        VfsMount::Project => {
+            let removed = state.handler.with_project_mut(|proj| {
+                let ok = proj.remove_plugin_asset(&plugin_id, &name);
+                if ok {
+                    proj.mark_dirty_by(&format!("plugin-file:{}", plugin_id));
+                }
+                ok
+            });
+            if removed == Some(true) {
+                let _ = app.emit("workspace-updated", ());
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+    }
 }

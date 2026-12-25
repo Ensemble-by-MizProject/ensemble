@@ -34,10 +34,12 @@ pub struct DeletedChapterEntry {
 #[serde(rename_all = "camelCase")]
 pub struct PluginWidgetDescriptor {
     pub id: String,
-    pub kind: String, // "label" | "input" | "textarea" | "button"
+    pub kind: String, // "label" | "input" | "textarea" | "button" | "file_picker"
     pub text: String,
     pub value: String,
     pub callback: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

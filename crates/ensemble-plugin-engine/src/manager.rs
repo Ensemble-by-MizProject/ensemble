@@ -280,6 +280,10 @@ impl PluginManager {
                 .get("allow_browser")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            perms.allow_external_files = p_obj
+                .get("allow_external_files")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             if let Some(dom_obj) = p_obj.get("allowed_domains").and_then(|v| v.as_object()) {
                 for (k, v) in dom_obj {
                     perms
@@ -553,6 +557,12 @@ impl PluginManager {
 
     pub fn plugins(&self) -> Vec<PluginMetadata> {
         self.instances.values().map(|i| i.meta.clone()).collect()
+    }
+
+    pub fn plugin_secret_uidp(&self, plugin_id: &str) -> Option<String> {
+        self.instances
+            .get(plugin_id)
+            .map(|i| i.secret_uidp.clone())
     }
 
     pub fn toolbar_actions(&self) -> Vec<PluginToolbarAction> {

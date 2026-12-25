@@ -1126,3 +1126,70 @@ fn test_archive_pkzip_zstd_eff_and_legacy_json_options() {
     assert_eq!(allowed_json.title, "Old JSON Story");
 }
 
+#[test]
+fn test_plugin_assets_roundtrip_and_traversal_guards() {
+    use ensemble_core::serializer::{ProjectLoadOptions, ProjectSaveFormat, ProjectSaveOptions};
+
+    let temp_dir = tempdir().expect("temp dir");
+    let mut proj = Ao3Project::new();
+    proj.title = "Plugin Assets Roundtrip".to_string();
+
+    assert!(proj.put_plugin_asset("../evil", "a.png", vec![1]).is_err());
+    assert!(proj.put_plugin_asset("good_plugin", "../a.png", vec![1]).is_err());
+    assert!(proj.put_plugin_asset("good_plugin", ".hidden", vec![1]).is_err());
+    assert!(proj.put_plugin_asset("good_plugin", "sub/a.png", vec![1]).is_err());
+
+    let asset_bytes = b"\x89PNG\r\n\x1a\nfake_cover_bytes".to_vec();
+    let stored_key = proj
+        .put_plugin_asset("img_uploader", "cover.png", asset_bytes.clone())
+        .expect("valid plugin asset should store");
+    assert_eq!(stored_key, "plugin-assets/img_uploader/cover.png");
+
+    let cases = [
+        (
+            "zip.ao3proj",
+            ProjectSaveOptions {
+                use_zstd: false,
+                format: ProjectSaveFormat::Ao3Proj,
+            },
+        ),
+        (
+            "zstd.ao3proj",
+            ProjectSaveOptions {
+                use_zstd: true,
+                format: ProjectSaveFormat::Ao3Proj,
+            },
+        ),
+        (
+            "container.eff",
+            ProjectSaveOptions {
+                use_zstd: true,
+                format: ProjectSaveFormat::Eff,
+            },
+        ),
+    ];
+
+    for (name, save_opts) in cases {
+        let path = temp_dir.path().join(name);
+        ProjectSerializer::save_with_options(&path, &proj, save_opts)
+            .unwrap_or_else(|e| panic!("save {} failed: {}", name, e));
+
+        let mut loaded = Ao3Project::new();
+        let report = ProjectSerializer::load_with_options(
+            &path,
+            &mut loaded,
+            None,
+            ProjectLoadOptions {
+                allow_legacy_json: false,
+                allow_eff: true,
+            },
+        );
+        assert!(report.success, "load {} failed: {}", name, report.summary_error);
+        let assets = loaded.plugin_assets_for("img_uploader");
+        assert_eq!(assets.get("cover.png"), Some(&asset_bytes), "mismatch in {}", name);
+    }
+
+    assert!(proj.remove_plugin_asset("img_uploader", "cover.png"));
+    assert!(proj.plugin_assets_for("img_uploader").is_empty());
+}
+

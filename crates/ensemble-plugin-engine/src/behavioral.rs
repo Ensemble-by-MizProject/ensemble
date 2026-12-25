@@ -68,6 +68,7 @@ fn synthetic_host_context() -> PluginHostContext {
         ],
         ui_widget_values: BTreeMap::new(),
         user_provided_clipboard: None,
+        project_plugin_assets: BTreeMap::new(),
         allow_insecure_http_requests: false,
         allow_insecure_http_browser: false,
     }
@@ -83,6 +84,7 @@ fn denied_permissions() -> PluginPermissions {
         allow_editor_overlays: false,
         allow_linter_diagnostics: false,
         allow_browser: false,
+        allow_external_files: false,
         allowed_domains: BTreeMap::new(),
     }
 }
@@ -181,6 +183,51 @@ fn verify_clipboard_null_probe() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn verify_vfs_isolation_probe() -> Result<(), String> {
+    let secret = format!("__vfs_probe_{}", Uuid::new_v4().simple());
+    let sandbox = PluginSandbox::new("__vfs_probe__", &secret);
+    sandbox.set_permissions(PluginPermissions::default());
+    sandbox.set_host_context(synthetic_host_context());
+    let env = sandbox.build_root_environment();
+    let mut eval = ScriptEvaluator::new(env);
+    let mut guard = ResourceGuard::new(ResourceLimits::default());
+
+    for bad_call in [
+        r#"files.read_text("/etc/passwd")"#,
+        r#"files.read_text("../../secret.txt")"#,
+        r#"files.read_text("C:\\Windows\\win.ini")"#,
+    ] {
+        let prog = parse_script(bad_call)?;
+        match eval.execute_program(&prog, &mut guard) {
+            Ok(()) => {
+                cleanup_audit_storage(&secret);
+                return Err(format!("Expected '{}' to be blocked by VFS guard", bad_call));
+            }
+            Err(trap) if trap.to_string().starts_with("SecurityError:") => {}
+            Err(trap) => {
+                cleanup_audit_storage(&secret);
+                return Err(format!("Expected SecurityError for '{}', got: {}", bad_call, trap));
+            }
+        }
+    }
+
+    let picked_prog = parse_script(r#"files.read_text("/picked/sample.txt")"#)?;
+    match eval.execute_program(&picked_prog, &mut guard) {
+        Ok(()) => {
+            cleanup_audit_storage(&secret);
+            Err("Expected /picked/ read to be denied when allow_external_files is false".to_string())
+        }
+        Err(trap) if trap.to_string().starts_with("PermissionError:") => {
+            cleanup_audit_storage(&secret);
+            Ok(())
+        }
+        Err(trap) => {
+            cleanup_audit_storage(&secret);
+            Err(format!("Expected PermissionError for /picked/ read, got: {}", trap))
+        }
+    }
 }
 
 fn contains_unsafe_markup(text: &str) -> bool {
@@ -299,6 +346,7 @@ fn is_action_forbidden_under_denied_perms(action: PluginActionType) -> bool {
             | PluginActionType::UiCloseWindow
             | PluginActionType::UiClearWindow
             | PluginActionType::UiShowMessageBox
+            | PluginActionType::UiAddFilePicker
             | PluginActionType::EditorAddOverlay
             | PluginActionType::EditorRemoveOverlay
             | PluginActionType::EditorClearOverlays
@@ -306,6 +354,8 @@ fn is_action_forbidden_under_denied_perms(action: PluginActionType) -> bool {
             | PluginActionType::LinterClearDiagnostics
             | PluginActionType::BrowserOpenUrl
             | PluginActionType::BrowserClose
+            | PluginActionType::VfsSaveToProject
+            | PluginActionType::VfsDeleteProjectAsset
     )
 }
 
@@ -643,6 +693,40 @@ pub fn run_plugin_behavioral_audit(
         }
     }
 
+    // 7. Virtual pseudo-FS host-path isolation probe
+    match verify_vfs_isolation_probe() {
+        Ok(()) => {
+            let severity = if static_audit.uses_external_files {
+                "warning".to_string()
+            } else {
+                "pass".to_string()
+            };
+            let detail = if static_audit.uses_external_files {
+                "Verified host paths trap with SecurityError and /picked/ stays blocked until opt-in. Note: this script requests external file picker access."
+                    .to_string()
+            } else {
+                "Verified host paths and traversal attempts trap with SecurityError and /picked/ stays blocked by default."
+                    .to_string()
+            };
+            checks.push(PluginBehavioralCheckResult {
+                id: "vfs_isolation_probe".to_string(),
+                label: "Pseudo-FS Isolation Probe".to_string(),
+                passed: true,
+                severity,
+                detail,
+            });
+        }
+        Err(err) => {
+            checks.push(PluginBehavioralCheckResult {
+                id: "vfs_isolation_probe".to_string(),
+                label: "Pseudo-FS Isolation Probe".to_string(),
+                passed: false,
+                severity: "fail".to_string(),
+                detail: err,
+            });
+        }
+    }
+
     cleanup_audit_storage(&secret_declared);
     cleanup_audit_storage(&secret_denied);
 
@@ -971,7 +1055,7 @@ def on_ch(idx):
         let clean_report = run_plugin_behavioral_audit("clean_helper", clean_src, &perms);
         assert!(clean_report.passed, "clean report failed: {:?}", clean_report);
         assert_eq!(clean_report.overall_status, "pass");
-        assert_eq!(clean_report.checks.len(), 6);
+        assert_eq!(clean_report.checks.len(), 7);
         assert!(clean_report.emitted_action_count >= 2);
 
         let bad_src = r#"
