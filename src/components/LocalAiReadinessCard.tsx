@@ -15,6 +15,14 @@ function formatGiB(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
+function graphicsMemoryLabel({ hardware }: LocalAiReadinessReportDto): string {
+  if (hardware.unifiedMemory) return "Shares system RAM";
+  if (hardware.vramBytes && hardware.vramBytes > 0) {
+    return `${formatGiB(hardware.vramBytes)} VRAM${hardware.vramEstimated ? " (est.)" : ""}`;
+  }
+  return hardware.gpuName ? "VRAM unknown" : "GPU not detected";
+}
+
 function tierToneClass(tier: LocalAiReadinessTier): string {
   switch (tier) {
     case "not_recommended":
@@ -64,13 +72,6 @@ export function LocalAiReadinessCard({
   }, [active, checkHardware]);
 
   const toneClass = report ? tierToneClass(report.tier) : "";
-  const vramLabel = report
-    ? report.hardware.unifiedMemory
-      ? "Unified memory"
-      : report.hardware.vramBytes && report.hardware.vramBytes > 0
-        ? `${formatGiB(report.hardware.vramBytes)} VRAM${report.hardware.vramEstimated ? " (est.)" : ""}`
-        : "CPU-only / not detected"
-    : "";
 
   return (
     <section className="ai-readiness" aria-label="Local AI hardware readiness estimator">
@@ -125,7 +126,10 @@ export function LocalAiReadinessCard({
             </div>
             <span className={`ai-readiness__tier-pill ${toneClass}`}>{report.tierLabel}</span>
             <span className="ai-readiness__breakdown">
-              RAM {report.breakdown.ramPoints}/35 · GPU {report.breakdown.gpuPoints}/45 · CPU{" "}
+              RAM {report.breakdown.ramPoints}/35 · GPU{" "}
+              {report.hardware.unifiedMemory && report.breakdown.gpuPoints === 0
+                ? "shares RAM"
+                : `${report.breakdown.gpuPoints}/45`} · CPU{" "}
               {report.breakdown.cpuPoints}/20
               {report.breakdown.freeRamPenalty > 0
                 ? ` · Free RAM -${report.breakdown.freeRamPenalty}`
@@ -179,7 +183,7 @@ export function LocalAiReadinessCard({
               <span className="ai-readiness__hw-value">
                 {report.hardware.gpuName || report.hardware.gpuVendor}
               </span>
-              <span className="ai-readiness__hw-sub">{vramLabel}</span>
+              <span className="ai-readiness__hw-sub">{graphicsMemoryLabel(report)}</span>
             </div>
           </div>
 

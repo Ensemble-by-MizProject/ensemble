@@ -1,8 +1,14 @@
 use serde::{Deserialize, Serialize};
 use sysinfo::System;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(windows, test))]
+mod windows;
+
 const GIB: u64 = 1024 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
+const APPLE_SILICON: &str = "Apple Silicon";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -107,8 +113,10 @@ fn score_cpu(logical_threads: usize, simd_support: &str) -> u8 {
 
 pub fn evaluate_local_ai_readiness(hw: LocalAiHardwareSnapshot) -> LocalAiReadinessReport {
     let ram_points = score_ram_bytes(hw.total_ram_bytes);
-    let effective_vram = if hw.unified_memory {
-        hw.vram_bytes.or_else(|| Some(hw.total_ram_bytes.saturating_mul(70) / 100))
+    // The Apple Silicon heuristic would count system RAM twice on a PC with integrated graphics.
+    let effective_vram = if hw.unified_memory && hw.gpu_vendor == APPLE_SILICON {
+        hw.vram_bytes
+            .or_else(|| Some(hw.total_ram_bytes.saturating_mul(70) / 100))
     } else {
         hw.vram_bytes
     };
@@ -142,7 +150,7 @@ pub fn evaluate_local_ai_readiness(hw: LocalAiHardwareSnapshot) -> LocalAiReadin
         ),
         25..=44 => (
             "limited",
-            "Limited (CPU-Only / Entry)",
+            "Limited",
             "Usable for small quantized models, but 7B+ models will feel slow without dedicated GPU acceleration.",
             "1.5B to 3B Q4_K_M models (keep context at -c 2048).",
             "Slow to modest (roughly 3 to 10 tokens/sec on CPU for 3B).",
@@ -170,7 +178,17 @@ pub fn evaluate_local_ai_readiness(hw: LocalAiHardwareSnapshot) -> LocalAiReadin
         ),
     };
 
-    if gpu_points == 0 {
+    if hw.unified_memory && gpu_points == 0 {
+        advisories.push(
+            "The GPU shares system RAM, which the score already counts. Compare CPU and Vulkan speeds with llama-bench before choosing GPU offload."
+                .to_string(),
+        );
+    } else if gpu_points == 0 && hw.gpu_name.is_some() {
+        advisories.push(
+            "Ensemble detected a GPU but could not measure its VRAM. Run llama-server --list-devices to check which devices llama.cpp can use."
+                .to_string(),
+        );
+    } else if gpu_points == 0 {
         advisories.push(
             "No discrete GPU or VRAM was detected, so inference will likely run on CPU only. CPU-only runs feel noticeably sluggish above 3B parameters."
                 .to_string(),
@@ -194,7 +212,7 @@ pub fn evaluate_local_ai_readiness(hw: LocalAiHardwareSnapshot) -> LocalAiReadin
         );
     }
 
-    if hw.vram_estimated {
+    if hw.vram_estimated && !hw.unified_memory {
         advisories.push(
             "Windows WMI reports AdapterRAM up to a 4 GB 32-bit cap for some GPUs. Actual dedicated VRAM may be higher; check Task Manager or canirun.ai."
                 .to_string(),
@@ -285,125 +303,38 @@ fn probe_nvidia_smi() -> Option<(String, String, u64, bool)> {
     Some((name, "NVIDIA".to_string(), vram_bytes, false))
 }
 
-#[cfg(target_os = "linux")]
-fn probe_linux_drm_gpu() -> Option<(Option<String>, String, Option<u64>, bool)> {
-    let drm_dir = std::fs::read_dir("/sys/class/drm").ok()?;
-    let mut best: Option<(Option<String>, String, Option<u64>, u64)> = None;
-
-    for entry in drm_dir.flatten() {
-        let file_name = entry.file_name();
-        let name_str = file_name.to_string_lossy();
-        if !name_str.starts_with("card") || name_str.contains('-') {
-            continue;
-        }
-        let dev_dir = entry.path().join("device");
-        let vendor_hex = std::fs::read_to_string(dev_dir.join("vendor"))
-            .ok()
-            .map(|s| s.trim().to_ascii_lowercase())
-            .unwrap_or_default();
-        let vendor = match vendor_hex.as_str() {
-            "0x1002" => "AMD",
-            "0x10de" => "NVIDIA",
-            "0x8086" => "Intel",
-            _ => continue,
-        };
-        let vram_bytes = std::fs::read_to_string(dev_dir.join("mem_info_vram_total"))
-            .ok()
-            .and_then(|s| s.trim().parse::<u64>().ok())
-            .filter(|&v| v > 0);
-        let label = std::fs::read_to_string(dev_dir.join("product_name"))
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-
-        let rank = vram_bytes.unwrap_or(0);
-        if best.as_ref().is_none_or(|(_, _, _, prev_rank)| rank > *prev_rank) {
-            best = Some((label, vendor.to_string(), vram_bytes, rank));
-        }
-    }
-
-    best.and_then(|(label, vendor, vram, _)| {
-        if vram.is_some_and(|v| v >= 512 * MIB) || label.is_some() {
-            Some((label, vendor, vram, false))
-        } else {
-            None
-        }
-    })
-}
-
-#[cfg(target_os = "windows")]
-fn probe_windows_wmi_gpu() -> Option<(Option<String>, String, Option<u64>, bool)> {
-    use std::os::windows::process::CommandExt;
-
-    let mut cmd = std::process::Command::new("powershell");
-    cmd.args([
-        "-NoProfile",
-        "-Command",
-        "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Json -Compress",
-    ]);
-    cmd.creation_flags(0x0800_0000);
-    let output = cmd.output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let val: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    let items: Vec<&serde_json::Value> = match &val {
-        serde_json::Value::Array(arr) => arr.iter().collect(),
-        serde_json::Value::Object(_) => vec![&val],
-        _ => return None,
-    };
-
-    let mut best: Option<(String, String, Option<u64>, bool, u64)> = None;
-    for item in items {
-        let name = item
-            .get("Name")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .unwrap_or("");
-        if name.is_empty() || name.to_ascii_lowercase().contains("basic display") {
-            continue;
-        }
-        let lower = name.to_ascii_lowercase();
-        let vendor = if lower.contains("nvidia") || lower.contains("geforce") || lower.contains("rtx") || lower.contains("gtx") {
-            "NVIDIA"
-        } else if lower.contains("amd") || lower.contains("radeon") {
-            "AMD"
-        } else if lower.contains("intel") {
-            "Intel"
-        } else {
-            "GPU"
-        };
-        let ram = item.get("AdapterRAM").and_then(|v| v.as_u64()).filter(|&v| v > 0);
-        let estimated = ram.is_some_and(|v| v >= 4_000_000_000);
-        let rank = ram.unwrap_or(0);
-        if best.as_ref().is_none_or(|(_, _, _, _, prev)| rank > *prev) {
-            best = Some((name.to_string(), vendor.to_string(), ram, estimated, rank));
-        }
-    }
-
-    best.map(|(name, vendor, ram, estimated, _)| (Some(name), vendor, ram, estimated))
-}
-
 fn detect_gpu() -> (Option<String>, String, Option<u64>, bool, bool) {
     if let Some((name, vendor, vram, estimated)) = probe_nvidia_smi() {
         return (Some(name), vendor, Some(vram), estimated, false);
     }
 
     #[cfg(target_os = "linux")]
-    if let Some((name, vendor, vram, estimated)) = probe_linux_drm_gpu() {
-        return (name, vendor, vram, estimated, false);
+    if let Some(gpu) = linux::probe() {
+        return (
+            Some(gpu.name),
+            gpu.vendor.to_string(),
+            gpu.vram_bytes,
+            false,
+            gpu.shared,
+        );
     }
 
     #[cfg(target_os = "windows")]
-    if let Some((name, vendor, vram, estimated)) = probe_windows_wmi_gpu() {
-        return (name, vendor, vram, estimated, false);
+    if let Some(gpu) = windows::probe() {
+        return (
+            Some(gpu.name),
+            gpu.vendor.to_string(),
+            gpu.vram_bytes,
+            gpu.estimated,
+            gpu.shared,
+        );
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         return (
             Some("Apple Silicon GPU".to_string()),
-            "Apple Silicon".to_string(),
+            APPLE_SILICON.to_string(),
             None,
             true,
             true,
@@ -483,14 +414,8 @@ mod tests {
 
     #[test]
     fn low_end_4gb_dual_core_scores_not_recommended() {
-        let report = evaluate_local_ai_readiness(snapshot(
-            4,
-            2,
-            2,
-            "Baseline",
-            "CPU-Only / Unknown",
-            None,
-        ));
+        let report =
+            evaluate_local_ai_readiness(snapshot(4, 2, 2, "Baseline", "CPU-Only / Unknown", None));
         assert!(report.score <= 24, "got {}", report.score);
         assert_eq!(report.tier, "not_recommended");
         assert_eq!(report.breakdown.free_ram_penalty, 8);
@@ -498,14 +423,8 @@ mod tests {
 
     #[test]
     fn cpu_only_16gb_avx2_laptop_scores_limited_with_advisory() {
-        let report = evaluate_local_ai_readiness(snapshot(
-            16,
-            10,
-            8,
-            "AVX2",
-            "CPU-Only / Unknown",
-            None,
-        ));
+        let report =
+            evaluate_local_ai_readiness(snapshot(16, 10, 8, "AVX2", "CPU-Only / Unknown", None));
         assert!((25..=44).contains(&report.score), "got {}", report.score);
         assert_eq!(report.tier, "limited");
         assert!(report
@@ -515,15 +434,47 @@ mod tests {
     }
 
     #[test]
+    fn integrated_graphics_do_not_double_count_system_ram_or_claim_cpu_only() {
+        let mut hw = snapshot(16, 10, 4, "AVX2", "Intel", None);
+        hw.gpu_name = Some("Intel HD Graphics 630".to_string());
+        hw.unified_memory = true;
+        let report = evaluate_local_ai_readiness(hw);
+        assert_eq!(report.breakdown.gpu_points, 0);
+        assert_eq!(report.tier_label, "Limited");
+        assert!(report
+            .advisories
+            .iter()
+            .any(|a| a.contains("shares system RAM")));
+        assert!(!report
+            .advisories
+            .iter()
+            .any(|a| a.contains("CPU only") || a.contains("-ngl")));
+    }
+
+    #[test]
+    fn unknown_vram_is_distinct_from_missing_gpu() {
+        let mut hw = snapshot(16, 10, 4, "AVX2", "Intel", None);
+        hw.gpu_name = Some("Intel Arc".to_string());
+        let report = evaluate_local_ai_readiness(hw);
+        assert!(report
+            .advisories
+            .iter()
+            .any(|a| a.contains("could not measure")));
+    }
+
+    #[test]
+    fn apple_silicon_keeps_unified_memory_estimate_without_windows_advice() {
+        let mut hw = snapshot(16, 10, 8, "NEON", APPLE_SILICON, None);
+        hw.unified_memory = true;
+        hw.vram_estimated = true;
+        let report = evaluate_local_ai_readiness(hw);
+        assert_eq!(report.breakdown.gpu_points, 29);
+        assert!(!report.advisories.iter().any(|a| a.contains("Windows")));
+    }
+
+    #[test]
     fn mid_range_16gb_with_8gb_gpu_scores_strong_with_ngl_tip() {
-        let report = evaluate_local_ai_readiness(snapshot(
-            16,
-            11,
-            12,
-            "AVX2",
-            "NVIDIA",
-            Some(8),
-        ));
+        let report = evaluate_local_ai_readiness(snapshot(16, 11, 12, "AVX2", "NVIDIA", Some(8)));
         assert!((65..=84).contains(&report.score), "got {}", report.score);
         assert_eq!(report.tier, "strong");
         assert!(report.advisories.iter().any(|a| a.contains("-ngl 99")));
@@ -531,14 +482,8 @@ mod tests {
 
     #[test]
     fn workstation_64gb_with_24gb_gpu_scores_enthusiast() {
-        let report = evaluate_local_ai_readiness(snapshot(
-            64,
-            48,
-            24,
-            "AVX-512",
-            "NVIDIA",
-            Some(24),
-        ));
+        let report =
+            evaluate_local_ai_readiness(snapshot(64, 48, 24, "AVX-512", "NVIDIA", Some(24)));
         assert!(report.score >= 85, "got {}", report.score);
         assert_eq!(report.tier, "enthusiast");
     }
@@ -565,9 +510,7 @@ mod tests {
             Some(("NVIDIA GeForce RTX 3060".to_string(), 12288 * MIB))
         );
         assert_eq!(
-            parse_nvidia_smi_csv(
-                "NVIDIA GeForce GTX 1650, 4096\nNVIDIA GeForce RTX 4090, 24564\n"
-            ),
+            parse_nvidia_smi_csv("NVIDIA GeForce GTX 1650, 4096\nNVIDIA GeForce RTX 4090, 24564\n"),
             Some(("NVIDIA GeForce RTX 4090".to_string(), 24564 * MIB))
         );
         assert_eq!(parse_nvidia_smi_csv("not-a-csv-line\n\n"), None);
