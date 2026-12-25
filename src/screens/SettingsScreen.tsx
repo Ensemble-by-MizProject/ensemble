@@ -292,6 +292,7 @@ export function SettingsScreen({
   const [wranglingStatus, setWranglingStatus] = useState<WranglingCacheStatusDto | null>(null);
   const [wranglingBusy, setWranglingBusy] = useState<"check" | "sync" | "clear" | null>(null);
   const [wranglingMsg, setWranglingMsg] = useState<{ tone: "info" | "success" | "error"; text: string } | null>(null);
+  const [localModelOpen, setLocalModelOpen] = useState(false);
 
   useEffect(() => {
     setActiveCategory(initialCategory);
@@ -504,9 +505,13 @@ export function SettingsScreen({
   const showMcpServer = isSearching
     ? matchesFilter(
         normalizedQuery,
-        "ai embedded mcp server local ipc streamable http bearer 26303 ask write read-only approval revision reload install client config reset mcp defaults llama.cpp model prompt",
+        "ai embedded mcp server local ipc streamable http bearer 26303 ask write read-only approval revision reload install client config reset mcp defaults",
         mcpStatus.endpoint || mcpStatus.ipcPath,
       )
+    : activeCategory === "mcp";
+
+  const showLocalModel = isSearching
+    ? matchesFilter(normalizedQuery, "ai mcp local model options ask llama.cpp prompt server url")
     : activeCategory === "mcp";
 
   const showPluginsSecurity = isSearching
@@ -560,6 +565,7 @@ export function SettingsScreen({
     showEditorSwitches ||
     showPreviewSkins ||
     showMcpServer ||
+    showLocalModel ||
     showPluginsSecurity ||
     showWrangling ||
     showShortcuts ||
@@ -957,12 +963,6 @@ export function SettingsScreen({
             )}
 
             {showMcpServer && (
-              <LocalModelForm
-                canShare={hasActiveProject && mcpStatus.running && mcpStatus.allowMcpAccess}
-              />
-            )}
-
-            {showMcpServer && (
               <section className="settings-card" aria-labelledby="settings-heading-mcp">
                 <div className="settings-card__header">
                   <div>
@@ -1175,6 +1175,25 @@ export function SettingsScreen({
                   </div>
                 </div>
               </section>
+            )}
+
+            {showLocalModel && (
+              <details
+                className="local-model-options"
+                onToggle={({ currentTarget }) => {
+                  setLocalModelOpen(currentTarget.open);
+                  if (currentTarget.open) currentTarget.scrollIntoView({ block: "start" });
+                }}
+              >
+                <summary>
+                  Local model options
+                  <Icon name="expand_more" size={20} />
+                </summary>
+                <LocalModelForm
+                  canShare={hasActiveProject && mcpStatus.running && mcpStatus.allowMcpAccess}
+                  isOpen={localModelOpen}
+                />
+              </details>
             )}
 
             {showPluginsSecurity && (

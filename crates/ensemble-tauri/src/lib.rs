@@ -396,6 +396,7 @@ pub fn run() {
             commands::browser::browser_inspect_ssl,
             commands::browser::browser_set_chrome_panel_height,
             commands::system::get_task_manager_telemetry,
+            commands::system::get_local_ai_readiness,
             commands::system::get_help_topics,
             commands::system::get_about_info,
             commands::system::check_for_updates,

@@ -34,7 +34,9 @@ Start a local server with a GGUF file. These settings use two CPU threads, one s
 llama-server -m /path/to/model.gguf -dev none -t 2 -tb 2 -fa on -np 1 -c 2048 --host 127.0.0.1 --port 8080
 ```
 
-Open **Settings > AI & MCP Server > Ask llama.cpp**. Use `http://127.0.0.1:8080/v1` or the full `/v1/chat/completions` URL. Ensemble also accepts `localhost` and pins it to IPv4 loopback. Leave the model ID blank to detect a single model through `GET /v1/models`. For multiple models, enter the exact ID. Ensemble remembers the successful endpoint and model setting on this device.
+Open **Settings > AI & MCP Server** and expand **Local model options** below the MCP controls. Use `http://127.0.0.1:8080/v1` or the full `/v1/chat/completions` URL. Ensemble also accepts `localhost` and pins it to IPv4 loopback. Leave the model ID blank to detect a single model through `GET /v1/models`. For multiple models, enter the exact ID. Ensemble remembers the successful endpoint and model setting on this device.
+
+Other local Chat Completions servers can work if they accept an unauthenticated, non-streaming request with the llama.cpp option `chat_template_kwargs` and return text in `choices[0].message.content`. For an agent that chooses and calls Ensemble tools, use an MCP-capable client with the stdio bridge above. A client that only sends chat requests needs an adapter to run tool calls and pass results back to the model.
 
 Check which program listens on the port. A proxy can forward prompts to other servers. Each prompt starts a new conversation. Ensemble requests up to 256 reply tokens and displays the response as text. For Qwen, it requests that the chat template disable thinking.
 

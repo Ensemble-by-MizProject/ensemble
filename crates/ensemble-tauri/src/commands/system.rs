@@ -143,6 +143,13 @@ pub fn get_task_manager_telemetry(
     })
 }
 
+#[tauri::command]
+pub async fn get_local_ai_readiness() -> AppResult<ensemble_core::LocalAiReadinessReport> {
+    tokio::task::spawn_blocking(ensemble_core::probe_local_ai_readiness)
+        .await
+        .map_err(|e| AppError::Network(format!("Hardware readiness check failed: {}", e)))
+}
+
 pub fn escape_html(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {

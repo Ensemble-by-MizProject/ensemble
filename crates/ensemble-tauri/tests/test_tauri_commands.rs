@@ -442,6 +442,7 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::browser::browser_set_chrome_panel_height",
         // System telemetry & help
         "commands::system::get_task_manager_telemetry",
+        "commands::system::get_local_ai_readiness",
         "commands::system::get_help_topics",
         "commands::system::get_about_info",
         "commands::system::check_for_updates",

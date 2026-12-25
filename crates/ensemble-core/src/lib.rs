@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod debug;
 pub mod diff;
 pub mod fs_secure;
+pub mod local_ai_readiness;
 pub mod lore;
 pub mod lore_graph;
 pub mod paths;
@@ -40,6 +41,10 @@ pub use debug::{
     HardwareInfo,
 };
 pub use diff::{DiffUtil, RgbColor};
+pub use local_ai_readiness::{
+    evaluate_local_ai_readiness, probe_local_ai_readiness, LocalAiHardwareSnapshot,
+    LocalAiReadinessReport, LocalAiScoreBreakdown,
+};
 pub use lore::{
     LoreConflict, LoreEntity, LoreHistoryEvent, LoreManager, LorePlan, LoreReference,
     LoreResolvedConflict,

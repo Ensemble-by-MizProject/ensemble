@@ -46,7 +46,7 @@ const EDITORIAL_TIPS: EditorialTip[] = [
   },
   {
     title: "Connect local assistants via MCP",
-    body: "Open Settings, then AI & MCP Server to ask llama.cpp a question or connect an MCP client through the local bridge.",
+    body: "Open Settings, then AI & MCP Server to connect a local assistant and choose which edits need your approval.",
   },
 ];
 

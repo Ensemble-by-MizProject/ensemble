@@ -979,6 +979,48 @@ export interface AboutInfoDto {
   mcpPort: number;
 }
 
+export type LocalAiReadinessTier =
+  | "not_recommended"
+  | "limited"
+  | "moderate"
+  | "strong"
+  | "enthusiast";
+
+export interface LocalAiHardwareSnapshotDto {
+  osName: string;
+  cpuBrand: string;
+  cpuArch: string;
+  physicalCores: number;
+  logicalThreads: number;
+  simdSupport: string;
+  totalRamBytes: number;
+  availableRamBytes: number;
+  gpuName: string | null;
+  gpuVendor: string;
+  vramBytes: number | null;
+  vramEstimated: boolean;
+  unifiedMemory: boolean;
+}
+
+export interface LocalAiScoreBreakdownDto {
+  ramPoints: number;
+  gpuPoints: number;
+  cpuPoints: number;
+  freeRamPenalty: number;
+}
+
+export interface LocalAiReadinessReportDto {
+  score: number;
+  tier: LocalAiReadinessTier;
+  tierLabel: string;
+  summary: string;
+  recommendedModels: string;
+  expectedSpeed: string;
+  advisories: string[];
+  hardware: LocalAiHardwareSnapshotDto;
+  breakdown: LocalAiScoreBreakdownDto;
+}
+
 export interface UpdateCheckDto {
   currentVersion: string;
   latestVersion: string;

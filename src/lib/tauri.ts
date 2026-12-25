@@ -27,6 +27,7 @@ import type {
   HtmlLintResponseDto,
   InstalledSkillInfoDto,
   LlamaReplyDto,
+  LocalAiReadinessReportDto,
   LoreWorkspaceDto,
   MarketplaceCommentDto,
   MarketplaceCommentsResponseDto,
@@ -2792,6 +2793,40 @@ export const api = {
       description: "Local-first AO3 fanfiction writing studio with live Work Skin preview, HTML diagnostics, lore mapping, and embedded MCP.",
       repository: "https://github.com/Ensemble-by-MizProject/ensemble",
       mcpPort: 26303,
+    };
+  },
+
+  async getLocalAiReadiness(): Promise<LocalAiReadinessReportDto> {
+    if (isTauriRuntime()) return invoke("get_local_ai_readiness");
+    return {
+      score: 0,
+      tier: "limited",
+      tierLabel: "Desktop Runtime Required",
+      summary: "Run Ensemble on your desktop to measure RAM, CPU, and GPU readiness for llama.cpp.",
+      recommendedModels: "Unavailable in browser preview.",
+      expectedSpeed: "Unavailable in browser preview.",
+      advisories: ["Hardware detection requires the Tauri desktop shell."],
+      hardware: {
+        osName: "Browser",
+        cpuBrand: "Unavailable",
+        cpuArch: "unknown",
+        physicalCores: 0,
+        logicalThreads: 0,
+        simdSupport: "Baseline",
+        totalRamBytes: 0,
+        availableRamBytes: 0,
+        gpuName: null,
+        gpuVendor: "CPU-Only / Unknown",
+        vramBytes: null,
+        vramEstimated: false,
+        unifiedMemory: false,
+      },
+      breakdown: {
+        ramPoints: 0,
+        gpuPoints: 0,
+        cpuPoints: 0,
+        freeRamPenalty: 0,
+      },
     };
   },
 
