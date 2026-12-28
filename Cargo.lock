@@ -1195,7 +1195,7 @@ checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
 name = "ensemble-account"
 version = "1.3.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "ensemble-core",
  "ensemble-net",
@@ -1216,7 +1216,7 @@ name = "ensemble-core"
 version = "1.3.0"
 dependencies = [
  "aes",
- "base64 0.22.1",
+ "base64 0.23.1",
  "cbc",
  "chrono",
  "dirs 5.0.1",
@@ -1299,7 +1299,7 @@ dependencies = [
 name = "ensemble-net"
 version = "1.3.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "ensemble-core",
  "log",
@@ -1320,7 +1320,7 @@ dependencies = [
 name = "ensemble-plugin-engine"
 version = "1.3.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "ensemble-core",
  "once_cell",
@@ -1339,7 +1339,7 @@ dependencies = [
 name = "ensemble-tauri"
 version = "1.3.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "clap",
  "ensemble-account",
