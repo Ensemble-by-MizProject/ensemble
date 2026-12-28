@@ -14,8 +14,8 @@
     </p>
   </description>
   <launchable type="desktop-id">ensemble.desktop</launchable>
-  <url type="homepage">https://github.com/Mizumo-prjkt/ensemble</url>
-  <url type="bugtracker">https://github.com/Mizumo-prjkt/ensemble/issues</url>
+  <url type="homepage">https://github.com/Ensemble-by-MizProject/ensemble</url>
+  <url type="bugtracker">https://github.com/Ensemble-by-MizProject/ensemble/issues</url>
   <categories>
     <category>Office</category>
     <category>WordProcessor</category>

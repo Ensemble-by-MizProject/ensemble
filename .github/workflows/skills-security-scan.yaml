@@ -1,0 +1,88 @@
+name: Skills Security Scan
+
+on:
+  pull_request:
+    paths:
+      - 'resources/agent-kit/**'
+      - 'crates/ensemble-mcp/src/skill_security.rs'
+      - 'crates/ensemble-mcp/src/skills_bundle.rs'
+      - 'crates/ensemble-mcp/src/bin/skill_scanner.rs'
+      - 'crates/ensemble-core/src/prompt_guard.rs'
+      - '.github/workflows/skills-security-scan.yaml'
+  push:
+    paths:
+      - 'resources/agent-kit/**'
+      - 'crates/ensemble-mcp/src/skill_security.rs'
+      - 'crates/ensemble-mcp/src/skills_bundle.rs'
+      - 'crates/ensemble-mcp/src/bin/skill_scanner.rs'
+      - 'crates/ensemble-core/src/prompt_guard.rs'
+      - '.github/workflows/skills-security-scan.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skills-security-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan-skills:
+    name: "Scan Bundled Skills and Rules"
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Cargo Build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Detect Modified Skill Entries
+        shell: bash
+        run: |
+          echo "### Skills Security Scan Scope" >> "$GITHUB_STEP_SUMMARY"
+          CHANGED=""
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
+            CHANGED=$(git diff --name-only --diff-filter=ACMRT "origin/${{ github.base_ref }}...HEAD" -- resources/agent-kit/ 2>/dev/null || true)
+            if [ -n "$CHANGED" ]; then
+              echo "Modified files under \`resources/agent-kit/\` in PR:" >> "$GITHUB_STEP_SUMMARY"
+              echo "$CHANGED" | sed 's/^/- `/' | sed 's/$/`/' >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "No file diffs directly under \`resources/agent-kit/\` (validator or workflow change triggered full scan)." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ "${{ github.event_name }}" = "push" ] && [ -n "${{ github.event.before }}" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            CHANGED=$(git diff --name-only --diff-filter=ACMRT "${{ github.event.before }}..${{ github.sha }}" -- resources/agent-kit/ 2>/dev/null || true)
+            if [ -n "$CHANGED" ]; then
+              echo "Modified files under \`resources/agent-kit/\` in push:" >> "$GITHUB_STEP_SUMMARY"
+              echo "$CHANGED" | sed 's/^/- `/' | sed 's/$/`/' >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "No file diffs directly under \`resources/agent-kit/\` (validator or workflow change triggered full scan)." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "Full scan triggered (${{ github.event_name }})." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Verify Zero Unexpected Script Extensions
+        shell: bash
+        run: |
+          UNEXPECTED=$(find resources/agent-kit -type f \( -iname '*.sh' -o -iname '*.py' -o -iname '*.js' -o -iname '*.mjs' -o -iname '*.cjs' -o -iname '*.ts' -o -iname '*.ps1' -o -iname '*.psm1' -o -iname '*.bat' -o -iname '*.cmd' -o -iname '*.exe' \))
+          if [ -n "$UNEXPECTED" ]; then
+            echo "::error::Unexpected executable or script files found under resources/agent-kit:"
+            echo "$UNEXPECTED"
+            exit 1
+          fi
+          echo "Verified zero unexpected script extensions under resources/agent-kit."
+
+      - name: Scan Skills Tree for Malicious Instructions
+        run: cargo run --locked -p ensemble-mcp --bin skill-scanner -- resources/agent-kit/skills resources/agent-kit/agy-plugin/rules
+
+      - name: Run Bundled Skill & Security Validator Tests
+        run: |
+          cargo test --locked -p ensemble-mcp --test test_mcp test_all_bundled_skills_pass_security_validation_and_include_rule_of_thumb
+          cargo test --locked -p ensemble-mcp --test test_mcp test_skill_security_rejects_non_md_injections_links_and_cli
+          cargo test --locked -p ensemble-mcp --test test_mcp test_skill_scanner_cli_accepts_clean_and_rejects_malicious_files

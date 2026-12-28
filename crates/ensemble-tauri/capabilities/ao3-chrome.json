@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "ao3-chrome",
+  "description": "Custom frameless titlebar capability scoped strictly to internal browser chrome webviews",
+  "webviews": ["ao3-chrome", "plugin-browser-chrome-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized",
+    "core:window:allow-set-focus"
+  ]
+}

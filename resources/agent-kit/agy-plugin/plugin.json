@@ -1,0 +1,23 @@
+{
+  "name": "ensemble",
+  "displayName": "Ensemble",
+  "version": "1.3.0",
+  "description": "Connect Google Antigravity directly to your local Ensemble creative writing studio with canon research, craft skills, lore graphs, and AO3 HTML/CSS tools.",
+  "author": {
+    "name": "MizProject / Ensemble Contributors"
+  },
+  "keywords": [
+    "ensemble",
+    "ao3",
+    "fanfiction",
+    "writing",
+    "lore",
+    "workskin",
+    "mcp"
+  ],
+  "suggestedPrompts": [
+    "Summarize my open Ensemble project, active chapter, and any HTML/CSS lint problems.",
+    "Verify canon facts for a crossover character and log [Verified Canon] vs [AU / Twist Divergence] notes in Lore.",
+    "Review Chapter 1 pacing and voice before drafting the next scene in #workskin-compliant AO3 HTML."
+  ]
+}

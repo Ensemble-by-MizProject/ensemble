@@ -1,0 +1,2221 @@
+{
+  "schemaVersion": 1,
+  "releaseTag": "bundled-starter",
+  "fandoms": [
+    {
+      "name": "Arcane: League of Legends (Cartoon 2021)",
+      "aliases": [
+        "Arcane",
+        "LoL Arcane"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Attack on Titan | Shingeki no Kyojin",
+      "aliases": [
+        "AoT",
+        "SnK"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Avatar: The Last Airbender",
+      "aliases": [
+        "ATLA"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "BanG Dream!",
+      "aliases": [
+        "Bandori"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Bleach (Anime & Manga)",
+      "aliases": [
+        "Bleach"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Blue Lock (Anime & Manga)",
+      "aliases": [
+        "BLLK",
+        "Blue Lock"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Bocchi the Rock! (Anime)",
+      "aliases": [
+        "Bocchi",
+        "BTR"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Bungo Stray Dogs",
+      "aliases": [
+        "BSD",
+        "Bungou Stray Dogs"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Chainsaw Man (Anime & Manga)",
+      "aliases": [
+        "CSM"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Deltarune (Video Game)",
+      "aliases": [
+        "Deltarune"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Demon Slayer | Kimetsu no Yaiba",
+      "aliases": [
+        "Demon Slayer",
+        "KnY"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Doctor Who",
+      "aliases": [
+        "Doctor Who (2005)"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Final Fantasy XIV",
+      "aliases": [
+        "FF14",
+        "FFXIV"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Fire Emblem: Three Houses",
+      "aliases": [
+        "FE3H",
+        "Three Houses"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Genshin Impact (Video Game)",
+      "aliases": [
+        "Genshin",
+        "Genshin Impact"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Good Omens (TV)",
+      "aliases": [
+        "Good Omens"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Haikyuu!!",
+      "aliases": [
+        "Haikyu"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Harry Potter - J. K. Rowling",
+      "aliases": [
+        "Harry Potter",
+        "HP"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Hollow Knight (Video Game)",
+      "aliases": [
+        "Hollow Knight"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Honkai: Star Rail (Video Game)",
+      "aliases": [
+        "Honkai Star Rail",
+        "HSR",
+        "Star Rail"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Jujutsu Kaisen (Anime & Manga)",
+      "aliases": [
+        "JJK",
+        "Jujutsu Kaisen"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Legend of Zelda & Related Fandoms",
+      "aliases": [
+        "Breath of the Wild",
+        "LoZ",
+        "Tears of the Kingdom",
+        "Zelda"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Love Live! School Idol Project",
+      "aliases": [
+        "LLSIP",
+        "Love Live"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Marvel Cinematic Universe",
+      "aliases": [
+        "Avengers",
+        "MCU"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Minecraft (Video Game)",
+      "aliases": [
+        "Minecraft"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "My Hero Academia | Boku no Hero Academia",
+      "aliases": [
+        "BNHA",
+        "Boku no Hero Academia",
+        "MHA"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Naruto",
+      "aliases": [
+        "Naruto Shippuden"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "One Piece (Anime & Manga)",
+      "aliases": [
+        "One Piece"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Original Work",
+      "aliases": [
+        "Original",
+        "Original Fiction"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Percy Jackson and the Olympians - Rick Riordan",
+      "aliases": [
+        "Percy Jackson",
+        "PJO"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Persona 5",
+      "aliases": [
+        "P5",
+        "P5R"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Pokemon - All Media Types",
+      "aliases": [
+        "Pokemon"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Project SEKAI COLORFUL STAGE!",
+      "aliases": [
+        "Colorful Stage",
+        "Hatsune Miku: Colorful Stage!",
+        "Project Sekai",
+        "Puroseka"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Sherlock (TV)",
+      "aliases": [
+        "BBC Sherlock"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Star Wars - All Media Types",
+      "aliases": [
+        "Star Wars"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Stranger Things (TV 2016)",
+      "aliases": [
+        "Stranger Things"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Supernatural (TV 2005)",
+      "aliases": [
+        "SPN"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "The Lord of the Rings - All Media Types",
+      "aliases": [
+        "Lord of the Rings",
+        "LOTR"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Undertale (Video Game)",
+      "aliases": [
+        "Undertale"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Vocaloid",
+      "aliases": [
+        "Hatsune Miku",
+        "Piapro Characters"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Wuthering Waves (Video Game)",
+      "aliases": [
+        "WuWa"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Zenless Zone Zero (Video Game)",
+      "aliases": [
+        "ZZZ"
+      ],
+      "fandoms": []
+    }
+  ],
+  "characters": [
+    {
+      "name": "Aang (Avatar)",
+      "aliases": [
+        "Aang"
+      ],
+      "fandoms": [
+        "Avatar: The Last Airbender"
+      ]
+    },
+    {
+      "name": "Aether (Genshin Impact)",
+      "aliases": [
+        "Aether",
+        "Traveler"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Agatsuma Zenitsu",
+      "aliases": [
+        "Zenitsu"
+      ],
+      "fandoms": [
+        "Demon Slayer | Kimetsu no Yaiba"
+      ]
+    },
+    {
+      "name": "Ahsoka Tano",
+      "aliases": [
+        "Ahsoka"
+      ],
+      "fandoms": [
+        "Star Wars - All Media Types"
+      ]
+    },
+    {
+      "name": "Airi Momoi",
+      "aliases": [
+        "Airi"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Aizawa Shouta | Eraserhead",
+      "aliases": [
+        "Aizawa",
+        "Eraserhead"
+      ],
+      "fandoms": [
+        "My Hero Academia | Boku no Hero Academia"
+      ]
+    },
+    {
+      "name": "Aki Hayakawa",
+      "aliases": [
+        "Aki"
+      ],
+      "fandoms": [
+        "Chainsaw Man (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Akito Shinonome",
+      "aliases": [
+        "Akito"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Alhaitham (Genshin Impact)",
+      "aliases": [
+        "Alhaitham"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "An Shiraishi",
+      "aliases": [
+        "An"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Anakin Skywalker",
+      "aliases": [
+        "Darth Vader"
+      ],
+      "fandoms": [
+        "Star Wars - All Media Types"
+      ]
+    },
+    {
+      "name": "Arlecchino (Genshin Impact)",
+      "aliases": [
+        "Arlecchino"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Armin Arlert",
+      "aliases": [
+        "Armin"
+      ],
+      "fandoms": [
+        "Attack on Titan | Shingeki no Kyojin"
+      ]
+    },
+    {
+      "name": "Asa Mitaka",
+      "aliases": [
+        "Asa"
+      ],
+      "fandoms": [
+        "Chainsaw Man (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Aventurine (Honkai: Star Rail)",
+      "aliases": [
+        "Aventurine",
+        "Kakavasha"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Aziraphale (Good Omens)",
+      "aliases": [
+        "Aziraphale"
+      ],
+      "fandoms": [
+        "Good Omens (TV)"
+      ]
+    },
+    {
+      "name": "Bakugou Katsuki",
+      "aliases": [
+        "Bakugo",
+        "Kacchan",
+        "Katsuki"
+      ],
+      "fandoms": [
+        "My Hero Academia | Boku no Hero Academia"
+      ]
+    },
+    {
+      "name": "Blade (Honkai: Star Rail)",
+      "aliases": [
+        "Blade",
+        "Yingxing"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Bucky Barnes",
+      "aliases": [
+        "Winter Soldier"
+      ],
+      "fandoms": [
+        "Marvel Cinematic Universe"
+      ]
+    },
+    {
+      "name": "Caelus (Honkai: Star Rail)",
+      "aliases": [
+        "Caelus",
+        "Trailblazer"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Caitlyn (League of Legends)",
+      "aliases": [
+        "Cait",
+        "Caitlyn"
+      ],
+      "fandoms": [
+        "Arcane: League of Legends (Cartoon 2021)"
+      ]
+    },
+    {
+      "name": "Crowley (Good Omens)",
+      "aliases": [
+        "Crowley"
+      ],
+      "fandoms": [
+        "Good Omens (TV)"
+      ]
+    },
+    {
+      "name": "Dan Heng (Honkai: Star Rail)",
+      "aliases": [
+        "Dan Heng"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Denji (Chainsaw Man)",
+      "aliases": [
+        "Denji"
+      ],
+      "fandoms": [
+        "Chainsaw Man (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Diluc (Genshin Impact)",
+      "aliases": [
+        "Diluc"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Dr. Ratio (Honkai: Star Rail)",
+      "aliases": [
+        "Dr. Ratio",
+        "Veritas Ratio"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Draco Malfoy",
+      "aliases": [
+        "Draco"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Ekko (League of Legends)",
+      "aliases": [
+        "Ekko"
+      ],
+      "fandoms": [
+        "Arcane: League of Legends (Cartoon 2021)"
+      ]
+    },
+    {
+      "name": "Emu Otori",
+      "aliases": [
+        "Emu"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Ena Shinonome",
+      "aliases": [
+        "Ena"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Eren Yeager",
+      "aliases": [
+        "Eren"
+      ],
+      "fandoms": [
+        "Attack on Titan | Shingeki no Kyojin"
+      ]
+    },
+    {
+      "name": "Firefly (Honkai: Star Rail)",
+      "aliases": [
+        "Firefly",
+        "SAM"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Furina (Genshin Impact)",
+      "aliases": [
+        "Furina"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Fushiguro Megumi",
+      "aliases": [
+        "Megumi"
+      ],
+      "fandoms": [
+        "Jujutsu Kaisen (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Getou Suguru",
+      "aliases": [
+        "Geto",
+        "Suguru Geto"
+      ],
+      "fandoms": [
+        "Jujutsu Kaisen (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Gojou Satoru",
+      "aliases": [
+        "Gojo",
+        "Satoru Gojo"
+      ],
+      "fandoms": [
+        "Jujutsu Kaisen (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Goto Hitori",
+      "aliases": [
+        "Bocchi",
+        "Hitori Gotoh"
+      ],
+      "fandoms": [
+        "Bocchi the Rock! (Anime)"
+      ]
+    },
+    {
+      "name": "Harry Potter",
+      "aliases": [
+        "Harry"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Haruka Kiritani",
+      "aliases": [
+        "Haruka"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Hashibira Inosuke",
+      "aliases": [
+        "Inosuke"
+      ],
+      "fandoms": [
+        "Demon Slayer | Kimetsu no Yaiba"
+      ]
+    },
+    {
+      "name": "Hatsune Miku",
+      "aliases": [
+        "Miku"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!",
+        "Vocaloid"
+      ]
+    },
+    {
+      "name": "Hermione Granger",
+      "aliases": [
+        "Hermione"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Honami Mochizuki",
+      "aliases": [
+        "Honami"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Hu Tao (Genshin Impact)",
+      "aliases": [
+        "Hu Tao"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Ichika Hoshino",
+      "aliases": [
+        "Ichika"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Ijichi Nijika",
+      "aliases": [
+        "Nijika"
+      ],
+      "fandoms": [
+        "Bocchi the Rock! (Anime)"
+      ]
+    },
+    {
+      "name": "Itadori Yuuji",
+      "aliases": [
+        "Yuji",
+        "Yuuji"
+      ],
+      "fandoms": [
+        "Jujutsu Kaisen (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Jayce (League of Legends)",
+      "aliases": [
+        "Jayce"
+      ],
+      "fandoms": [
+        "Arcane: League of Legends (Cartoon 2021)"
+      ]
+    },
+    {
+      "name": "Jing Yuan (Honkai: Star Rail)",
+      "aliases": [
+        "Jing Yuan"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Jinx (League of Legends)",
+      "aliases": [
+        "Jinx",
+        "Powder"
+      ],
+      "fandoms": [
+        "Arcane: League of Legends (Cartoon 2021)"
+      ]
+    },
+    {
+      "name": "Kaedehara Kazuha",
+      "aliases": [
+        "Kazuha"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Kaeya (Genshin Impact)",
+      "aliases": [
+        "Kaeya"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Kafka (Honkai: Star Rail)",
+      "aliases": [
+        "Kafka"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Kagamine Len",
+      "aliases": [
+        "Len"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!",
+        "Vocaloid"
+      ]
+    },
+    {
+      "name": "Kagamine Rin",
+      "aliases": [
+        "Rin"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!",
+        "Vocaloid"
+      ]
+    },
+    {
+      "name": "KAITO (Vocaloid)",
+      "aliases": [
+        "KAITO"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!",
+        "Vocaloid"
+      ]
+    },
+    {
+      "name": "Kamado Nezuko",
+      "aliases": [
+        "Nezuko"
+      ],
+      "fandoms": [
+        "Demon Slayer | Kimetsu no Yaiba"
+      ]
+    },
+    {
+      "name": "Kamado Tanjirou",
+      "aliases": [
+        "Tanjiro"
+      ],
+      "fandoms": [
+        "Demon Slayer | Kimetsu no Yaiba"
+      ]
+    },
+    {
+      "name": "Kanade Yoisaki",
+      "aliases": [
+        "Kanade"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Katara (Avatar)",
+      "aliases": [
+        "Katara"
+      ],
+      "fandoms": [
+        "Avatar: The Last Airbender"
+      ]
+    },
+    {
+      "name": "Kaveh (Genshin Impact)",
+      "aliases": [
+        "Kaveh"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Kita Ikuyo",
+      "aliases": [
+        "Kita"
+      ],
+      "fandoms": [
+        "Bocchi the Rock! (Anime)"
+      ]
+    },
+    {
+      "name": "Kohane Azusawa",
+      "aliases": [
+        "Kohane"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Kugisaki Nobara",
+      "aliases": [
+        "Nobara"
+      ],
+      "fandoms": [
+        "Jujutsu Kaisen (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Levi Ackerman",
+      "aliases": [
+        "Levi"
+      ],
+      "fandoms": [
+        "Attack on Titan | Shingeki no Kyojin"
+      ]
+    },
+    {
+      "name": "Loki (Marvel)",
+      "aliases": [
+        "Loki"
+      ],
+      "fandoms": [
+        "Marvel Cinematic Universe"
+      ]
+    },
+    {
+      "name": "Luke Skywalker",
+      "aliases": [
+        "Luke"
+      ],
+      "fandoms": [
+        "Star Wars - All Media Types"
+      ]
+    },
+    {
+      "name": "Lumine (Genshin Impact)",
+      "aliases": [
+        "Lumine",
+        "Traveler"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Mafuyu Asahina",
+      "aliases": [
+        "Mafuyu"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "March 7th (Honkai: Star Rail)",
+      "aliases": [
+        "March 7th"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Megurine Luka",
+      "aliases": [
+        "Luka"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!",
+        "Vocaloid"
+      ]
+    },
+    {
+      "name": "MEIKO (Vocaloid)",
+      "aliases": [
+        "MEIKO"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!",
+        "Vocaloid"
+      ]
+    },
+    {
+      "name": "Midoriya Izuku",
+      "aliases": [
+        "Deku",
+        "Izuku"
+      ],
+      "fandoms": [
+        "My Hero Academia | Boku no Hero Academia"
+      ]
+    },
+    {
+      "name": "Mikasa Ackerman",
+      "aliases": [
+        "Mikasa"
+      ],
+      "fandoms": [
+        "Attack on Titan | Shingeki no Kyojin"
+      ]
+    },
+    {
+      "name": "Minori Hanasato",
+      "aliases": [
+        "Minori"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Mizuki Akiyama",
+      "aliases": [
+        "Mizuki"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Nahida (Genshin Impact)",
+      "aliases": [
+        "Nahida"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Nanami Kento",
+      "aliases": [
+        "Nanami"
+      ],
+      "fandoms": [
+        "Jujutsu Kaisen (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Nene Kusanagi",
+      "aliases": [
+        "Nene"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Neuvillette (Genshin Impact)",
+      "aliases": [
+        "Neuvillette"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Obi-Wan Kenobi",
+      "aliases": [
+        "Ben Kenobi"
+      ],
+      "fandoms": [
+        "Star Wars - All Media Types"
+      ]
+    },
+    {
+      "name": "Original Character(s)",
+      "aliases": [
+        "OC",
+        "Original Characters"
+      ],
+      "fandoms": [
+        "Original Work"
+      ]
+    },
+    {
+      "name": "Original Female Character(s)",
+      "aliases": [
+        "OFC"
+      ],
+      "fandoms": [
+        "Original Work"
+      ]
+    },
+    {
+      "name": "Original Male Character(s)",
+      "aliases": [
+        "OMC"
+      ],
+      "fandoms": [
+        "Original Work"
+      ]
+    },
+    {
+      "name": "Paimon (Genshin Impact)",
+      "aliases": [
+        "Paimon"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Peter Parker",
+      "aliases": [
+        "Spider-Man"
+      ],
+      "fandoms": [
+        "Marvel Cinematic Universe"
+      ]
+    },
+    {
+      "name": "Power (Chainsaw Man)",
+      "aliases": [
+        "Power"
+      ],
+      "fandoms": [
+        "Chainsaw Man (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Raiden Ei | Raiden Shogun (Genshin Impact)",
+      "aliases": [
+        "Beelzebul",
+        "Ei",
+        "Raiden Shogun"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Remus Lupin",
+      "aliases": [
+        "Moony",
+        "Remus"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Robin (Honkai: Star Rail)",
+      "aliases": [
+        "Robin"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Ron Weasley",
+      "aliases": [
+        "Ron"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Rui Kamishiro",
+      "aliases": [
+        "Rui"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Saki Tenma",
+      "aliases": [
+        "Saki"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Scaramouche | Wanderer (Genshin Impact)",
+      "aliases": [
+        "Kunikuzushi",
+        "Scaramouche",
+        "Wanderer"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Severus Snape",
+      "aliases": [
+        "Snape"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Shiho Hinomori",
+      "aliases": [
+        "Shiho"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Shizuku Hinomori",
+      "aliases": [
+        "Shizuku"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Sirius Black",
+      "aliases": [
+        "Padfoot",
+        "Sirius"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Sokka (Avatar)",
+      "aliases": [
+        "Sokka"
+      ],
+      "fandoms": [
+        "Avatar: The Last Airbender"
+      ]
+    },
+    {
+      "name": "Stelle (Honkai: Star Rail)",
+      "aliases": [
+        "Stelle",
+        "Trailblazer"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Steve Rogers",
+      "aliases": [
+        "Captain America"
+      ],
+      "fandoms": [
+        "Marvel Cinematic Universe"
+      ]
+    },
+    {
+      "name": "Sunday (Honkai: Star Rail)",
+      "aliases": [
+        "Sunday"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Takami Keigo | Hawks",
+      "aliases": [
+        "Hawks"
+      ],
+      "fandoms": [
+        "My Hero Academia | Boku no Hero Academia"
+      ]
+    },
+    {
+      "name": "Tartaglia | Childe (Genshin Impact)",
+      "aliases": [
+        "Ajax",
+        "Childe",
+        "Tartaglia"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Todoroki Shouto",
+      "aliases": [
+        "Shoto",
+        "Shouto"
+      ],
+      "fandoms": [
+        "My Hero Academia | Boku no Hero Academia"
+      ]
+    },
+    {
+      "name": "Tony Stark",
+      "aliases": [
+        "Iron Man"
+      ],
+      "fandoms": [
+        "Marvel Cinematic Universe"
+      ]
+    },
+    {
+      "name": "Toph Beifong",
+      "aliases": [
+        "Toph"
+      ],
+      "fandoms": [
+        "Avatar: The Last Airbender"
+      ]
+    },
+    {
+      "name": "Toya Aoyagi",
+      "aliases": [
+        "Toya"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Tsukasa Tenma",
+      "aliases": [
+        "Tsukasa"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Uraraka Ochako",
+      "aliases": [
+        "Ochako"
+      ],
+      "fandoms": [
+        "My Hero Academia | Boku no Hero Academia"
+      ]
+    },
+    {
+      "name": "Venti (Genshin Impact)",
+      "aliases": [
+        "Barbatos",
+        "Venti"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Vi (League of Legends)",
+      "aliases": [
+        "Vi",
+        "Violet"
+      ],
+      "fandoms": [
+        "Arcane: League of Legends (Cartoon 2021)"
+      ]
+    },
+    {
+      "name": "Viktor (League of Legends)",
+      "aliases": [
+        "Viktor"
+      ],
+      "fandoms": [
+        "Arcane: League of Legends (Cartoon 2021)"
+      ]
+    },
+    {
+      "name": "Xiao (Genshin Impact)",
+      "aliases": [
+        "Alatus",
+        "Xiao"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Yae Miko (Genshin Impact)",
+      "aliases": [
+        "Yae Miko"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Yamada Ryo",
+      "aliases": [
+        "Ryo"
+      ],
+      "fandoms": [
+        "Bocchi the Rock! (Anime)"
+      ]
+    },
+    {
+      "name": "Zhongli (Genshin Impact)",
+      "aliases": [
+        "Morax",
+        "Zhongli"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Zuko (Avatar)",
+      "aliases": [
+        "Zuko"
+      ],
+      "fandoms": [
+        "Avatar: The Last Airbender"
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "name": "Aang/Katara (Avatar)",
+      "aliases": [
+        "Kataang"
+      ],
+      "fandoms": [
+        "Avatar: The Last Airbender"
+      ]
+    },
+    {
+      "name": "Aether & Lumine (Genshin Impact)",
+      "aliases": [
+        "Traveler Twins"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Ahsoka Tano & Anakin Skywalker",
+      "aliases": [
+        "Snips & Skyguy"
+      ],
+      "fandoms": [
+        "Star Wars - All Media Types"
+      ]
+    },
+    {
+      "name": "Aizawa Shouta | Eraserhead & Midoriya Izuku",
+      "aliases": [
+        "Dadazawa"
+      ],
+      "fandoms": [
+        "My Hero Academia | Boku no Hero Academia"
+      ]
+    },
+    {
+      "name": "Akiyama Mizuki & Yoisaki Kanade",
+      "aliases": [
+        "Mizukana"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Akiyama Mizuki/Shinonome Ena",
+      "aliases": [
+        "Mizuena"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Alhaitham/Kaveh (Genshin Impact)",
+      "aliases": [
+        "Haikaveh",
+        "Kavehtham"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Anakin Skywalker & Obi-Wan Kenobi",
+      "aliases": [
+        "Obi-Wan & Anakin"
+      ],
+      "fandoms": [
+        "Star Wars - All Media Types"
+      ]
+    },
+    {
+      "name": "Aoyagi Toya/Shinonome Akito",
+      "aliases": [
+        "Akitoya"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Asahina Mafuyu/Yoisaki Kanade",
+      "aliases": [
+        "Kanamafu"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Aventurine/Dr. Ratio (Honkai: Star Rail)",
+      "aliases": [
+        "Ratiorine"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Aziraphale/Crowley (Good Omens)",
+      "aliases": [
+        "Ineffable Husbands"
+      ],
+      "fandoms": [
+        "Good Omens (TV)"
+      ]
+    },
+    {
+      "name": "Azusawa Kohane/Shiraishi An",
+      "aliases": [
+        "Anhane"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Bakugou Katsuki/Midoriya Izuku",
+      "aliases": [
+        "Bakudeku",
+        "bkdk"
+      ],
+      "fandoms": [
+        "My Hero Academia | Boku no Hero Academia"
+      ]
+    },
+    {
+      "name": "Blade/Dan Heng (Honkai: Star Rail)",
+      "aliases": [
+        "Renheng"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Bucky Barnes/Steve Rogers",
+      "aliases": [
+        "Stucky"
+      ],
+      "fandoms": [
+        "Marvel Cinematic Universe"
+      ]
+    },
+    {
+      "name": "Caelus & March 7th & Dan Heng",
+      "aliases": [
+        "Astral Express Trio"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Caitlyn/Vi (League of Legends)",
+      "aliases": [
+        "Caitvi",
+        "Piltover's Finest"
+      ],
+      "fandoms": [
+        "Arcane: League of Legends (Cartoon 2021)"
+      ]
+    },
+    {
+      "name": "Diluc/Kaeya (Genshin Impact)",
+      "aliases": [
+        "Kaeluc",
+        "Luckae"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Draco Malfoy/Harry Potter",
+      "aliases": [
+        "Drarry"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Firefly/Stelle (Honkai: Star Rail)",
+      "aliases": [
+        "Stellefly"
+      ],
+      "fandoms": [
+        "Honkai: Star Rail (Video Game)"
+      ]
+    },
+    {
+      "name": "Furina/Neuvillette (Genshin Impact)",
+      "aliases": [
+        "Neuvifuri"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Fushiguro Megumi & Itadori Yuuji & Kugisaki Nobara",
+      "aliases": [
+        "First Years"
+      ],
+      "fandoms": [
+        "Jujutsu Kaisen (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Fushiguro Megumi/Itadori Yuuji",
+      "aliases": [
+        "Itafushi"
+      ],
+      "fandoms": [
+        "Jujutsu Kaisen (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Getou Suguru/Gojou Satoru",
+      "aliases": [
+        "SatoSugu"
+      ],
+      "fandoms": [
+        "Jujutsu Kaisen (Anime & Manga)"
+      ]
+    },
+    {
+      "name": "Goto Hitori/Kita Ikuyo",
+      "aliases": [
+        "Bokit"
+      ],
+      "fandoms": [
+        "Bocchi the Rock! (Anime)"
+      ]
+    },
+    {
+      "name": "Hanasato Minori/Kiritani Haruka",
+      "aliases": [
+        "Minoharu"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Harry Potter & Hermione Granger & Ron Weasley",
+      "aliases": [
+        "Golden Trio"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Hatsune Miku/Megurine Luka",
+      "aliases": [
+        "MikuLuka",
+        "Negitoro"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!",
+        "Vocaloid"
+      ]
+    },
+    {
+      "name": "Hermione Granger/Ron Weasley",
+      "aliases": [
+        "Romione"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Hinomori Shizuku/Momoi Airi",
+      "aliases": [
+        "Shizuairi"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Hoshino Ichika/Tenma Saki",
+      "aliases": [
+        "Ichisaki"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Ijichi Nijika/Yamada Ryo",
+      "aliases": [
+        "Nijiryo"
+      ],
+      "fandoms": [
+        "Bocchi the Rock! (Anime)"
+      ]
+    },
+    {
+      "name": "Jayce/Viktor (League of Legends)",
+      "aliases": [
+        "Jayvik"
+      ],
+      "fandoms": [
+        "Arcane: League of Legends (Cartoon 2021)"
+      ]
+    },
+    {
+      "name": "Jinx & Vi (League of Legends)",
+      "aliases": [
+        "Powder & Vi"
+      ],
+      "fandoms": [
+        "Arcane: League of Legends (Cartoon 2021)"
+      ]
+    },
+    {
+      "name": "Kaedehara Kazuha/Scaramouche | Wanderer",
+      "aliases": [
+        "Kazuscara"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Kagamine Len & Kagamine Rin",
+      "aliases": [
+        "Rin & Len"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!",
+        "Vocaloid"
+      ]
+    },
+    {
+      "name": "KAITO/MEIKO (Vocaloid)",
+      "aliases": [
+        "KaiMei"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!",
+        "Vocaloid"
+      ]
+    },
+    {
+      "name": "Kamado Nezuko & Kamado Tanjirou",
+      "aliases": [
+        "Kamado Siblings"
+      ],
+      "fandoms": [
+        "Demon Slayer | Kimetsu no Yaiba"
+      ]
+    },
+    {
+      "name": "Kamishiro Rui/Tenma Tsukasa",
+      "aliases": [
+        "Ruikasa"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Katara/Zuko (Avatar)",
+      "aliases": [
+        "Zutara"
+      ],
+      "fandoms": [
+        "Avatar: The Last Airbender"
+      ]
+    },
+    {
+      "name": "Kusanagi Nene/Otori Emu",
+      "aliases": [
+        "Emunene"
+      ],
+      "fandoms": [
+        "Project SEKAI COLORFUL STAGE!"
+      ]
+    },
+    {
+      "name": "Midoriya Izuku/Todoroki Shouto",
+      "aliases": [
+        "Tododeku"
+      ],
+      "fandoms": [
+        "My Hero Academia | Boku no Hero Academia"
+      ]
+    },
+    {
+      "name": "Midoriya Izuku/Uraraka Ochako",
+      "aliases": [
+        "Izuocha"
+      ],
+      "fandoms": [
+        "My Hero Academia | Boku no Hero Academia"
+      ]
+    },
+    {
+      "name": "Peter Parker & Tony Stark",
+      "aliases": [
+        "Irondad"
+      ],
+      "fandoms": [
+        "Marvel Cinematic Universe"
+      ]
+    },
+    {
+      "name": "Raiden Ei | Raiden Shogun/Yae Miko (Genshin Impact)",
+      "aliases": [
+        "EiMiko"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    },
+    {
+      "name": "Sirius Black/Remus Lupin",
+      "aliases": [
+        "Wolfstar"
+      ],
+      "fandoms": [
+        "Harry Potter - J. K. Rowling"
+      ]
+    },
+    {
+      "name": "Tartaglia | Childe/Zhongli (Genshin Impact)",
+      "aliases": [
+        "Zhongchi"
+      ],
+      "fandoms": [
+        "Genshin Impact (Video Game)"
+      ]
+    }
+  ],
+  "freeforms": [
+    {
+      "name": "Action/Adventure",
+      "aliases": [
+        "Action",
+        "Adventure"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Alternate Universe - Canon Divergence",
+      "aliases": [
+        "AU - Canon Divergence",
+        "Canon Divergence"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Alternate Universe - Coffee Shops & Cafes",
+      "aliases": [
+        "Coffee Shop AU"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Alternate Universe - College/University",
+      "aliases": [
+        "College AU"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Alternate Universe - Fantasy",
+      "aliases": [
+        "Fantasy AU"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Alternate Universe - Modern Setting",
+      "aliases": [
+        "Modern AU"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Alternate Universe - Soulmates",
+      "aliases": [
+        "Soulmate AU"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Angst",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Angst with a Happy Ending",
+      "aliases": [
+        "Angst with a Happy End"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Canon Compliant",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Character Study",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Complete",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Crack",
+      "aliases": [
+        "Crackfic"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Crack Treated Seriously",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Crossover",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Dead Dove: Do Not Eat",
+      "aliases": [
+        "DD:DNE"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Domestic Fluff",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Drama",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Emotional Hurt/Comfort",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Enemies to Lovers",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Epilogue",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Epistolary",
+      "aliases": [
+        "Social Media AU",
+        "Texting"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Established Relationship",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Family Feels",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "First Kiss",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Fix-It",
+      "aliases": [
+        "Canon Fix-It"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Fluff",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Fluff and Angst",
+      "aliases": [
+        "Angst and Fluff"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Found Family",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Friends to Lovers",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Friendship",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Getting Together",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Humor",
+      "aliases": [
+        "Comedy"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Hurt/Comfort",
+      "aliases": [
+        "H/C"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Identity Reveal",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Introspection",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Magic",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Missing Scene",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Misunderstandings",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Mutual Pining",
+      "aliases": [
+        "Pining"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Mystery",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "No Beta We Die Like Men",
+      "aliases": [
+        "Unbeta'd"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "One Shot",
+      "aliases": [
+        "Oneshot"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Post-Canon",
+      "aliases": [
+        "Post Canon"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "POV First Person",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "POV Third Person",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Pre-Canon",
+      "aliases": [
+        "Pre Canon"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Protective Behavior",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Romance",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Sci-Fi",
+      "aliases": [
+        "Science Fiction"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Secret Identity",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Sibling Bonding",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Slice of Life",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Slow Burn",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Time Travel",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Time Travel Fix-It",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Trust Issues",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Whump",
+      "aliases": [],
+      "fandoms": []
+    },
+    {
+      "name": "Work In Progress",
+      "aliases": [
+        "WIP"
+      ],
+      "fandoms": []
+    },
+    {
+      "name": "Worldbuilding",
+      "aliases": [],
+      "fandoms": []
+    }
+  ]
+}

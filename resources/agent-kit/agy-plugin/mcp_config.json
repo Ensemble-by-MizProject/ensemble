@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ensemble-ao3-typewriter": {
+      "command": "ensemble",
+      "args": ["--mcp-bridge"]
+    }
+  }
+}

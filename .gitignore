@@ -14,7 +14,12 @@ compile_commands.json
 .cache/
 build-win/
 __pycache__/
-tools/
+/tools/
 *.AppImage
 dist/
 target/
+node_modules/
+ao3_fetch_result.json
+scripts/debug_responses/
+knowledge-internals/
+graphify-out/
