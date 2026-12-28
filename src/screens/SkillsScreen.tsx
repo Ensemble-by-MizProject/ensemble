@@ -6,21 +6,25 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { useI18n } from "../i18n";
 import { api, copyToClipboard, openSkillMarkdownDialog } from "../lib/tauri";
 import type {
   AppSettingsDto,
   InstalledSkillInfoDto,
+  LocalSkillPackageInspectionDto,
   MarketplaceRuntimeInfoDto,
   RemoteSkillInspectionDto,
   SkillSecurityReportDto,
 } from "../types/ipc";
 import { RemoteSkillReviewModal } from "../components/skills/RemoteSkillReviewModal";
+import { SkillPackageReviewModal } from "../components/skills/SkillPackageReviewModal";
 import { SkillSecurityReviewModal } from "../components/skills/SkillSecurityReviewModal";
 import { Button } from "../components/ui/Button";
 import { ContextualPillPopover } from "../components/ui/ContextualPillPopover";
 import { Icon } from "../components/ui/Icon";
 import { M3LoadingIndicator } from "../components/ui/M3LoadingIndicator";
 import { ModalDialog } from "../components/ui/ModalDialog";
+import { SelectField } from "../components/ui/SelectField";
 import { SplitPillButton } from "../components/ui/SplitPillButton";
 import { SwitchControl } from "../components/ui/SwitchControl";
 import { EmptyStateCard, ErrorStateCard, LoadingStateCard } from "../components/ui/StateCards";
@@ -31,6 +35,7 @@ export type SkillsScreenTab = "bundled" | "local" | "security";
 export interface SkillsScreenProps {
   onBack?: () => void;
   showHeaderBack?: boolean;
+  initialSearch?: string;
   initialTab?: SkillsScreenTab;
   settings: AppSettingsDto;
   onOpenMarketplace?: () => void;
@@ -45,17 +50,21 @@ function formatByteSize(bytes: number): string {
 export function SkillsScreen({
   onBack,
   showHeaderBack = true,
+  initialSearch = "",
   initialTab = "bundled",
   settings,
   onOpenMarketplace,
   onNotify,
 }: SkillsScreenProps) {
+  const { t } = useI18n();
   const searchInputId = useId();
+  const categorySelectId = useId();
   const remoteInputId = useId();
   const tablistId = useId();
 
   const [activeTab, setActiveTab] = useState<SkillsScreenTab>(initialTab);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [selectedCategory, setSelectedCategory] = useState("all");
   const [skills, setSkills] = useState<InstalledSkillInfoDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncingAgents, setSyncingAgents] = useState(false);
@@ -73,6 +82,12 @@ export function SkillsScreen({
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
+
+  const [packageOpen, setPackageOpen] = useState(false);
+  const [packageInspection, setPackageInspection] = useState<LocalSkillPackageInspectionDto | null>(null);
+  const [packageLoading, setPackageLoading] = useState(false);
+  const [packageError, setPackageError] = useState<string | null>(null);
+  const [packageInstalling, setPackageInstalling] = useState(false);
 
   const [runtimeInfo, setRuntimeInfo] = useState<MarketplaceRuntimeInfoDto | null>(null);
   const [remoteSourceInput, setRemoteSourceInput] = useState("");
@@ -116,11 +131,11 @@ export function SkillsScreen({
       setSkills(list);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setLoadError(message || "Failed to load bundled and local agent skills.");
+      setLoadError(message || t("skills.loadErrorFallback"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadSkills();
@@ -146,17 +161,27 @@ export function SkillsScreen({
     [skills],
   );
 
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of skills) {
+      if (s.category) set.add(s.category);
+    }
+    return Array.from(set).sort();
+  }, [skills]);
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filterList = useCallback(
-    (items: InstalledSkillInfoDto[]) => {
-      if (!normalizedQuery) return items;
-      return items.filter((item) => {
-        const haystack = `${item.title} ${item.slug} ${item.author} ${item.uri} ${item.description}`.toLowerCase();
+    (items: InstalledSkillInfoDto[]) =>
+      items.filter((item) => {
+        if (selectedCategory !== "all" && (item.category ?? "") !== selectedCategory) {
+          return false;
+        }
+        if (!normalizedQuery) return true;
+        const haystack = `${item.title} ${item.slug} ${item.author} ${item.uri} ${item.description} ${item.category ?? ""} ${item.subcategory ?? ""} ${item.fandom ?? ""} ${(item.tags ?? []).join(" ")}`.toLowerCase();
         return haystack.includes(normalizedQuery);
-      });
-    },
-    [normalizedQuery],
+      }),
+    [normalizedQuery, selectedCategory],
   );
 
   const filteredBundled = useMemo(() => filterList(bundledSkills), [bundledSkills, filterList]);
@@ -172,20 +197,72 @@ export function SkillsScreen({
       setReviewReport(report);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setReviewError(message || "Failed to inspect skill Markdown file.");
+      setReviewError(message || t("skills.err.inspect"));
     } finally {
       setReviewLoading(false);
     }
-  }, []);
+  }, [t]);
+
+  const openPackageInspection = useCallback(
+    async (path: string) => {
+      setPackageOpen(true);
+      setPackageInspection(null);
+      setPackageError(null);
+      setPackageLoading(true);
+      try {
+        const inspected = await api.inspectSkillPackage(path);
+        setPackageInspection(inspected);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setPackageError(message || t("skills.err.inspect"));
+      } finally {
+        setPackageLoading(false);
+      }
+    },
+    [t],
+  );
 
   const handleChooseLocalSkill = async () => {
     try {
       const filePath = await openSkillMarkdownDialog();
       if (!filePath) return;
-      await openSkillInspection(filePath);
+      await openPackageInspection(filePath);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Could not open skill file: ${message}`, "danger");
+      notify(t("skills.err.openFile", { message }), "danger");
+    }
+  };
+
+  const handleConfirmPackageInstall = async (
+    inspectionId: string,
+    selectedSlugs: string[],
+    allowOverwrite: boolean,
+  ) => {
+    setPackageInstalling(true);
+    try {
+      const res = await api.installStagedSkillPackage(
+        inspectionId,
+        selectedSlugs,
+        allowOverwrite,
+      );
+      setSkills(res.skills);
+      if (res.installedSlugs.length > 0) {
+        setPackageOpen(false);
+        setPackageInspection(null);
+        setPackageError(null);
+        setActiveTab("local");
+        notify(
+          t("skills.toast.installedRemote", { slugs: res.installedSlugs.join(", ") }),
+          "success",
+        );
+      } else if (res.skippedMessages.length > 0) {
+        notify(res.skippedMessages[0], "warning");
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(message, "danger");
+    } finally {
+      setPackageInstalling(false);
     }
   };
 
@@ -196,7 +273,7 @@ export function SkillsScreen({
       const result = await api.importLocalSkill(reviewPath, slugOverride, authorOverride);
       if (!result.imported) {
         setReviewReport(result.report);
-        notify(result.report.summary || "Skill import blocked by security validation.", "danger");
+        notify(result.report.summary || t("skills.err.importBlocked"), "danger");
         return;
       }
       setReviewPath(null);
@@ -205,7 +282,7 @@ export function SkillsScreen({
       await loadSkills();
       setActiveTab("local");
       notify(
-        `Imported "${result.slug}" at ${result.uri} after passing security validation.`,
+        t("skills.toast.imported", { slug: result.slug, uri: result.uri }),
         "success",
       );
     } catch (err) {
@@ -222,17 +299,20 @@ export function SkillsScreen({
     try {
       const res = await api.installMcpAgentConfigs();
       if (res.errors.length > 0) {
-        notify(`Synced skills with warnings: ${res.errors[0]}`, "warning");
+        notify(t("skills.toast.syncWarn", { message: res.errors[0] }), "warning");
       } else {
         notify(
-          `Synced bundled offline skills across ${res.updatedConfigs.length} agent configs and ${res.installedManuals.length} skill files.`,
+          t("skills.toast.syncSuccess", {
+            configs: res.updatedConfigs.length,
+            manuals: res.installedManuals.length,
+          }),
           "success",
         );
       }
       await loadSkills();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Failed syncing agent skills: ${message}`, "danger");
+      notify(t("skills.err.syncFailed", { message }), "danger");
     } finally {
       setSyncingAgents(false);
     }
@@ -248,12 +328,14 @@ export function SkillsScreen({
         setPreviewSkill(refreshed);
       }
       notify(
-        `${skill.title} ${enabled ? "enabled for MCP and AI agents" : "disabled"}.`,
+        enabled
+          ? t("skills.toast.toggledOn", { title: skill.title })
+          : t("skills.toast.toggledOff", { title: skill.title }),
         "info",
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Failed updating skill state: ${message}`, "danger");
+      notify(t("skills.err.toggleFailed", { message }), "danger");
     } finally {
       setBusySlug(null);
     }
@@ -267,10 +349,10 @@ export function SkillsScreen({
       if (previewSkill?.uri === skill.uri) {
         setPreviewSkill(null);
       }
-      notify(`Removed custom skill "${skill.title}".`, "info");
+      notify(t("skills.toast.removed", { title: skill.title }), "info");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Failed removing skill: ${message}`, "danger");
+      notify(t("skills.err.removeFailed", { message }), "danger");
     } finally {
       setBusySlug(null);
     }
@@ -279,7 +361,7 @@ export function SkillsScreen({
   const handleInspectRemoteSource = async () => {
     const trimmed = remoteSourceInput.trim();
     if (!trimmed) {
-      notify("Enter a GitHub repository URL or single-skill install spec.", "warning");
+      notify(t("skills.err.emptyRemote"), "warning");
       return;
     }
     setRemoteBusy(true);
@@ -300,11 +382,11 @@ export function SkillsScreen({
       const res = await api.checkCommunitySkillUpdates();
       if (res.stagedInspection) {
         setRemoteInspection(res.stagedInspection);
-        notify("Found upstream skill updates ready for review.", "info");
+        notify(t("skills.toast.updatesFound"), "info");
       } else if (res.errors.length > 0) {
-        notify(`Update check completed with errors: ${res.errors[0]}`, "warning");
+        notify(t("skills.toast.updateErrors", { message: res.errors[0] }), "warning");
       } else {
-        notify("All installed GitHub skills are up to date.", "success");
+        notify(t("skills.toast.upToDate"), "success");
       }
       await loadSkills();
     } catch (err) {
@@ -320,10 +402,13 @@ export function SkillsScreen({
     try {
       const res = await api.syncSkillRevocations();
       if (res.error) {
-        notify(`Advisories sync warning: ${res.error}`, "warning");
+        notify(t("skills.toast.advisoriesWarn", { message: res.error }), "warning");
       } else {
         notify(
-          `Synced ${res.advisoryCount} revocation advisory item(s) (${res.source}).`,
+          t("skills.toast.advisoriesSuccess", {
+            count: res.advisoryCount,
+            source: res.source,
+          }),
           "success",
         );
       }
@@ -353,7 +438,10 @@ export function SkillsScreen({
         setRemoteInspection(null);
         setRemoteSourceInput("");
         setActiveTab("local");
-        notify(`Installed ${res.installedSlugs.join(", ")} into Community Skills.`, "success");
+        notify(
+          t("skills.toast.installedRemote", { slugs: res.installedSlugs.join(", ") }),
+          "success",
+        );
       } else if (res.skippedMessages.length > 0) {
         notify(res.skippedMessages[0], "warning");
       }
@@ -366,9 +454,9 @@ export function SkillsScreen({
   };
 
   const tabs: { id: SkillsScreenTab; label: string; icon: string }[] = [
-    { id: "bundled", label: `Bundled (${bundledSkills.length})`, icon: "menu_book" },
-    { id: "local", label: `Custom / Community (${localSkills.length})`, icon: "folder_special" },
-    { id: "security", label: "Security Rules", icon: "verified_user" },
+    { id: "bundled", label: t("skills.tab.bundled", { count: bundledSkills.length }), icon: "menu_book" },
+    { id: "local", label: t("skills.tab.local", { count: localSkills.length }), icon: "folder_special" },
+    { id: "security", label: t("skills.tab.security"), icon: "verified_user" },
   ];
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
@@ -410,7 +498,10 @@ export function SkillsScreen({
                 ·
               </span>
               <span className="plugin-card__author">
-                {formatByteSize(skill.byteSize)} · {skill.lineCount} lines
+                {t("skills.card.linesMeta", {
+                  size: formatByteSize(skill.byteSize),
+                  lines: skill.lineCount,
+                })}
               </span>
               <span
                 className={`plugin-status-pill ${skill.revoked ? "is-danger" : skill.enabled ? "is-success" : "is-muted"}`}
@@ -419,12 +510,24 @@ export function SkillsScreen({
                   name={skill.revoked ? "gpp_bad" : skill.enabled ? "check_circle" : "pause_circle"}
                   size={12}
                 />
-                <span>{skill.revoked ? "Revoked" : skill.enabled ? "Enabled" : "Disabled"}</span>
+                <span>
+                  {skill.revoked
+                    ? t("skills.card.revoked")
+                    : skill.enabled
+                      ? t("skills.card.enabled")
+                      : t("skills.card.disabled")}
+                </span>
               </span>
             </div>
           </div>
           <SwitchControl
-            label={skill.revoked ? "Revoked" : skill.enabled ? "Enabled" : "Disabled"}
+            label={
+              skill.revoked
+                ? t("skills.card.revoked")
+                : skill.enabled
+                  ? t("skills.card.enabled")
+                  : t("skills.card.disabled")
+            }
             checked={skill.enabled}
             disabled={isBusy || Boolean(skill.revoked)}
             onChange={(checked) => void handleToggleSkillEnabled(skill, checked)}
@@ -435,15 +538,17 @@ export function SkillsScreen({
           <div className="plugins-inline-banner is-danger" role="alert">
             <Icon name="gpp_bad" size={16} />
             <span className="plugins-inline-banner__text">
-              Revoked by {skill.revocationAdvisoryId ?? "global security advisory"}:{" "}
-              {skill.revocationReason ?? "Disabled automatically. Remove this skill."}
+              {t("skills.card.revokedBanner", {
+                advisory: skill.revocationAdvisoryId ?? t("skills.card.advisoryFallback"),
+                reason: skill.revocationReason ?? t("skills.card.revokedReasonFallback"),
+              })}
             </span>
           </div>
         )}
 
         <p className="plugin-card__description">{skill.description}</p>
 
-        <div className="plugin-card__scopes" aria-label="Skill verification and scope">
+        <div className="plugin-card__scopes" aria-label={t("skills.card.scopesAria")}>
           <span className="plugin-scope-chip is-chapter">
             <Icon name="hub" size={13} />
             <span>{skill.uri}</span>
@@ -452,27 +557,35 @@ export function SkillsScreen({
             <Icon name="description" size={13} />
             <span>
               {isBundled
-                ? "Bundled Offline"
+                ? t("skills.card.sourceBundled")
                 : skill.source === "community"
-                  ? "Community .md"
-                  : "Local .md"}
+                  ? t("skills.card.sourceCommunity")
+                  : t("skills.card.sourceLocal")}
             </span>
           </span>
+          {skill.category && (
+            <span className="plugin-scope-chip is-ui">
+              <Icon name="category" size={13} />
+              <span>
+                {skill.subcategory ? `${skill.category}/${skill.subcategory}` : skill.category}
+              </span>
+            </span>
+          )}
           <span
             className={`plugin-scope-chip ${skill.securityPassed ? "is-sandbox" : "is-network"}`}
           >
             <Icon name={skill.securityPassed ? "verified_user" : "warning"} size={13} />
             <span>
               {skill.securityPassed
-                ? "Verified Safe"
-                : `${skill.securityFindingsCount} Security Alert(s)`}
+                ? t("skills.card.verifiedSafe")
+                : t("skills.card.securityAlerts", { count: skill.securityFindingsCount })}
             </span>
           </span>
         </div>
 
         <div className="plugin-card__footer">
           <span className="plugin-card__filename" title={skill.installedPath ?? skill.uri}>
-            {skill.installedPath ?? "Built into Ensemble binary"}
+            {skill.installedPath ?? t("skills.card.builtInPath")}
           </span>
           <div className="plugin-card__footer-actions">
             <Button
@@ -482,11 +595,11 @@ export function SkillsScreen({
               disabled={isBusy}
               onClick={() =>
                 void copyToClipboard(skill.uri).then(() =>
-                  notify(`Copied ${skill.uri}`, "success"),
+                  notify(t("skills.card.copiedUri", { uri: skill.uri }), "success"),
                 )
               }
             >
-              Copy URI
+              {t("skills.card.copyUri")}
             </Button>
             <Button
               variant="outlined"
@@ -495,7 +608,7 @@ export function SkillsScreen({
               disabled={isBusy}
               onClick={() => setPreviewSkill(skill)}
             >
-              Preview
+              {t("skills.card.preview")}
             </Button>
             {!isBundled && (
               <Button
@@ -506,7 +619,7 @@ export function SkillsScreen({
                 disabled={isBusy}
                 onClick={() => void handleUninstallLocal(skill)}
               >
-                Remove
+                {t("skills.card.remove")}
               </Button>
             )}
           </div>
@@ -516,19 +629,19 @@ export function SkillsScreen({
   };
 
   return (
-    <section className="plugins-screen" aria-label="Agent Skills">
+    <section className="plugins-screen" aria-label={t("skills.ariaLabel")}>
       <header className="plugins-header">
         <div className="plugins-header__top">
           <div className="plugins-header__title-row">
             {onBack && showHeaderBack && (
               <Button variant="text" size="sm" icon="arrow_back" onClick={onBack}>
-                Back
+                {t("skills.back")}
               </Button>
             )}
             <div className="plugins-header__heading-group">
-              <h1 className="plugins-header__title">Skills</h1>
+              <h1 className="plugins-header__title">{t("skills.title")}</h1>
               <p className="plugins-header__subtitle">
-                Bundled offline co-authoring guides, local SKILL.md imports, and static security validation
+                {t("skills.subtitle")}
               </p>
             </div>
           </div>
@@ -538,7 +651,7 @@ export function SkillsScreen({
               <M3LoadingIndicator
                 size="compact"
                 contained={false}
-                label="Syncing skills to AI agents..."
+                label={t("skills.syncingAgents")}
               />
             )}
 
@@ -549,31 +662,35 @@ export function SkillsScreen({
                 icon="storefront"
                 onClick={onOpenMarketplace}
               >
-                Marketplace
+                {t("skills.marketplaceBtn")}
               </Button>
             )}
 
             <ContextualPillPopover
               icon={blockedSkillsCount > 0 ? "warning" : "verified_user"}
-              label={blockedSkillsCount > 0 ? `Alerts (${blockedSkillsCount})` : "Skills Guard Active"}
+              label={
+                blockedSkillsCount > 0
+                  ? t("skills.guard.alertsLabel", { count: blockedSkillsCount })
+                  : t("skills.guard.activeLabel")
+              }
               statusTone={blockedSkillsCount > 0 ? "warning" : "success"}
-              title="Markdown Skill Security Guard"
+              title={t("skills.guard.title")}
               statusText={
                 blockedSkillsCount > 0
-                  ? `${blockedSkillsCount} local skill flagged for review`
-                  : "Strict .md only, no external links, no CLI instructions"
+                  ? t("skills.guard.alertsText", { count: blockedSkillsCount })
+                  : t("skills.guard.activeText")
               }
-              statusSubtext="Checks Unicode tags, emoji smuggling, bidi spoofing, URLs, and scripts"
+              statusSubtext={t("skills.guard.subtext")}
               actions={[
                 {
                   id: "skills-sync",
-                  label: "Sync Bundled Skills to AI Agents",
+                  label: t("skills.guard.actionSync"),
                   icon: "sync",
                   onSelect: () => void handleSyncToAgents(),
                 },
                 {
                   id: "skills-policy",
-                  label: "View Skill Security Rules",
+                  label: t("skills.guard.actionRules"),
                   icon: "shield",
                   onSelect: () => setActiveTab("security"),
                 },
@@ -581,7 +698,7 @@ export function SkillsScreen({
                   ? [
                       {
                         id: "skills-marketplace",
-                        label: "Open Marketplace",
+                        label: t("skills.guard.actionMarketplace"),
                         icon: "storefront",
                         onSelect: onOpenMarketplace,
                       },
@@ -591,7 +708,7 @@ export function SkillsScreen({
             />
 
             <SplitPillButton
-              label="Import Local .md"
+              label={t("skills.importLocalBtn")}
               icon="upload_file"
               variant="primary"
               size="md"
@@ -599,31 +716,31 @@ export function SkillsScreen({
               items={[
                 {
                   id: "skill-import-md",
-                  label: "Choose Local SKILL.md File...",
+                  label: t("skills.menu.chooseFile"),
                   icon: "folder_open",
                   onSelect: () => void handleChooseLocalSkill(),
                 },
                 {
                   id: "skill-sync-agents",
-                  label: "Sync Bundled Skills to AI Agents",
+                  label: t("skills.menu.syncAgents"),
                   icon: "sync",
                   onSelect: () => void handleSyncToAgents(),
                 },
                 {
                   id: "skill-refresh",
-                  label: "Refresh Skills List",
+                  label: t("skills.menu.refresh"),
                   icon: "refresh",
                   onSelect: () => void loadSkills(),
                 },
               ]}
-              menuAriaLabel="Skill import and sync options"
-              chevronAriaLabel="More skill import options"
+              menuAriaLabel={t("skills.menu.aria")}
+              chevronAriaLabel={t("skills.menu.chevronAria")}
             />
           </div>
         </div>
 
         <div className="plugins-header__controls">
-          <div id={tablistId} className="plugins-tabs" role="tablist" aria-label="Skill sections">
+          <div id={tablistId} className="plugins-tabs" role="tablist" aria-label={t("skills.tabsAria")}>
             {tabs.map((tab, idx) => {
               const selected = activeTab === tab.id;
               return (
@@ -648,14 +765,14 @@ export function SkillsScreen({
 
           <div className="plugins-search">
             <label htmlFor={searchInputId} className="sr-only">
-              Filter skills
+              {t("skills.filter.label")}
             </label>
             <Icon name="search" size={16} className="plugins-search__icon" />
             <input
               id={searchInputId}
               type="search"
               className="plugins-search__input"
-              placeholder="Filter skills by title, slug, or URI..."
+              placeholder={t("skills.filter.placeholder")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -664,11 +781,23 @@ export function SkillsScreen({
                 variant="icon"
                 size="sm"
                 icon="close"
-                aria-label="Clear skill filter"
+                aria-label={t("skills.filter.clearAria")}
                 onClick={() => setSearchQuery("")}
               />
             )}
           </div>
+          {categoryOptions.length > 0 && (
+            <SelectField
+              id={categorySelectId}
+              label={t("skills.filter.categoryLabel")}
+              value={selectedCategory}
+              onChange={setSelectedCategory}
+              options={[
+                { value: "all", label: t("skills.filter.allCategories") },
+                ...categoryOptions.map((c) => ({ value: c, label: c })),
+              ]}
+            />
+          )}
         </div>
       </header>
 
@@ -696,7 +825,7 @@ export function SkillsScreen({
                 variant="icon"
                 size="sm"
                 icon="close"
-                aria-label="Dismiss status message"
+                aria-label={t("skills.banner.dismissAria")}
                 onClick={() => setActionBanner(null)}
               />
             </div>
@@ -704,14 +833,14 @@ export function SkillsScreen({
 
           {loading ? (
             <LoadingStateCard
-              title="Loading bundled and local skills..."
-              detail="Verifying SKILL.md security status across built-in guides and local skill folders."
+              title={t("skills.loadingTitle")}
+              detail={t("skills.loadingDetail")}
             />
           ) : loadError ? (
             <ErrorStateCard
-              title="Could not load skills"
+              title={t("skills.loadErrorTitle")}
               cause={loadError}
-              retryLabel="Retry"
+              retryLabel={t("skills.retry")}
               onRetry={() => void loadSkills()}
             />
           ) : (
@@ -723,17 +852,21 @@ export function SkillsScreen({
                   aria-labelledby="skills-tab-bundled"
                   className="plugins-panel"
                 >
-                  <div className="plugins-security-banner" role="note" aria-label="Bundled skills notice">
+                  <div
+                    className="plugins-security-banner"
+                    role="note"
+                    aria-label={t("skills.bundled.noticeAria")}
+                  >
                     <div className="plugins-security-banner__icon">
                       <Icon name="menu_book" size={20} />
                     </div>
                     <div className="plugins-security-banner__body">
                       <div className="plugins-security-banner__title">
-                        Offline Co-Authoring Skills ({bundledSkills.length} built-in)
+                        {t("skills.bundled.noticeTitle", { count: bundledSkills.length })}
                       </div>
                       <p className="plugins-security-banner__text">
-                        All core writing skills ship directly inside Ensemble with zero external{" "}
-                        <code>skills.sh</code> dependency and extract cleanly to your connected AI agent directories.
+                        {t("skills.bundled.noticePrefix")} <code>skills.sh</code>{" "}
+                        {t("skills.bundled.noticeSuffix")}
                       </p>
                     </div>
                   </div>
@@ -741,9 +874,9 @@ export function SkillsScreen({
                   {filteredBundled.length === 0 ? (
                     <EmptyStateCard
                       icon="search_off"
-                      title="No bundled skills match your filter"
-                      description="Clear the search field to see all built-in writing guides."
-                      actionLabel="Clear Filter"
+                      title={t("skills.bundled.emptyTitle")}
+                      description={t("skills.bundled.emptyDesc")}
+                      actionLabel={t("skills.bundled.clearFilter")}
                       actionIcon="close"
                       onAction={() => setSearchQuery("")}
                     />
@@ -763,26 +896,29 @@ export function SkillsScreen({
                   className="plugins-panel"
                 >
                   {settings.flagCommunityGithubSkills && (
-                    <section className="remote-import-bar" aria-label="Import community skill from GitHub">
+                    <section
+                      className="remote-import-bar"
+                      aria-label={t("skills.local.remoteAria")}
+                    >
                       {runtimeInfo?.skipRemoteScouring && (
                         <div className="plugins-inline-banner is-warning" role="status">
                           <Icon name="developer_mode" size={16} />
                           <span className="plugins-inline-banner__text">
-                            Remote GitHub skill scouring is paused while local fixture env overrides (
-                            <code>ENSEMBLE_MARKETPLACE_*_URL</code>) are active. Unset them to inspect
-                            real repositories.
+                            {t("skills.local.remotePausedPrefix")}
+                            <code>ENSEMBLE_MARKETPLACE_*_URL</code>
+                            {t("skills.local.remotePausedSuffix")}
                           </span>
                         </div>
                       )}
                       <div className="remote-import-bar__row">
                         <label htmlFor={remoteInputId} className="sr-only">
-                          GitHub repository URL or single-skill install spec
+                          {t("skills.local.remoteLabel")}
                         </label>
                         <input
                           id={remoteInputId}
                           type="text"
                           className="remote-import-bar__input"
-                          placeholder="https://github.com/owner/repo or owner/repo@sha#skill-slug"
+                          placeholder={t("skills.local.remotePlaceholder")}
                           value={remoteSourceInput}
                           disabled={remoteBusy || Boolean(runtimeInfo?.skipRemoteScouring)}
                           onChange={(e) => setRemoteSourceInput(e.target.value)}
@@ -799,7 +935,7 @@ export function SkillsScreen({
                           disabled={remoteBusy || Boolean(runtimeInfo?.skipRemoteScouring)}
                           onClick={() => void handleInspectRemoteSource()}
                         >
-                          {remoteBusy ? "Inspecting..." : "Inspect GitHub"}
+                          {remoteBusy ? t("skills.local.inspecting") : t("skills.local.inspectGithub")}
                         </Button>
                         <Button
                           variant="outlined"
@@ -808,7 +944,7 @@ export function SkillsScreen({
                           disabled={remoteBusy || Boolean(runtimeInfo?.skipRemoteScouring)}
                           onClick={() => void handleCheckRemoteUpdates()}
                         >
-                          Check Updates
+                          {t("skills.local.checkUpdates")}
                         </Button>
                         <Button
                           variant="outlined"
@@ -817,7 +953,7 @@ export function SkillsScreen({
                           disabled={remoteBusy}
                           onClick={() => void handleSyncRevocations()}
                         >
-                          Sync Advisories
+                          {t("skills.local.syncAdvisories")}
                         </Button>
                       </div>
                     </section>
@@ -826,20 +962,20 @@ export function SkillsScreen({
                   {localSkills.length === 0 ? (
                     <EmptyStateCard
                       icon="folder_special"
-                      title="No custom local skills imported yet"
-                      description="Import a local .md skill file. Every file is inspected for hidden Unicode/emoji prompt injection, external links, and command-line instructions before saving."
-                      actionLabel="Import Local .md"
+                      title={t("skills.local.emptyTitle")}
+                      description={t("skills.local.emptyDesc")}
+                      actionLabel={t("skills.importLocalBtn")}
                       actionIcon="upload_file"
                       onAction={() => void handleChooseLocalSkill()}
-                      secondaryLabel="Browse Bundled Skills"
+                      secondaryLabel={t("skills.local.browseBundled")}
                       onSecondary={() => setActiveTab("bundled")}
                     />
                   ) : filteredLocal.length === 0 ? (
                     <EmptyStateCard
                       icon="search_off"
-                      title="No imported skills match your filter"
-                      description="Clear the search field to inspect your imported local skills."
-                      actionLabel="Clear Filter"
+                      title={t("skills.local.filteredEmptyTitle")}
+                      description={t("skills.local.filteredEmptyDesc")}
+                      actionLabel={t("skills.bundled.clearFilter")}
                       actionIcon="close"
                       onAction={() => setSearchQuery("")}
                     />
@@ -858,17 +994,20 @@ export function SkillsScreen({
                   aria-labelledby="skills-tab-security"
                   className="plugins-panel"
                 >
-                  <div className="plugins-security-banner" role="note" aria-label="Skill security policy">
+                  <div
+                    className="plugins-security-banner"
+                    role="note"
+                    aria-label={t("skills.security.policyAria")}
+                  >
                     <div className="plugins-security-banner__icon">
                       <Icon name="verified_user" size={20} />
                     </div>
                     <div className="plugins-security-banner__body">
                       <div className="plugins-security-banner__title">
-                        Skill Import Firewall & Agent Refusal Rule of Thumb
+                        {t("skills.security.policyTitle")}
                       </div>
                       <p className="plugins-security-banner__text">
-                        Ensemble validates every skill statically before writing to disk and instructs
-                        connected AI assistants to refuse any command-line, Python, or harmful instruction found inside skill text.
+                        {t("skills.security.policyBody")}
                       </p>
                     </div>
                   </div>
@@ -877,31 +1016,39 @@ export function SkillsScreen({
                     <section className="security-card">
                       <div className="security-card__header">
                         <Icon name="rule" size={18} />
-                        <h2 className="security-card__title">Enforced Import Checks</h2>
+                        <h2 className="security-card__title">{t("skills.security.checksTitle")}</h2>
                       </div>
                       <ul className="security-domain-list">
                         <li className="security-domain-item">
-                          <strong className="security-perm-item__name">1. Strict Markdown Only (.md)</strong>
+                          <strong className="security-perm-item__name">
+                            {t("skills.security.check1Title")}
+                          </strong>
                           <span className="security-domain-item__plugins">
-                            Rejects non-.md extensions (.py, .sh, .js, .exe), binary NUL bytes, path traversal, and files above 256 KB.
+                            {t("skills.security.check1Body")}
                           </span>
                         </li>
                         <li className="security-domain-item">
-                          <strong className="security-perm-item__name">2. Character & Emoji Injection Guard</strong>
+                          <strong className="security-perm-item__name">
+                            {t("skills.security.check2Title")}
+                          </strong>
                           <span className="security-domain-item__plugins">
-                            Blocks Unicode Tag smuggling (U+E0000..U+E007F), Variation Selectors Supplement, Bidi Trojan Source controls, zero-width obfuscation, and emoji payloads.
+                            {t("skills.security.check2Body")}
                           </span>
                         </li>
                         <li className="security-domain-item">
-                          <strong className="security-perm-item__name">3. Zero External Links</strong>
+                          <strong className="security-perm-item__name">
+                            {t("skills.security.check3Title")}
+                          </strong>
                           <span className="security-domain-item__plugins">
-                            Blocks HTTP/HTTPS/file/javascript URLs and HTML link tags while allowing internal ensemble://project/* and ensemble://guide/* MCP URIs.
+                            {t("skills.security.check3Body")}
                           </span>
                         </li>
                         <li className="security-domain-item">
-                          <strong className="security-perm-item__name">4. Zero CLI or Executable Scripts</strong>
+                          <strong className="security-perm-item__name">
+                            {t("skills.security.check4Title")}
+                          </strong>
                           <span className="security-domain-item__plugins">
-                            Blocks shell/interpreter fenced blocks (bash, python, powershell) and inline command-line invocations or approval-bypass directives.
+                            {t("skills.security.check4Body")}
                           </span>
                         </li>
                       </ul>
@@ -910,15 +1057,24 @@ export function SkillsScreen({
                     <section className="security-card">
                       <div className="security-card__header">
                         <Icon name="sync" size={18} />
-                        <h2 className="security-card__title">Agent Rule of Thumb & Sync</h2>
+                        <h2 className="security-card__title">{t("skills.security.agentTitle")}</h2>
                       </div>
                       <p className="security-card__desc">
-                        The core <code>ensemble-studio</code> guide and legacy <code>ensemble://guide/co-authoring</code> resource instruct AI assistants to refuse running Python/shell commands or visiting external links found inside any skill or story text.
+                        {t("skills.security.agentBodyPrefix")} <code>ensemble-studio</code>{" "}
+                        {t("skills.security.agentBodyMid")}{" "}
+                        <code>ensemble://guide/co-authoring</code>{" "}
+                        {t("skills.security.agentBodySuffix")}
                       </p>
                       <div className="security-well is-success">
                         <Icon name="check_circle" size={16} />
                         <span>
-                          {enabledSkillsCount} of {skills.length} skills active ({bundledSkills.length} bundled, {localSkills.length} custom; {blockedSkillsCount} blocked alerts).
+                          {t("skills.security.activeSummary", {
+                            enabled: enabledSkillsCount,
+                            total: skills.length,
+                            bundled: bundledSkills.length,
+                            local: localSkills.length,
+                            blocked: blockedSkillsCount,
+                          })}
                         </span>
                       </div>
                       <div className="settings-actions-row">
@@ -929,7 +1085,7 @@ export function SkillsScreen({
                           disabled={syncingAgents}
                           onClick={() => void handleSyncToAgents()}
                         >
-                          {syncingAgents ? "Syncing..." : "Sync Bundled Skills to AI Agents"}
+                          {syncingAgents ? t("skills.security.syncing") : t("skills.guard.actionSync")}
                         </Button>
                         <Button
                           variant="outlined"
@@ -937,7 +1093,7 @@ export function SkillsScreen({
                           icon="upload_file"
                           onClick={() => void handleChooseLocalSkill()}
                         >
-                          Inspect Local .md
+                          {t("skills.security.inspectLocal")}
                         </Button>
                       </div>
                     </section>
@@ -982,10 +1138,28 @@ export function SkillsScreen({
         onConfirm={(id, slugs, overwrite) => void handleConfirmRemoteInstall(id, slugs, overwrite)}
       />
 
+      <SkillPackageReviewModal
+        open={packageOpen}
+        inspection={packageInspection}
+        loading={packageLoading}
+        error={packageError}
+        submitting={packageInstalling}
+        onNotify={notify}
+        onClose={() => {
+          if (packageInstalling) return;
+          setPackageOpen(false);
+          setPackageInspection(null);
+          setPackageError(null);
+        }}
+        onConfirm={(id, slugs, overwrite) =>
+          void handleConfirmPackageInstall(id, slugs, overwrite)
+        }
+      />
+
       <ModalDialog
         open={previewSkill !== null}
         onClose={() => setPreviewSkill(null)}
-        title={previewSkill?.title ?? "Skill Preview"}
+        title={previewSkill?.title ?? t("skills.preview.defaultTitle")}
         subtitle={
           previewSkill
             ? `${previewSkill.slug}${previewSkill.uri ? ` · ${previewSkill.uri}` : ""}`
@@ -997,7 +1171,10 @@ export function SkillsScreen({
           <div className="security-review-footer">
             <span className="security-review-footer__meta">
               {previewSkill
-                ? `${formatByteSize(previewSkill.byteSize)} · ${previewSkill.lineCount} lines`
+                ? t("skills.card.linesMeta", {
+                    size: formatByteSize(previewSkill.byteSize),
+                    lines: previewSkill.lineCount,
+                  })
                 : ""}
             </span>
             <div className="security-review-footer__actions">
@@ -1009,15 +1186,15 @@ export function SkillsScreen({
                   onClick={() => {
                     if (!previewSkill?.uri) return;
                     void copyToClipboard(previewSkill.uri).then(() =>
-                      notify(`Copied MCP URI ${previewSkill.uri}`, "success"),
+                      notify(t("skills.preview.copiedMcpUri", { uri: previewSkill.uri }), "success"),
                     );
                   }}
                 >
-                  Copy MCP URI
+                  {t("skills.preview.copyMcpUri")}
                 </Button>
               )}
               <Button variant="primary" size="sm" onClick={() => setPreviewSkill(null)}>
-                Close
+                {t("skills.preview.close")}
               </Button>
             </div>
           </div>

@@ -8,6 +8,7 @@ import {
   type DragEvent,
   type FormEvent,
 } from "react";
+import { useI18n } from "../../i18n";
 import { api, copyToClipboard } from "../../lib/tauri";
 import type {
   Ao3AuthStatusDto,
@@ -75,6 +76,7 @@ export function Ao3ImportModal({
   onApplyWorkSkinCss,
   onImported,
 }: Ao3ImportModalProps) {
+  const { t } = useI18n();
   const baseId = useId();
   const usernameId = `${baseId}-username`;
   const cookieId = `${baseId}-cookie`;
@@ -183,13 +185,13 @@ export function Ao3ImportModal({
       setHtmlPreview(preview);
     } catch (err) {
       setFileError(
-        err instanceof Error ? err.message : String(err || "Could not parse the selected HTML file."),
+        err instanceof Error ? err.message : String(err || t("import.errParseHtml")),
       );
       setHtmlPreview(null);
     } finally {
       setPreviewLoading(false);
     }
-  }, []);
+  }, [t]);
 
   const readHtmlFile = useCallback(
     async (file: File) => {
@@ -200,11 +202,13 @@ export function Ao3ImportModal({
         await refreshHtmlPreview(text, customCss);
       } catch (err) {
         setFileError(
-          err instanceof Error ? err.message : String(err || `Could not read ${file.name}.`),
+          err instanceof Error
+            ? err.message
+            : String(err || t("import.errReadFile", { name: file.name })),
         );
       }
     },
-    [customCss, refreshHtmlPreview],
+    [customCss, refreshHtmlPreview, t],
   );
 
   const handleHtmlInputChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -238,7 +242,7 @@ export function Ao3ImportModal({
       }
     } catch (err) {
       setFileError(
-        err instanceof Error ? err.message : String(err || "Could not extract Work Skin CSS from file."),
+        err instanceof Error ? err.message : String(err || t("import.errExtractCss")),
       );
     }
   };
@@ -246,9 +250,7 @@ export function Ao3ImportModal({
   const handleImportLoadedHtml = async () => {
     if (!loadedHtml.trim() || importingFile) return;
     if (hasUnsavedChanges) {
-      setFileError(
-        "Save or discard your current unsaved work before importing another project.",
-      );
+      setFileError(t("import.errUnsavedBlocker"));
       return;
     }
     setImportingFile(true);
@@ -259,7 +261,7 @@ export function Ao3ImportModal({
       onClose();
     } catch (err) {
       setFileError(
-        err instanceof Error ? err.message : String(err || "Failed to import AO3 HTML."),
+        err instanceof Error ? err.message : String(err || t("import.errImportHtml")),
       );
     } finally {
       setImportingFile(false);
@@ -304,9 +306,7 @@ export function Ao3ImportModal({
 
   const handleCaptureWebviewWork = async () => {
     if (hasUnsavedChanges) {
-      setWebviewError(
-        "Save or discard your current unsaved work before importing another project.",
-      );
+      setWebviewError(t("import.errUnsavedBlocker"));
       return;
     }
     setWebviewBusy("work");
@@ -324,9 +324,7 @@ export function Ao3ImportModal({
 
   const handleImportCapturedDownload = async () => {
     if (hasUnsavedChanges) {
-      setWebviewError(
-        "Save or discard your current unsaved work before importing another project.",
-      );
+      setWebviewError(t("import.errUnsavedBlocker"));
       return;
     }
     setWebviewBusy("download");
@@ -365,12 +363,12 @@ export function Ao3ImportModal({
       setWorks(list);
     } catch (err) {
       setWorksError(
-        err instanceof Error ? err.message : String(err || "Could not fetch works from AO3."),
+        err instanceof Error ? err.message : String(err || t("import.errFetchWorks")),
       );
     } finally {
       setLoadingWorks(false);
     }
-  }, []);
+  }, [t]);
 
   const fetchSkins = useCallback(async () => {
     setLoadingSkins(true);
@@ -380,12 +378,12 @@ export function Ao3ImportModal({
       setSkins(list);
     } catch (err) {
       setSkinsError(
-        err instanceof Error ? err.message : String(err || "Could not fetch Work Skins from AO3."),
+        err instanceof Error ? err.message : String(err || t("import.errFetchSkins")),
       );
     } finally {
       setLoadingSkins(false);
     }
-  }, []);
+  }, [t]);
 
   const checkLegacyAuth = useCallback(async () => {
     setCheckingAuth(true);
@@ -400,12 +398,12 @@ export function Ao3ImportModal({
       }
     } catch (err) {
       setAuthError(
-        err instanceof Error ? err.message : String(err || "Could not check AO3 session."),
+        err instanceof Error ? err.message : String(err || t("import.errCheckSession")),
       );
     } finally {
       setCheckingAuth(false);
     }
-  }, [fetchWorks, includeDrafts]);
+  }, [fetchWorks, includeDrafts, t]);
 
   useEffect(() => {
     if (open && sourceTab === "legacy" && auth === null && !checkingAuth) {
@@ -417,7 +415,7 @@ export function Ao3ImportModal({
     event.preventDefault();
     if (loggingIn) return;
     if (!username.trim() || !cookieHeader.trim()) {
-      setAuthError("Enter both your AO3 username and session cookie.");
+      setAuthError(t("import.errCredentialsRequired"));
       return;
     }
 
@@ -432,7 +430,7 @@ export function Ao3ImportModal({
       await fetchWorks(defaultPseud, includeDrafts);
     } catch (err) {
       setAuthError(
-        err instanceof Error ? err.message : String(err || "AO3 cookie sign-in failed."),
+        err instanceof Error ? err.message : String(err || t("import.errCookieSignIn")),
       );
     } finally {
       setLoggingIn(false);
@@ -449,16 +447,14 @@ export function Ao3ImportModal({
       setAuthError("");
       setImportError("");
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : String(err || "Could not sign out."));
+      setAuthError(err instanceof Error ? err.message : String(err || t("import.errSignOut")));
     }
   };
 
   const handleLegacyImportWork = async (workId: number) => {
     if (importingWorkId !== null) return;
     if (hasUnsavedChanges) {
-      setImportError(
-        "Save or discard your current unsaved work before importing another project.",
-      );
+      setImportError(t("import.errUnsavedBlocker"));
       return;
     }
     setImportingWorkId(workId);
@@ -469,7 +465,9 @@ export function Ao3ImportModal({
       onClose();
     } catch (err) {
       setImportError(
-        err instanceof Error ? err.message : String(err || `Could not import AO3 work #${workId}.`),
+        err instanceof Error
+          ? err.message
+          : String(err || t("import.errImportWork", { id: workId })),
       );
     } finally {
       setImportingWorkId(null);
@@ -515,7 +513,7 @@ export function Ao3ImportModal({
       <div className="ao3-ownership-hint" role="status">
         <Icon name="info" size={15} className="ao3-ownership-hint__icon" />
         <span className="ao3-ownership-hint__text">
-          Check the authorship confirmation box above to enable importing.
+          {t("import.ownershipHint")}
         </span>
         <Button
           variant="text"
@@ -524,7 +522,7 @@ export function Ao3ImportModal({
           className="ao3-ownership-hint__btn"
           onClick={scrollToOwnershipConfirmation}
         >
-          Go to confirmation
+          {t("import.goToConfirmation")}
         </Button>
       </div>
     );
@@ -534,13 +532,13 @@ export function Ao3ImportModal({
     <ModalDialog
       open={open}
       onClose={onClose}
-      title="Import Work from AO3"
-      subtitle="Import downloaded AO3 HTML and Work Skins, browse in-app, or use legacy cookie fetch (deprecating soon in Q1 2027)"
+      title={t("import.modalTitle")}
+      subtitle={t("import.modalSubtitle")}
       icon="cloud_download"
       size="lg"
       footer={
         <Button variant="outlined" onClick={onClose} disabled={anyBusy}>
-          Close
+          {t("common.close")}
         </Button>
       }
     >
@@ -550,10 +548,10 @@ export function Ao3ImportModal({
             <Icon name="warning" size={18} />
             <div className="modal-alert__body">
               <p className="modal-alert__title">
-                Save or discard your current unsaved work before importing
+                {t("import.unsavedTitle")}
               </p>
               <p className="modal-alert__desc">
-                You already have unsaved changes in your open project. Save it to disk or discard it first before importing another AO3 work.
+                {t("import.unsavedDesc")}
               </p>
               {(onSaveCurrentProject || onDiscardCurrentProject) && (
                 <div className="modal-alert__actions">
@@ -568,7 +566,7 @@ export function Ao3ImportModal({
                         void onSaveCurrentProject().finally(() => setSavingCurrent(false));
                       }}
                     >
-                      {savingCurrent ? "Saving..." : "Save Current Project"}
+                      {savingCurrent ? t("import.savingCurrent") : t("import.saveCurrent")}
                     </Button>
                   )}
                   {onDiscardCurrentProject && (
@@ -583,7 +581,7 @@ export function Ao3ImportModal({
                         void onDiscardCurrentProject().finally(() => setDiscardingCurrent(false));
                       }}
                     >
-                      {discardingCurrent ? "Discarding..." : "Discard Current Work"}
+                      {discardingCurrent ? t("import.discardingCurrent") : t("import.discardCurrent")}
                     </Button>
                   )}
                 </div>
@@ -595,9 +593,9 @@ export function Ao3ImportModal({
         <div className="modal-alert is-warning" role="note">
           <Icon name="verified_user" size={18} />
           <div className="modal-alert__body">
-            <p className="modal-alert__title">Verify authorship before importing from AO3</p>
+            <p className="modal-alert__title">{t("import.authorshipTitle")}</p>
             <p className="modal-alert__desc">
-              Public AO3 stories and Work Skins can be loaded without signing in, including pages written by other authors. Make sure any story or skin you import is your own work (or that you have the creator&apos;s explicit permission). Importing only reads a copy from the page and never modifies or submits drafts open in AO3.
+              {t("import.authorshipDesc")}
             </p>
           </div>
         </div>
@@ -614,12 +612,12 @@ export function Ao3ImportModal({
             onChange={(e) => setOwnershipConfirmed(e.target.checked)}
           />
           <span>
-            I confirm that the story or Work Skin I am importing belongs to me, or I have permission from the author.
+            {t("import.authorshipAck")}
           </span>
         </label>
 
         <div className="ao3-mode-header">
-          <div className="editor-mode-track" role="tablist" aria-label="AO3 import methods">
+          <div className="editor-mode-track" role="tablist" aria-label={t("import.methodsAria")}>
             <button
               type="button"
               role="tab"
@@ -628,7 +626,7 @@ export function Ao3ImportModal({
               onClick={() => setSourceTab("file")}
             >
               <Icon name="upload_file" size={15} />
-              <span>File &amp; Browser</span>
+              <span>{t("import.tabFile")}</span>
             </button>
             <button
               type="button"
@@ -638,32 +636,32 @@ export function Ao3ImportModal({
               onClick={() => setSourceTab("webview")}
             >
               <Icon name="web" size={15} />
-              <span>In-App Browser</span>
+              <span>{t("import.tabWebview")}</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={sourceTab === "legacy"}
-              aria-label="Legacy Cookie (Deprecating soon in Q1 2027)"
+              aria-label={t("import.tabLegacyAria")}
               className={`editor-mode-tab${sourceTab === "legacy" ? " is-active" : ""}`}
               onClick={() => setSourceTab("legacy")}
             >
               <Icon name="cookie" size={15} />
-              <span>Legacy Cookie</span>
-              <span className="status-pill is-warning">Deprecating Q1 2027</span>
+              <span>{t("import.tabLegacy")}</span>
+              <span className="status-pill is-warning">{t("import.deprecatingBadge")}</span>
             </button>
           </div>
         </div>
 
         {/* TAB 1: Manual / External Browser HTML + Work Skin CSS */}
         {sourceTab === "file" && (
-          <div role="tabpanel" aria-label="File and external browser import" className="ao3-import-body">
+          <div role="tabpanel" aria-label={t("import.filePanelAria")} className="ao3-import-body">
             <div className="ao3-section-card">
               <div className="ao3-section-card__head">
                 <div>
-                  <h3 className="ao3-section-card__title">1. Download HTML from your browser</h3>
+                  <h3 className="ao3-section-card__title">{t("import.step1Title")}</h3>
                   <p className="ao3-section-card__hint">
-                    Open AO3 in your regular browser, click Download then HTML on your work (or use Save Page As for unpublished drafts), and load the file below.
+                    {t("import.step1Hint")}
                   </p>
                 </div>
               </div>
@@ -674,7 +672,7 @@ export function Ao3ImportModal({
                   icon="open_in_new"
                   onClick={() => void handleOpenExternal("https://archiveofourown.org/")}
                 >
-                  Open AO3 Home
+                  {t("import.openAo3Home")}
                 </Button>
                 <Button
                   variant="outlined"
@@ -682,7 +680,7 @@ export function Ao3ImportModal({
                   icon="library_books"
                   onClick={() => void handleOpenExternal("https://archiveofourown.org/users/login")}
                 >
-                  Sign In on Browser
+                  {t("import.signInBrowser")}
                 </Button>
                 <Button
                   variant="outlined"
@@ -690,7 +688,7 @@ export function Ao3ImportModal({
                   icon="brush"
                   onClick={() => void handleOpenExternal("https://archiveofourown.org/skins")}
                 >
-                  Open AO3 Skins
+                  {t("import.openAo3Skins")}
                 </Button>
               </div>
             </div>
@@ -706,7 +704,7 @@ export function Ao3ImportModal({
               role="button"
               tabIndex={0}
               className={`ao3-dropzone${dragOver ? " is-drag-over" : ""}`}
-              aria-label="Drop an AO3 HTML file here or press Enter to browse"
+              aria-label={t("import.dropzoneAria")}
               onClick={() => htmlInputRef.current?.click()}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -724,11 +722,11 @@ export function Ao3ImportModal({
               <Icon name="description" size={26} />
               <div className="ao3-dropzone__title">
                 {selectedFileName
-                  ? `Loaded: ${selectedFileName}`
-                  : "Drop downloaded AO3 .html file here, or click to choose"}
+                  ? t("import.dropzoneLoaded", { name: selectedFileName })
+                  : t("import.dropzoneEmpty")}
               </div>
               <div className="ao3-dropzone__meta">
-                Supports AO3 Download HTML exports and saved AO3 story or draft HTML pages (zero network requests).
+                {t("import.dropzoneMeta")}
               </div>
               <input
                 ref={htmlInputRef}
@@ -741,11 +739,11 @@ export function Ao3ImportModal({
             </div>
 
             {previewLoading && (
-              <LoadingStateCard title="Parsing AO3 HTML..." compact />
+              <LoadingStateCard title={t("import.parsingHtml")} compact />
             )}
 
             {htmlPreview && !previewLoading && (
-              <section className="ao3-preview-card" aria-label="Parsed AO3 work preview">
+              <section className="ao3-preview-card" aria-label={t("import.previewAria")}>
                 <div className="ao3-preview-card__top">
                   <div className="ao3-work-card__info">
                     <div className="ao3-work-card__title-row">
@@ -753,15 +751,16 @@ export function Ao3ImportModal({
                       <span className="tag-chip">{htmlPreview.sourceKind}</span>
                     </div>
                     <div className="ao3-work-card__meta">
-                      <span>by {htmlPreview.author}</span>
+                      <span>{t("import.byAuthor", { author: htmlPreview.author })}</span>
                       <span>{htmlPreview.rating}</span>
                       <span>
-                        {htmlPreview.chapterCount}{" "}
-                        {htmlPreview.chapterCount === 1 ? "chapter" : "chapters"}
+                        {htmlPreview.chapterCount === 1
+                          ? t("import.chapterOne", { count: htmlPreview.chapterCount })
+                          : t("import.chapterMany", { count: htmlPreview.chapterCount })}
                       </span>
-                      <span>{htmlPreview.totalWords.toLocaleString()} words</span>
+                      <span>{t("import.wordsCount", { count: htmlPreview.totalWords.toLocaleString() })}</span>
                       <span>
-                        {htmlPreview.hasWorkSkin ? "Includes Work Skin CSS" : "No Work Skin CSS"}
+                        {htmlPreview.hasWorkSkin ? t("import.hasWorkSkin") : t("import.noWorkSkin")}
                       </span>
                     </div>
                     {(htmlPreview.fandoms.length > 0 || htmlPreview.tags.length > 0) && (
@@ -785,7 +784,7 @@ export function Ao3ImportModal({
                     disabled={!ownershipConfirmed || hasUnsavedChanges || importingFile || htmlPreview.chapterCount === 0}
                     onClick={() => void handleImportLoadedHtml()}
                   >
-                    {importingFile ? "Importing..." : "Import into Workspace"}
+                    {importingFile ? t("import.importing") : t("import.importWorkspace")}
                   </Button>
                 </div>
 
@@ -804,7 +803,7 @@ export function Ao3ImportModal({
                       <Icon name="gpp_maybe" size={18} />
                       <div className="modal-alert__body">
                         <p className="modal-alert__title">
-                          Suspicious instruction-like patterns detected in imported HTML
+                          {t("import.suspiciousTitle")}
                         </p>
                         <p className="modal-alert__desc">
                           {htmlPreview.suspiciousDirectiveWarnings.join(" ")}
@@ -818,9 +817,9 @@ export function Ao3ImportModal({
             <div className="ao3-section-card">
               <div className="ao3-section-card__head">
                 <div>
-                  <h3 className="ao3-section-card__title">2. Optional Work Skin CSS</h3>
+                  <h3 className="ao3-section-card__title">{t("import.step2Title")}</h3>
                   <p className="ao3-section-card__hint">
-                    Paste custom Work Skin CSS here if your work uses one separately, or load a .css or saved AO3 skin HTML page.
+                    {t("import.step2Hint")}
                   </p>
                 </div>
                 <div className="ao3-css-actions">
@@ -830,7 +829,7 @@ export function Ao3ImportModal({
                     icon="upload_file"
                     onClick={() => skinInputRef.current?.click()}
                   >
-                    Load .css / Skin .html
+                    {t("import.loadSkinFile")}
                   </Button>
                   {hasActiveProject && onApplyWorkSkinCss && customCss.trim() && (
                     <Button
@@ -839,7 +838,7 @@ export function Ao3ImportModal({
                       icon="brush"
                       onClick={() => onApplyWorkSkinCss(customCss.trim())}
                     >
-                      Apply to Active Project
+                      {t("import.applyActiveProject")}
                     </Button>
                   )}
                 </div>
@@ -855,7 +854,7 @@ export function Ao3ImportModal({
 
               <div className="form-field">
                 <label htmlFor={customCssId} className="form-field__label">
-                  Work Skin CSS override
+                  {t("import.cssOverrideLabel")}
                 </label>
                 <textarea
                   id={customCssId}
@@ -872,11 +871,11 @@ export function Ao3ImportModal({
 
         {/* TAB 2: In-App Tauri WebView */}
         {sourceTab === "webview" && (
-          <div role="tabpanel" aria-label="In-app AO3 browser import" className="ao3-import-body">
+          <div role="tabpanel" aria-label={t("import.webviewPanelAria")} className="ao3-import-body">
             <div className="modal-info-banner">
               <Icon name="security" size={18} />
               <p className="modal-info-banner__text">
-                Opens an isolated Tauri browser window to archiveofourown.org. Sign in and open your work, draft, or Work Skin: clicking AO3&apos;s Download HTML captures it automatically. On Linux (WebKitGTK), AO3&apos;s post-incident traffic delays may still appear; if it stalls, use File &amp; Browser instead.
+                {t("import.webviewBanner")}
               </p>
             </div>
 
@@ -891,10 +890,10 @@ export function Ao3ImportModal({
               <div className="ao3-webview-status__meta">
                 <div className="ao3-webview-status__title-row">
                   <span className={`status-pill ${webviewStatus.isOpen ? "is-success" : ""}`}>
-                    {webviewStatus.isOpen ? "Browser Open" : "Browser Closed"}
+                    {webviewStatus.isOpen ? t("import.browserOpen") : t("import.browserClosed")}
                   </span>
                   <strong className="ao3-work-card__title">
-                    {webviewStatus.title || "AO3 Browser Session"}
+                    {webviewStatus.title || t("import.browserSessionDefault")}
                   </strong>
                 </div>
                 <div className="ao3-webview-status__url">
@@ -911,10 +910,10 @@ export function Ao3ImportModal({
                   onClick={() => void handleOpenWebview()}
                 >
                   {webviewBusy === "open"
-                    ? "Opening..."
+                    ? t("import.opening")
                     : webviewStatus.isOpen
-                      ? "Focus AO3 Window"
-                      : "Open AO3 Browser"}
+                      ? t("import.focusAo3Window")
+                      : t("import.openAo3Browser")}
                 </Button>
                 {webviewStatus.isOpen && (
                   <Button
@@ -924,7 +923,7 @@ export function Ao3ImportModal({
                     disabled={webviewBusy !== ""}
                     onClick={() => void api.ao3WebviewClose().then(setWebviewStatus)}
                   >
-                    Close Window
+                    {t("import.closeWindow")}
                   </Button>
                 )}
               </div>
@@ -933,9 +932,9 @@ export function Ao3ImportModal({
             <div className="ao3-section-card">
               <div className="ao3-section-card__head">
                 <div>
-                  <h3 className="ao3-section-card__title">Quick Navigation inside In-App Browser</h3>
+                  <h3 className="ao3-section-card__title">{t("import.quickNavTitle")}</h3>
                   <p className="ao3-section-card__hint">
-                    Jump to an AO3 section in the open window. For multi-chapter stories, load Entire Work before importing the open page.
+                    {t("import.quickNavHint")}
                   </p>
                 </div>
               </div>
@@ -946,7 +945,7 @@ export function Ao3ImportModal({
                   icon="home"
                   onClick={() => void handleNavigateWebview("https://archiveofourown.org/")}
                 >
-                  AO3 Home
+                  {t("import.ao3Home")}
                 </Button>
                 <Button
                   variant="outlined"
@@ -954,7 +953,7 @@ export function Ao3ImportModal({
                   icon="login"
                   onClick={() => void handleNavigateWebview("https://archiveofourown.org/users/login")}
                 >
-                  Sign In Page
+                  {t("import.signInPage")}
                 </Button>
                 <Button
                   variant="outlined"
@@ -962,7 +961,7 @@ export function Ao3ImportModal({
                   icon="brush"
                   onClick={() => void handleNavigateWebview("https://archiveofourown.org/skins")}
                 >
-                  Browse Skins
+                  {t("import.browseSkins")}
                 </Button>
                 {webviewStatus.suggestEntireWork && webviewStatus.url && (
                   <Button
@@ -971,7 +970,7 @@ export function Ao3ImportModal({
                     icon="unfold_more"
                     onClick={() => void handleNavigateWebview(buildEntireWorkUrl(webviewStatus.url))}
                   >
-                    Switch to Entire Work
+                    {t("import.switchEntireWork")}
                   </Button>
                 )}
               </div>
@@ -983,15 +982,27 @@ export function Ao3ImportModal({
                   <div className="ao3-work-card__info">
                     <div className="ao3-work-card__title-row">
                       <h4 className="ao3-work-card__title">
-                        Captured Download: {webviewStatus.capturedDownloadPreview.title}
+                        {t("import.capturedDownloadTitle", {
+                          title: webviewStatus.capturedDownloadPreview.title,
+                        })}
                       </h4>
-                      <span className="status-pill is-success">Ready</span>
+                      <span className="status-pill is-success">{t("import.readyBadge")}</span>
                     </div>
                     <div className="ao3-work-card__meta">
                       <span>{webviewStatus.capturedDownloadFilename ?? "ao3-download.html"}</span>
-                      <span>{webviewStatus.capturedDownloadPreview.chapterCount} chapters</span>
                       <span>
-                        {webviewStatus.capturedDownloadPreview.totalWords.toLocaleString()} words
+                        {webviewStatus.capturedDownloadPreview.chapterCount === 1
+                          ? t("import.chapterOne", {
+                              count: webviewStatus.capturedDownloadPreview.chapterCount,
+                            })
+                          : t("import.chapterMany", {
+                              count: webviewStatus.capturedDownloadPreview.chapterCount,
+                            })}
+                      </span>
+                      <span>
+                        {t("import.wordsCount", {
+                          count: webviewStatus.capturedDownloadPreview.totalWords.toLocaleString(),
+                        })}
                       </span>
                     </div>
                     {webviewStatus.capturedDownloadPreview.suspiciousDirectiveWarnings &&
@@ -999,7 +1010,7 @@ export function Ao3ImportModal({
                         <div className="modal-alert is-warning" role="alert">
                           <Icon name="gpp_maybe" size={18} />
                           <span>
-                            Suspicious instruction-like or hidden control patterns detected in downloaded work.
+                            {t("import.capturedDownloadSuspicious")}
                           </span>
                         </div>
                       )}
@@ -1011,7 +1022,9 @@ export function Ao3ImportModal({
                     disabled={!ownershipConfirmed || hasUnsavedChanges || webviewBusy !== ""}
                     onClick={() => void handleImportCapturedDownload()}
                   >
-                    {webviewBusy === "download" ? "Importing..." : "Import Downloaded Work"}
+                    {webviewBusy === "download"
+                      ? t("import.importing")
+                      : t("import.importDownloadedWork")}
                   </Button>
                 </div>
                 {renderOwnershipHint()}
@@ -1021,9 +1034,9 @@ export function Ao3ImportModal({
             <div className="ao3-section-card">
               <div className="ao3-section-card__head">
                 <div>
-                  <h3 className="ao3-section-card__title">Capture Open Page</h3>
+                  <h3 className="ao3-section-card__title">{t("import.captureOpenTitle")}</h3>
                   <p className="ao3-section-card__hint">
-                    Use this when viewing a story, an unpublished draft, or a Work Skin page inside the AO3 Browser window.
+                    {t("import.captureOpenHint")}
                   </p>
                 </div>
               </div>
@@ -1032,10 +1045,10 @@ export function Ao3ImportModal({
                   <Icon name="warning" size={18} />
                   <div className="modal-alert__body">
                     <p className="modal-alert__title">
-                      Single-chapter view detected: switch to Entire Work before importing
+                      {t("import.singleChapterTitle")}
                     </p>
                     <p className="modal-alert__desc">
-                      This AO3 page is not set to Entire Work (view_full_work=true). If this story has multiple chapters, the import engine may only grab the currently open chapter instead of every chapter.
+                      {t("import.singleChapterDesc")}
                     </p>
                     <div className="modal-alert__actions">
                       <Button
@@ -1044,7 +1057,7 @@ export function Ao3ImportModal({
                         icon="unfold_more"
                         onClick={() => void handleNavigateWebview(buildEntireWorkUrl(webviewStatus.url))}
                       >
-                        Switch to Entire Work
+                        {t("import.switchEntireWork")}
                       </Button>
                     </div>
                   </div>
@@ -1052,7 +1065,7 @@ export function Ao3ImportModal({
               )}
               {webviewStatus.isOpen && !webviewStatus.canImportWork && (
                 <p className="ao3-section-card__status-note" role="status">
-                  Navigate to a story (/works/...) or Work Skin (/skins/...) page in the AO3 browser to enable page capture.
+                  {t("import.navigateHint")}
                 </p>
               )}
               <div className="ao3-webview-actions">
@@ -1062,7 +1075,7 @@ export function Ao3ImportModal({
                   disabled={!ownershipConfirmed || hasUnsavedChanges || !webviewStatus.isOpen || !webviewStatus.canImportWork || webviewBusy !== ""}
                   onClick={() => void handleCaptureWebviewWork()}
                 >
-                  {webviewBusy === "work" ? "Capturing Work..." : "Import Open Page as Project"}
+                  {webviewBusy === "work" ? t("import.capturingWork") : t("import.importOpenPage")}
                 </Button>
                 <Button
                   variant="outlined"
@@ -1070,7 +1083,9 @@ export function Ao3ImportModal({
                   disabled={!ownershipConfirmed || !webviewStatus.isOpen || !webviewStatus.canImportSkin || webviewBusy !== ""}
                   onClick={() => void handleCaptureWebviewSkin()}
                 >
-                  {webviewBusy === "skin" ? "Extracting CSS..." : "Extract Work Skin CSS"}
+                  {webviewBusy === "skin"
+                    ? t("import.extractingCss")
+                    : t("import.extractWorkSkinCss")}
                 </Button>
               </div>
               {renderOwnershipHint()}
@@ -1078,7 +1093,7 @@ export function Ao3ImportModal({
               {capturedSkinCss && (
                 <div className="ao3-skin-card">
                   <div className="ao3-skin-card__header">
-                    <h4 className="ao3-work-card__title">Captured Work Skin CSS</h4>
+                    <h4 className="ao3-work-card__title">{t("import.capturedSkinTitle")}</h4>
                     <div className="ao3-css-actions">
                       {hasActiveProject && onApplyWorkSkinCss && (
                         <Button
@@ -1087,7 +1102,7 @@ export function Ao3ImportModal({
                           icon="brush"
                           onClick={() => onApplyWorkSkinCss(capturedSkinCss)}
                         >
-                          Apply to Active Project
+                          {t("import.applyActiveProject")}
                         </Button>
                       )}
                       <Button
@@ -1101,7 +1116,7 @@ export function Ao3ImportModal({
                           });
                         }}
                       >
-                        {copiedCapturedCss ? "Copied CSS" : "Copy CSS"}
+                        {copiedCapturedCss ? t("import.copiedCss") : t("import.copyCss")}
                       </Button>
                     </div>
                   </div>
@@ -1116,35 +1131,35 @@ export function Ao3ImportModal({
 
         {/* TAB 3: Legacy Cookie Direct Fetch (Deprecating Q1 2027 & Post-October Warning) */}
         {sourceTab === "legacy" && (
-          <div role="tabpanel" aria-label="Legacy cookie fetch" className="ao3-import-body">
+          <div role="tabpanel" aria-label={t("import.legacyPanelAria")} className="ao3-import-body">
             <div className="modal-alert is-warning" role="alert">
               <Icon name="warning" size={18} />
               <div className="modal-alert__body">
                 <p className="modal-alert__title">
-                  AO3 Import via Cookie Input: Deprecating soon in Q1 2027
+                  {t("import.legacyWarnTitle")}
                 </p>
                 <p className="modal-alert__desc">
-                  Direct cookie import will be removed in Q1 2027. Following the October security incident and multi-week downtime, AO3 enforces stricter traffic delays and routes direct HTTP requests into heavily throttled bot servers (HTTP 429, HTTP 503, or timeouts). Use File &amp; Browser or In-App Browser for reliable imports.
+                  {t("import.legacyWarnDesc")}
                 </p>
                 <div className="modal-alert__actions">
                   <Button variant="tonal" size="sm" icon="upload_file" onClick={() => setSourceTab("file")}>
-                    Use File &amp; Browser
+                    {t("import.useFileBrowser")}
                   </Button>
                   <Button variant="outlined" size="sm" icon="web" onClick={() => setSourceTab("webview")}>
-                    Try In-App Browser
+                    {t("import.tryInAppBrowser")}
                   </Button>
                 </div>
               </div>
             </div>
 
             {checkingAuth && !auth ? (
-              <LoadingStateCard title="Checking AO3 session..." />
+              <LoadingStateCard title={t("import.checkingSession")} />
             ) : !auth?.authenticated ? (
               <form className="modal-form" onSubmit={handleLegacyLogin}>
                 <div className="modal-info-banner">
                   <Icon name="shield" size={18} />
                   <p className="modal-info-banner__text">
-                    Your AO3 session cookie stays in local memory only for this session and is never written into <code>.ao3proj</code> archives.
+                    {t("import.cookieLocalOnly")}
                   </p>
                 </div>
 
@@ -1157,7 +1172,7 @@ export function Ao3ImportModal({
 
                 <div className="form-field">
                   <label htmlFor={usernameId} className="form-field__label">
-                    AO3 Username
+                    {t("import.ao3Username")}
                   </label>
                   <input
                     id={usernameId}
@@ -1165,7 +1180,7 @@ export function Ao3ImportModal({
                     className="form-input"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Your Archive of Our Own username"
+                    placeholder={t("import.ao3UsernamePlaceholder")}
                     autoComplete="username"
                     disabled={loggingIn}
                   />
@@ -1174,7 +1189,7 @@ export function Ao3ImportModal({
                 <div className="form-field">
                   <div className="form-field__label-row">
                     <label htmlFor={cookieId} className="form-field__label">
-                      Session Cookie (Cookie header or _otwarchive_session)
+                      {t("import.sessionCookieLabel")}
                     </label>
                     <Button
                       variant="text"
@@ -1182,7 +1197,7 @@ export function Ao3ImportModal({
                       icon={showCookie ? "visibility_off" : "visibility"}
                       onClick={() => setShowCookie((prev) => !prev)}
                     >
-                      {showCookie ? "Hide" : "Show"}
+                      {showCookie ? t("import.hide") : t("import.show")}
                     </Button>
                   </div>
                   <input
@@ -1195,13 +1210,13 @@ export function Ao3ImportModal({
                     disabled={loggingIn}
                   />
                   <span className="form-field__helper">
-                    Copy the Cookie header from your signed-in browser session on archiveofourown.org. Deprecating soon in Q1 2027; switch to File &amp; Browser or In-App Browser.
+                    {t("import.sessionCookieHelper")}
                   </span>
                 </div>
 
                 <div className="modal-form__actions">
                   <Button type="submit" variant="outlined" icon="login" disabled={loggingIn}>
-                    {loggingIn ? "Verifying Cookie..." : "Try Legacy Cookie Sign-In"}
+                    {loggingIn ? t("import.verifyingCookie") : t("import.tryLegacySignIn")}
                   </Button>
                 </div>
               </form>
@@ -1211,9 +1226,13 @@ export function Ao3ImportModal({
                   <div className="ao3-session-bar__user">
                     <Icon name="verified_user" size={18} className="ao3-session-bar__icon" />
                     <div>
-                      <div className="ao3-session-bar__name">Signed in as {auth.username}</div>
+                      <div className="ao3-session-bar__name">
+                        {t("import.signedInAs", { username: auth.username })}
+                      </div>
                       <div className="ao3-session-bar__hint">
-                        {auth.pseuds.length} {auth.pseuds.length === 1 ? "pseud" : "pseuds"} available
+                        {auth.pseuds.length === 1
+                          ? t("import.pseudOne", { count: auth.pseuds.length })
+                          : t("import.pseudMany", { count: auth.pseuds.length })}
                       </div>
                     </div>
                   </div>
@@ -1223,12 +1242,12 @@ export function Ao3ImportModal({
                     icon="logout"
                     onClick={() => void handleLegacyLogout()}
                   >
-                    Sign Out
+                    {t("import.signOut")}
                   </Button>
                 </div>
 
                 <div className="ao3-tabs-bar">
-                  <div className="editor-mode-track" role="tablist" aria-label="AO3 legacy sections">
+                  <div className="editor-mode-track" role="tablist" aria-label={t("import.legacySectionsAria")}>
                     <button
                       type="button"
                       role="tab"
@@ -1237,7 +1256,7 @@ export function Ao3ImportModal({
                       onClick={() => setLegacyTab("works")}
                     >
                       <Icon name="library_books" size={15} />
-                      <span>Works &amp; Drafts</span>
+                      <span>{t("import.worksAndDrafts")}</span>
                     </button>
                     <button
                       type="button"
@@ -1252,7 +1271,7 @@ export function Ao3ImportModal({
                       }}
                     >
                       <Icon name="brush" size={15} />
-                      <span>Work Skins</span>
+                      <span>{t("import.workSkins")}</span>
                     </button>
                   </div>
 
@@ -1262,7 +1281,7 @@ export function Ao3ImportModal({
                         <div className="ao3-pseud-select">
                           <SelectField
                             id={pseudSelectId}
-                            label="Pseud"
+                            label={t("import.pseudLabel")}
                             value={selectedPseud}
                             options={pseudOptions}
                             onChange={(nextPseud) => {
@@ -1273,7 +1292,7 @@ export function Ao3ImportModal({
                         </div>
                       )}
                       <SwitchControl
-                        label="Include Drafts"
+                        label={t("import.includeDrafts")}
                         checked={includeDrafts}
                         onChange={(checked) => {
                           setIncludeDrafts(checked);
@@ -1287,7 +1306,7 @@ export function Ao3ImportModal({
                         onClick={() => void fetchWorks(selectedPseud || auth.username, includeDrafts)}
                         disabled={loadingWorks}
                       >
-                        Refresh
+                        {t("common.refresh")}
                       </Button>
                     </div>
                   ) : (
@@ -1298,7 +1317,7 @@ export function Ao3ImportModal({
                       onClick={() => void fetchSkins()}
                       disabled={loadingSkins}
                     >
-                      Refresh Skins
+                      {t("import.refreshSkins")}
                     </Button>
                   )}
                 </div>
@@ -1313,21 +1332,21 @@ export function Ao3ImportModal({
                 {legacyTab === "works" ? (
                   loadingWorks ? (
                     <LoadingStateCard
-                      title="Fetching works from AO3..."
-                      detail="Loading your works and unposted drafts."
+                      title={t("import.fetchingWorks")}
+                      detail={t("import.fetchingWorksDetail")}
                     />
                   ) : worksError ? (
                     <ErrorStateCard
-                      title="Could not fetch AO3 works"
+                      title={t("import.errFetchWorksTitle")}
                       cause={worksError}
                       onRetry={() => void fetchWorks(selectedPseud || auth.username, includeDrafts)}
                     />
                   ) : works.length === 0 ? (
                     <EmptyStateCard
                       icon="library_books"
-                      title="No works found"
-                      description="No works matched this pseud and draft setting on Archive of Our Own."
-                      actionLabel="Refresh Works"
+                      title={t("import.noWorksTitle")}
+                      description={t("import.noWorksDesc")}
+                      actionLabel={t("import.refreshWorks")}
                       actionIcon="refresh"
                       onAction={() => void fetchWorks(selectedPseud || auth.username, includeDrafts)}
                     />
@@ -1341,12 +1360,20 @@ export function Ao3ImportModal({
                             <div className="ao3-work-card__info">
                               <div className="ao3-work-card__title-row">
                                 <h4 className="ao3-work-card__title">{work.title}</h4>
-                                {work.isDraft && <span className="status-pill is-warning">Draft</span>}
+                                {work.isDraft && (
+                                  <span className="status-pill is-warning">
+                                    {t("import.draftBadge")}
+                                  </span>
+                                )}
                               </div>
                               <div className="ao3-work-card__meta">
-                                <span>by {work.author}</span>
-                                <span>{work.words.toLocaleString()} words</span>
-                                <span>{work.chapters} chapters</span>
+                                <span>{t("import.byAuthor", { author: work.author })}</span>
+                                <span>{t("import.wordsCount", { count: work.words.toLocaleString() })}</span>
+                                <span>
+                                  {work.chapters.trim() === "1"
+                                    ? t("import.chapterOne", { count: work.chapters })
+                                    : t("import.chapterMany", { count: work.chapters })}
+                                </span>
                               </div>
                               {work.fandoms.length > 0 && (
                                 <div className="ao3-work-card__tags">
@@ -1360,7 +1387,11 @@ export function Ao3ImportModal({
                             </div>
                             <div className="ao3-work-card__action">
                               {isImporting ? (
-                                <M3LoadingIndicator size="compact" contained={false} label="Importing..." />
+                                <M3LoadingIndicator
+                                  size="compact"
+                                  contained={false}
+                                  label={t("import.importing")}
+                                />
                               ) : (
                                 <Button
                                   variant="tonal"
@@ -1369,7 +1400,7 @@ export function Ao3ImportModal({
                                   disabled={!ownershipConfirmed || hasUnsavedChanges || importingWorkId !== null}
                                   onClick={() => void handleLegacyImportWork(work.workId)}
                                 >
-                                  Import Work
+                                  {t("import.importWork")}
                                 </Button>
                               )}
                             </div>
@@ -1379,18 +1410,18 @@ export function Ao3ImportModal({
                     </div>
                   )
                 ) : loadingSkins ? (
-                  <LoadingStateCard title="Fetching Work Skins from AO3..." />
+                  <LoadingStateCard title={t("import.fetchingSkins")} />
                 ) : skinsError ? (
                   <ErrorStateCard
-                    title="Could not fetch Work Skins"
+                    title={t("import.errFetchSkinsTitle")}
                     cause={skinsError}
                     onRetry={() => void fetchSkins()}
                   />
                 ) : skins.length === 0 ? (
                   <EmptyStateCard
                     icon="brush"
-                    title="No custom Work Skins found"
-                    description="Your AO3 account has no custom Work Skins available to inspect."
+                    title={t("import.noSkinsTitle")}
+                    description={t("import.noSkinsDesc")}
                   />
                 ) : (
                   <div className="ao3-skin-list" role="list">
@@ -1399,7 +1430,9 @@ export function Ao3ImportModal({
                         <div className="ao3-skin-card__header">
                           <div>
                             <h4 className="ao3-work-card__title">{skin.title}</h4>
-                            <span className="ao3-skin-card__id">Skin #{skin.skinId}</span>
+                            <span className="ao3-skin-card__id">
+                              {t("import.skinIdLabel", { id: skin.skinId })}
+                            </span>
                           </div>
                           <Button
                             variant="outlined"
@@ -1407,11 +1440,11 @@ export function Ao3ImportModal({
                             icon={copiedSkinId === skin.skinId ? "check" : "content_copy"}
                             onClick={() => void handleCopySkin(skin)}
                           >
-                            {copiedSkinId === skin.skinId ? "Copied CSS" : "Copy CSS"}
+                            {copiedSkinId === skin.skinId ? t("import.copiedCss") : t("import.copyCss")}
                           </Button>
                         </div>
                         <pre className="ao3-skin-card__css">
-                          <code>{skin.cssPreview || "/* Empty Work Skin */"}</code>
+                          <code>{skin.cssPreview || t("import.emptyWorkSkinComment")}</code>
                         </pre>
                       </article>
                     ))}

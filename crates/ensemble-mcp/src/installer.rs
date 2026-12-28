@@ -161,7 +161,7 @@ Install MCP Client Config extracts {skill_count} self-contained skills locally (
 
 {skill_summary}
 
-**Antigravity (AGY) Plugin Wrapper:** Coming Soon (`resources/agent-kit/agy-plugin/`).
+**Antigravity (AGY) Native Integration:** Use **Settings > AI & MCP Server > Connect Antigravity** or run `{exe} agent install antigravity` to install `~/.gemini/config/plugins/ensemble/`, sync bundled and enabled community skills, and register MCP with `agy`.
 
 ## Security Modes & Human Approvals
 

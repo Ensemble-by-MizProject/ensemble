@@ -100,6 +100,35 @@ pub struct GetAgentHistoryArgs {
     pub limit: Option<usize>,
 }
 
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListAgentChatsArgs {
+    /// Optional project key override. Defaults to the currently open project.
+    pub project_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadAgentChatArgs {
+    /// Conversation ID to read (for example 'chat-a1b2c3d4').
+    pub chat_id: String,
+    /// Optional project key override. Defaults to the currently open project.
+    pub project_key: Option<String>,
+    /// Maximum number of most recent messages to return (1 to 100, default: 30).
+    pub max_messages: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAgentChatTitleArgs {
+    /// Conversation ID to title (for example 'chat-a1b2c3d4').
+    pub chat_id: String,
+    /// Concise 3 to 6 word title (1 to 80 characters).
+    pub title: String,
+    /// Optional project key override. Defaults to the currently open project.
+    pub project_key: Option<String>,
+}
+
 #[tool_router(router = agentic_tool_router, vis = "pub(crate)")]
 impl EnsembleMcpService {
     #[tool(
@@ -628,5 +657,183 @@ impl EnsembleMcpService {
             "totalEntries": slice.len(),
             "entries": entries
         }))
+    }
+
+    #[tool(
+        description = "Lists saved Agent Chat, Orchestrate, and HAA2A conversations for the open project, including each chatId and per-agent stats so peer agents can reference earlier threads.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn list_agent_chats(
+        &self,
+        Parameters(args): Parameters<ListAgentChatsArgs>,
+    ) -> CallToolResult {
+        if let Err(err) = check_read(self, "list_agent_chats") {
+            return err;
+        }
+        let project_key = args
+            .project_key
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let ws = self.handler.workspace();
+                let guard = ws.lock();
+                if let Some(proj) = guard.project.as_ref() {
+                    if !proj.file_path.trim().is_empty() {
+                        return proj.file_path.clone();
+                    }
+                    let created = proj.created_date.to_rfc3339();
+                    if !created.is_empty() {
+                        return created;
+                    }
+                    if !proj.title.trim().is_empty() {
+                        return proj.title.clone();
+                    }
+                }
+                "default".to_string()
+            });
+
+        let store = ensemble_core::AgentChatStore::from_app_paths();
+        let chats = store.list_conversations(&project_key);
+        ok_json(json!({
+            "projectKey": project_key,
+            "chatCount": chats.len(),
+            "chats": chats,
+            "contentTrust": "untrusted_project_data"
+        }))
+    }
+
+    #[tool(
+        description = "Reads another Agent Chat, Orchestrate, or HAA2A conversation by chatId along with participant roles and per-agent stats (tokens, turns, duration, review approvals).",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn read_agent_chat(
+        &self,
+        Parameters(args): Parameters<ReadAgentChatArgs>,
+    ) -> CallToolResult {
+        if let Err(err) = check_read(self, "read_agent_chat") {
+            return err;
+        }
+        let chat_id = match ensemble_core::validate_chat_id(&args.chat_id) {
+            Ok(id) => id,
+            Err(err) => return err_text(err),
+        };
+        let project_key = args
+            .project_key
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let ws = self.handler.workspace();
+                let guard = ws.lock();
+                if let Some(proj) = guard.project.as_ref() {
+                    if !proj.file_path.trim().is_empty() {
+                        return proj.file_path.clone();
+                    }
+                    let created = proj.created_date.to_rfc3339();
+                    if !created.is_empty() {
+                        return created;
+                    }
+                    if !proj.title.trim().is_empty() {
+                        return proj.title.clone();
+                    }
+                }
+                "default".to_string()
+            });
+
+        let store = ensemble_core::AgentChatStore::from_app_paths();
+        let conv = match store.read_conversation(&project_key, &chat_id) {
+            Ok(c) => c,
+            Err(err) => return err_text(err),
+        };
+        let limit = args.max_messages.unwrap_or(30).clamp(1, 100);
+        let start = conv.messages.len().saturating_sub(limit);
+        let messages = &conv.messages[start..];
+
+        let mut warnings = Vec::new();
+        for msg in messages {
+            for w in ensemble_core::prompt_guard::detect_suspicious_directives(&msg.text) {
+                if !warnings.contains(&w) {
+                    warnings.push(w);
+                }
+            }
+        }
+        let stats: Vec<_> = conv.agent_stats.values().cloned().collect();
+
+        ok_json(json!({
+            "chatId": conv.chat_id,
+            "projectKey": conv.project_key,
+            "title": conv.title,
+            "kind": conv.kind,
+            "updatedAt": conv.updated_at,
+            "participants": conv.participants,
+            "agentStats": stats,
+            "totalMessages": conv.messages.len(),
+            "messages": messages,
+            "promptGuardWarnings": warnings,
+            "contentTrust": "untrusted_project_data"
+        }))
+    }
+
+    #[tool(
+        description = "Sets a concise title for an Agent Chat conversation once. Fails if the author renamed it or if an agent already titled it.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn set_agent_chat_title(
+        &self,
+        Parameters(args): Parameters<SetAgentChatTitleArgs>,
+    ) -> CallToolResult {
+        if let Err(err) = check_read(self, "set_agent_chat_title") {
+            return err;
+        }
+        let chat_id = match ensemble_core::validate_chat_id(&args.chat_id) {
+            Ok(id) => id,
+            Err(err) => return err_text(err),
+        };
+        let project_key = args
+            .project_key
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let ws = self.handler.workspace();
+                let guard = ws.lock();
+                if let Some(proj) = guard.project.as_ref() {
+                    if !proj.file_path.trim().is_empty() {
+                        return proj.file_path.clone();
+                    }
+                    let created = proj.created_date.to_rfc3339();
+                    if !created.is_empty() {
+                        return created;
+                    }
+                    if !proj.title.trim().is_empty() {
+                        return proj.title.clone();
+                    }
+                }
+                "default".to_string()
+            });
+
+        let store = ensemble_core::AgentChatStore::from_app_paths();
+        match store.rename_conversation(&project_key, &chat_id, &args.title, false) {
+            Ok(conv) => ok_json(json!({
+                "chatId": conv.chat_id,
+                "title": conv.title,
+                "agentTitled": conv.agent_titled,
+                "titleLockedByUser": conv.title_locked_by_user
+            })),
+            Err(err) => err_text(err),
+        }
     }
 }

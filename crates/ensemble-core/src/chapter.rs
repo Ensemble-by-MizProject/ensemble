@@ -134,16 +134,15 @@ impl Chapter {
         self.cached_word_count = Some(wc);
         self.cached_byte_len = self.html.len();
 
-        if self.dirty_chapter {
-            let _ = crate::fs_secure::write_private_file(
-                &self.autosave_cache_path(),
-                self.html.as_bytes(),
-            );
+        let cache = if self.dirty_chapter {
+            self.autosave_cache_path()
         } else {
-            let clean_path = self.clean_cache_path();
-            if !clean_path.exists() {
-                let _ = crate::fs_secure::write_private_file(&clean_path, self.html.as_bytes());
-            }
+            self.clean_cache_path()
+        };
+        if crate::fs_secure::write_private_file(&cache, self.html.as_bytes()).is_err() {
+            return;
+        }
+        if !self.dirty_chapter {
             let _ = fs::remove_file(self.autosave_cache_path());
         }
 
@@ -157,32 +156,30 @@ impl Chapter {
         if !self.unloaded {
             return;
         }
-        let path_to_load = if self.dirty_chapter && self.autosave_cache_path().exists() {
-            self.autosave_cache_path()
-        } else {
-            self.clean_cache_path()
-        };
-
-        if let Ok(content) = fs::read_to_string(&path_to_load) {
+        if let Ok(content) = self.try_html_for_save() {
+            self.unloaded = false;
             let wc = Self::fast_word_count(&content);
             self.cached_byte_len = content.len();
             self.cached_word_count = Some(wc);
             self.html = content;
         }
-        self.unloaded = false;
     }
 
     /// Returns the chapter's HTML for saving to `.ao3proj` without forcing permanent RAM retention.
     pub fn html_for_save(&self) -> String {
+        self.try_html_for_save().unwrap_or_default()
+    }
+
+    pub fn try_html_for_save(&self) -> std::io::Result<String> {
         if !self.unloaded {
-            return self.html.clone();
+            return Ok(self.html.clone());
         }
-        let path = if self.dirty_chapter && self.autosave_cache_path().exists() {
+        let path = if self.dirty_chapter {
             self.autosave_cache_path()
         } else {
             self.clean_cache_path()
         };
-        fs::read_to_string(path).unwrap_or_default()
+        fs::read_to_string(path)
     }
 
     /// Marks this chapter as saved, promoting any autosave file to the clean disk cache.

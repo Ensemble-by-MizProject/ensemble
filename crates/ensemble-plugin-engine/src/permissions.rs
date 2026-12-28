@@ -919,10 +919,16 @@ impl PluginScanner {
                     && d != "storage.get"
                     && d != "http.get"
                     && d != "http.post"
+                    && d != "http.encode_component"
+                    && d != "http.inspect_link"
+                    && d != "json.parse"
+                    && d != "json.try_parse"
+                    && d != "json.stringify"
                     && !d.ends_with(".er")
-                    && !report.detected_domains.contains(&d) {
-                        report.detected_domains.push(d);
-                    }
+                    && !report.detected_domains.contains(&d)
+                {
+                    report.detected_domains.push(d);
+                }
             }
         }
 

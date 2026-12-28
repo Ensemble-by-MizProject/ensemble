@@ -10,13 +10,15 @@ use std::time::Duration;
 use url::Url;
 
 use crate::session::{
-    save_account_session, MizProjectUserDto, SkillSyncMode, StoredAccountSession,
-    SyncedSkillRecordDto, SyncedSkillUploadItem, SyncedSkillsStateDto,
+    save_account_session, ConnectedDeviceSessionDto, MizProjectUserDto, RevocationOutcome,
+    SkillSyncMode, StoredAccountSession, SyncedSkillRecordDto, SyncedSkillUploadItem,
+    SyncedSkillsStateDto,
 };
 use crate::AccountError;
 
 pub const ENSEMBLE_CLIENT_ID: &str = "ensemble-desktop";
 pub const DEFAULT_ACCOUNT_SCOPES: &str = "profile:read comments:write skills:sync";
+pub const UNCONFIRMED_REVOCATION_WARNING: &str = "You are signed out on this device, but we could not confirm that your session ended on the server because MizProject Auth Service did not respond.";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const USER_AGENT_VALUE: &str = "Ensemble-Desktop/1.3.0";
@@ -40,9 +42,25 @@ struct WireTokenResponse {
     refresh_token: String,
     expires_in: i64,
     scope: String,
+    #[serde(default)]
+    family_id: Option<String>,
+    #[serde(default)]
+    device_label: Option<String>,
     user: MizProjectUserDto,
     #[serde(default)]
     skill_sync_mode: SkillSyncMode,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MeSessionInfo {
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub family_id: Option<String>,
+    #[serde(default)]
+    pub device_label: Option<String>,
+    #[serde(default)]
+    pub checked_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +72,23 @@ pub struct MeResponse {
     pub skill_sync_mode: SkillSyncMode,
     #[serde(default)]
     pub synced_skills_count: usize,
+    #[serde(default)]
+    pub session: Option<MeSessionInfo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WireSessionsEnvelope {
+    #[serde(default)]
+    sessions: Vec<ConnectedDeviceSessionDto>,
+}
+
+pub enum DeviceLoginCheckResult {
+    Active {
+        me: Box<MeResponse>,
+        session: Box<StoredAccountSession>,
+    },
+    RevokedRemotely(String),
+    Unreachable(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,11 +133,6 @@ struct WireTokenRequest<'a> {
 struct WireRefreshRequest<'a> {
     grant_type: &'a str,
     refresh_token: &'a str,
-}
-
-#[derive(Debug, Serialize)]
-struct WireRevokeRequest<'a> {
-    token: &'a str,
 }
 
 #[derive(Debug, Serialize)]
@@ -355,6 +385,10 @@ impl MizProjectAccountClient {
             access_expires_at: Utc::now().timestamp() + parsed.expires_in.max(60),
             scope: parsed.scope,
             portal_url: self.portal_url(),
+            family_id: parsed.family_id,
+            device_label: parsed
+                .device_label
+                .or_else(|| Some(device_label.to_string())),
             user: parsed.user,
             skill_sync_mode: parsed.skill_sync_mode,
             cached_skills: Vec::new(),
@@ -394,6 +428,10 @@ impl MizProjectAccountClient {
             access_expires_at: Utc::now().timestamp() + parsed.expires_in.max(60),
             scope: parsed.scope,
             portal_url: self.portal_url(),
+            family_id: parsed.family_id.or_else(|| current.family_id.clone()),
+            device_label: parsed
+                .device_label
+                .or_else(|| current.device_label.clone()),
             user: parsed.user,
             skill_sync_mode: parsed.skill_sync_mode,
             cached_skills: current.cached_skills.clone(),
@@ -414,17 +452,176 @@ impl MizProjectAccountClient {
         Ok(refreshed)
     }
 
-    pub async fn revoke_session(&self, session: &StoredAccountSession) -> Result<(), AccountError> {
-        let url = self.endpoint("/api/v1/ensemble/auth/revoke")?;
-        let _ = self
+    /// RFC 7009 compliant token revocation using application/x-www-form-urlencoded.
+    /// Returns explicit confirmation status so callers warn when the server did not confirm.
+    pub async fn revoke_session(&self, session: &StoredAccountSession) -> RevocationOutcome {
+        let Ok(url) = self.endpoint("/api/v1/ensemble/auth/revoke") else {
+            return unconfirmed_revocation(None);
+        };
+        let resp = self
             .http
             .post(url)
-            .json(&WireRevokeRequest {
-                token: &session.refresh_token,
-            })
+            .form(&[
+                ("token", session.refresh_token.as_str()),
+                ("token_type_hint", "refresh_token"),
+            ])
             .send()
             .await;
-        Ok(())
+
+        match resp {
+            Ok(r) if r.status() == StatusCode::OK => RevocationOutcome {
+                confirmed: true,
+                status_code: Some(r.status().as_u16()),
+                warning: None,
+            },
+            Ok(r) => unconfirmed_revocation(Some(r.status().as_u16())),
+            Err(_) => unconfirmed_revocation(None),
+        }
+    }
+
+    pub async fn revoke_all_devices(&self, access_token: &str) -> RevocationOutcome {
+        let Ok(url) = self.endpoint("/api/v1/ensemble/auth/revoke-all") else {
+            return unconfirmed_revocation(None);
+        };
+        let resp = self
+            .http
+            .post(url)
+            .bearer_auth(access_token)
+            .send()
+            .await;
+
+        match resp {
+            Ok(r) if r.status() == StatusCode::OK => RevocationOutcome {
+                confirmed: true,
+                status_code: Some(r.status().as_u16()),
+                warning: None,
+            },
+            Ok(r) => unconfirmed_revocation(Some(r.status().as_u16())),
+            Err(_) => unconfirmed_revocation(None),
+        }
+    }
+
+    pub async fn list_device_sessions(
+        &self,
+        access_token: &str,
+    ) -> Result<Vec<ConnectedDeviceSessionDto>, AccountError> {
+        let url = self.endpoint("/api/v1/ensemble/sessions")?;
+        let resp = self
+            .http
+            .get(url)
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|e| AccountError::Network(format!("Failed listing device sessions: {}", e)))?;
+        let status = resp.status();
+        let bytes = read_bounded(resp).await?;
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(AccountError::Unauthorized(extract_error_message(
+                &bytes, status,
+            )));
+        }
+        if !status.is_success() {
+            return Err(AccountError::Network(extract_error_message(&bytes, status)));
+        }
+        let env: WireSessionsEnvelope = serde_json::from_slice(&bytes)
+            .map_err(|e| AccountError::Network(format!("Invalid device sessions JSON: {}", e)))?;
+        Ok(env.sessions)
+    }
+
+    pub async fn revoke_device_session(
+        &self,
+        access_token: &str,
+        family_id: &str,
+    ) -> Result<Vec<ConnectedDeviceSessionDto>, AccountError> {
+        let clean_family = family_id.trim();
+        if clean_family.is_empty() {
+            return Err(AccountError::Validation("Device session ID is required.".to_string()));
+        }
+        let mut url = self.endpoint("/api/v1/ensemble/sessions")?;
+        url.query_pairs_mut().append_pair("family_id", clean_family);
+        let resp = self
+            .http
+            .delete(url)
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|e| AccountError::Network(format!("Failed revoking device session: {}", e)))?;
+        let status = resp.status();
+        let bytes = read_bounded(resp).await?;
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(AccountError::Unauthorized(extract_error_message(
+                &bytes, status,
+            )));
+        }
+        if !status.is_success() {
+            return Err(AccountError::Network(extract_error_message(&bytes, status)));
+        }
+        let env: WireSessionsEnvelope = serde_json::from_slice(&bytes)
+            .map_err(|e| AccountError::Network(format!("Invalid device sessions JSON: {}", e)))?;
+        Ok(env.sessions)
+    }
+
+    pub async fn check_device_session(
+        &self,
+        current: &StoredAccountSession,
+        dev_override: bool,
+    ) -> DeviceLoginCheckResult {
+        let mut valid = match self.ensure_valid_session(current, dev_override).await {
+            Ok(s) => s,
+            Err(AccountError::Unauthorized(msg)) => {
+                return DeviceLoginCheckResult::RevokedRemotely(msg);
+            }
+            Err(err) => {
+                return DeviceLoginCheckResult::Unreachable(err.to_string());
+            }
+        };
+
+        let me = match self.fetch_me(&valid.access_token).await {
+            Ok(m) => m,
+            Err(AccountError::Unauthorized(_)) => {
+                valid = match self.refresh_session(&valid).await {
+                    Ok(refreshed) => {
+                        let _ = save_account_session(dev_override, &refreshed);
+                        refreshed
+                    }
+                    Err(AccountError::Unauthorized(msg)) => {
+                        return DeviceLoginCheckResult::RevokedRemotely(msg);
+                    }
+                    Err(err) => {
+                        return DeviceLoginCheckResult::Unreachable(err.to_string());
+                    }
+                };
+                match self.fetch_me(&valid.access_token).await {
+                    Ok(m) => m,
+                    Err(AccountError::Unauthorized(msg)) => {
+                        return DeviceLoginCheckResult::RevokedRemotely(msg);
+                    }
+                    Err(err) => {
+                        return DeviceLoginCheckResult::Unreachable(err.to_string());
+                    }
+                }
+            }
+            Err(err) => {
+                return DeviceLoginCheckResult::Unreachable(err.to_string());
+            }
+        };
+
+        valid.user = me.user.clone();
+        valid.skill_sync_mode = me.skill_sync_mode;
+        if let Some(info) = &me.session {
+            if info.family_id.is_some() {
+                valid.family_id = info.family_id.clone();
+            }
+            if info.device_label.is_some() {
+                valid.device_label = info.device_label.clone();
+            }
+        }
+        let _ = save_account_session(dev_override, &valid);
+
+        DeviceLoginCheckResult::Active {
+            me: Box::new(me),
+            session: Box::new(valid),
+        }
     }
 
     pub async fn fetch_me(&self, access_token: &str) -> Result<MeResponse, AccountError> {
@@ -749,6 +946,14 @@ impl MizProjectAccountClient {
             return Err(AccountError::Network(extract_error_message(&bytes, status)));
         }
         Ok(())
+    }
+}
+
+pub fn unconfirmed_revocation(status_code: Option<u16>) -> RevocationOutcome {
+    RevocationOutcome {
+        confirmed: false,
+        status_code,
+        warning: Some(UNCONFIRMED_REVOCATION_WARNING.to_string()),
     }
 }
 

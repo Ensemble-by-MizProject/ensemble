@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { useI18n } from "../../i18n";
 import type { SkillSecurityReportDto } from "../../types/ipc";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -43,6 +44,7 @@ export function SkillSecurityReviewModal({
   onClose,
   onConfirm,
 }: SkillSecurityReviewModalProps) {
+  const { t } = useI18n();
   const authorInputId = useId();
   const slugInputId = useId();
   const [authorInput, setAuthorInput] = useState("local");
@@ -68,22 +70,22 @@ export function SkillSecurityReviewModal({
     const trimmed = raw.trim().toLowerCase();
     if (!trimmed) return null;
     if (trimmed.length < 2 || trimmed.length > 64) {
-      return `${label} must be between 2 and 64 characters.`;
+      return t("skillModal.local.errLength", { label });
     }
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(trimmed)) {
-      return `${label}: use lowercase letters, numbers, hyphens, and underscores starting with a letter or digit.`;
+      return t("skillModal.local.errChars", { label });
     }
     return null;
   };
 
   const handleConfirm = () => {
     if (!report?.allowed || submitting) return;
-    const authorErr = validateSlugField(authorInput, "Author namespace");
+    const authorErr = validateSlugField(authorInput, t("skillModal.local.authorFieldName"));
     if (authorErr) {
       setAuthorError(authorErr);
       return;
     }
-    const slugErr = validateSlugField(slugInput, "Skill slug");
+    const slugErr = validateSlugField(slugInput, t("skillModal.local.slugFieldName"));
     if (slugErr) {
       setSlugError(slugErr);
       return;
@@ -102,26 +104,27 @@ export function SkillSecurityReviewModal({
       onClose={() => {
         if (!submitting) onClose();
       }}
-      title="Skill Security Inspection"
+      title={t("skillModal.local.title")}
       subtitle={
         sourcePath
-          ? `Validating ${sourcePath}`
-          : "Checking Markdown-only, character injection, link, and CLI rules"
+          ? t("skillModal.local.subtitlePath", { path: sourcePath })
+          : t("skillModal.local.subtitleDefault")
       }
       icon="verified_user"
       size="lg"
+      protectedModal
       footer={
         <div className="security-review-footer">
           <span className="security-review-footer__meta">
             {report && !report.allowed && (
               <span className="security-review-footer__blocker">
-                Import blocked until every security finding is removed from this file.
+                {t("skillModal.local.blocker")}
               </span>
             )}
           </span>
           <div className="security-review-footer__actions">
             <Button variant="text" onClick={onClose} disabled={submitting}>
-              Close
+              {t("skillModal.local.close")}
             </Button>
             <Button
               variant="primary"
@@ -129,7 +132,7 @@ export function SkillSecurityReviewModal({
               disabled={loading || Boolean(error) || !report?.allowed || submitting}
               onClick={handleConfirm}
             >
-              {submitting ? "Importing..." : "Import Skill"}
+              {submitting ? t("skillModal.local.importing") : t("skillModal.local.importBtn")}
             </Button>
           </div>
         </div>
@@ -138,15 +141,15 @@ export function SkillSecurityReviewModal({
       {loading ? (
         <LoadingStateCard
           compact
-          title="Inspecting candidate skill..."
-          detail="Running .md format, Unicode/emoji smuggling, external link, and CLI command checks."
+          title={t("skillModal.local.loadingTitle")}
+          detail={t("skillModal.local.loadingDetail")}
         />
       ) : error ? (
         <ErrorStateCard
           compact
-          title="Could not inspect skill file"
+          title={t("skillModal.local.errorTitle")}
           cause={error}
-          retryLabel="Retry Inspection"
+          retryLabel={t("skillModal.local.retry")}
           onRetry={onRetry}
         />
       ) : report ? (
@@ -157,7 +160,11 @@ export function SkillSecurityReviewModal({
           >
             <Icon name={report.allowed ? "check_circle" : "gpp_bad"} size={20} filled />
             <div className="skill-review-verdict__copy">
-              <strong>{report.allowed ? "Passed Static Security Checks" : "Blocked: Unsafe Skill Content"}</strong>
+              <strong>
+                {report.allowed
+                  ? t("skillModal.local.passedTitle")
+                  : t("skillModal.local.blockedTitle")}
+              </strong>
               <span>{report.summary}</span>
             </div>
           </div>
@@ -170,7 +177,10 @@ export function SkillSecurityReviewModal({
             <span className="plugin-telemetry-chip">
               <Icon name="straighten" size={14} />
               <span>
-                {formatByteSize(report.byteSize)} · {report.lineCount} lines
+                {t("skillModal.local.linesMeta", {
+                  size: formatByteSize(report.byteSize),
+                  lines: report.lineCount,
+                })}
               </span>
             </span>
             {report.sha256Hex && (
@@ -184,7 +194,7 @@ export function SkillSecurityReviewModal({
           {report.findings.length > 0 && (
             <div className="skill-review-findings">
               <h3 className="skill-review-findings__heading">
-                Blocked Security Findings ({report.findings.length})
+                {t("skillModal.local.findingsHeading", { count: report.findings.length })}
               </h3>
               <ul className="skill-review-findings__list">
                 {report.findings.map((finding, idx) => (
@@ -192,7 +202,9 @@ export function SkillSecurityReviewModal({
                     <div className="skill-finding-item__top">
                       <span className="skill-finding-item__code">{finding.code}</span>
                       {finding.line !== null && (
-                        <span className="skill-finding-item__line">Line {finding.line}</span>
+                        <span className="skill-finding-item__line">
+                          {t("skillModal.local.lineNum", { line: finding.line })}
+                        </span>
                       )}
                     </div>
                     <p className="skill-finding-item__msg">{finding.message}</p>
@@ -208,7 +220,7 @@ export function SkillSecurityReviewModal({
           {report.allowed && (
             <div className="skill-slug-field">
               <label htmlFor={authorInputId} className="skill-slug-field__label">
-                Community Author Namespace
+                {t("skillModal.local.authorLabel")}
               </label>
               <input
                 id={authorInputId}
@@ -219,7 +231,7 @@ export function SkillSecurityReviewModal({
                   setAuthorInput(e.target.value);
                   setAuthorError(null);
                 }}
-                placeholder="local or author handle"
+                placeholder={t("skillModal.local.authorPlaceholder")}
                 aria-invalid={Boolean(authorError)}
               />
               {authorError && (
@@ -230,7 +242,7 @@ export function SkillSecurityReviewModal({
               )}
 
               <label htmlFor={slugInputId} className="skill-slug-field__label">
-                Skill Folder Slug
+                {t("skillModal.local.slugLabel")}
               </label>
               <input
                 id={slugInputId}
@@ -241,11 +253,11 @@ export function SkillSecurityReviewModal({
                   setSlugInput(e.target.value);
                   setSlugError(null);
                 }}
-                placeholder="e.g. dialogue-polish"
+                placeholder={t("skillModal.local.slugPlaceholder")}
                 aria-invalid={Boolean(slugError)}
               />
               <span className="skill-slug-field__hint">
-                Stored locally and exposed to MCP agents at{" "}
+                {t("skillModal.local.storedHint")}{" "}
                 <code>ensemble://skills/community/{previewAuthor}/{previewSlug}</code>.
               </span>
               {slugError && (

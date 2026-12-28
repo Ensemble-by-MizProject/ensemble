@@ -1,11 +1,27 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { I18nProvider, normalizeUiLanguage, type TranslationKey, type UiLanguageCode } from "../../i18n";
+import { en } from "../../i18n/locales/en";
+import { filPH } from "../../i18n/locales/fil-PH";
 import { applyDocumentTheme, derivePreferenceFromTheme } from "../../lib/themeDom";
 import { api, copyToClipboard, isTauriRuntime } from "../../lib/tauri";
 import type { BrowserSessionStatusDto, SslCertificateInfoDto } from "../../types/ipc";
 import { Icon } from "../ui/Icon";
 import { M3LoadingIndicator } from "../ui/M3LoadingIndicator";
 import { SwitchControl } from "../ui/SwitchControl";
+
+function formatMsg(
+  locale: UiLanguageCode,
+  key: TranslationKey,
+  vars?: Record<string, string | number>,
+): string {
+  const dict = locale === "fil-PH" ? filPH : en;
+  const tpl = dict[key] ?? en[key] ?? key;
+  if (!vars) return tpl;
+  return tpl.replace(/\{(\w+)\}/g, (_m, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : `{${name}}`,
+  );
+}
 
 const appIconUrl = new URL("../../assets/icon.png", import.meta.url).href;
 
@@ -55,6 +71,20 @@ function extractDisplayHost(url: string, fallbackHost: string | null): string {
 }
 
 export function BrowserChrome({ sessionId }: BrowserChromeProps) {
+  const [uiLanguage, setUiLanguage] = useState<UiLanguageCode>("en");
+  const uiLanguageRef = useRef<UiLanguageCode>(uiLanguage);
+  uiLanguageRef.current = uiLanguage;
+  const t = useCallback(
+    (key: TranslationKey, vars?: Record<string, string | number>) =>
+      formatMsg(uiLanguage, key, vars),
+    [uiLanguage],
+  );
+  const tLive = useCallback(
+    (key: TranslationKey, vars?: Record<string, string | number>) =>
+      formatMsg(uiLanguageRef.current, key, vars),
+    [],
+  );
+
   const [status, setStatus] = useState<BrowserSessionStatusDto>(() =>
     makeInitialStatus(sessionId),
   );
@@ -93,7 +123,10 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
       void api
         .getThemeState()
         .then((ts) => {
-          if (active) applyDocumentTheme(ts, derivePreferenceFromTheme(ts));
+          if (active) {
+            applyDocumentTheme(ts, derivePreferenceFromTheme(ts));
+            setUiLanguage(normalizeUiLanguage(ts.settings.uiLanguage));
+          }
         })
         .catch(() => {});
     };
@@ -149,7 +182,10 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
 
     void api
       .onThemeUpdated((ts) => {
-        if (active) applyDocumentTheme(ts, derivePreferenceFromTheme(ts));
+        if (active) {
+          applyDocumentTheme(ts, derivePreferenceFromTheme(ts));
+          setUiLanguage(normalizeUiLanguage(ts.settings.uiLanguage));
+        }
       })
       .then((fn) => {
         unlistenTheme = fn;
@@ -261,7 +297,7 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
       );
       setStatus(updated);
       setNotice({
-        text: "Updated session privacy settings",
+        text: tLive("browser.privacyUpdated"),
         isError: false,
       });
       window.setTimeout(() => setNotice(null), 2200);
@@ -304,7 +340,7 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
     setNotice(null);
     try {
       await api.ao3WebviewImportCapturedDownload();
-      setNotice({ text: "Imported download to Ensemble", isError: false });
+      setNotice({ text: tLive("browser.importedDownload"), isError: false });
       window.setTimeout(() => setNotice(null), 2200);
     } catch (err) {
       setNotice({
@@ -322,11 +358,16 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
     !isInsecureHttp &&
     Boolean(sslInfo ? sslInfo.verified && !sslInfo.error : status.url.startsWith("https://"));
   const summonerTooltip = isPluginSession
-    ? `Opened by plugin ${status.sourcePluginName ?? status.sourcePluginId ?? "unknown"} (${status.sourcePluginId ?? "plugin"}). ${isInsecureHttp ? "Unencrypted HTTP override active." : "HTTPS-only,"} No Redirects.`
-    : "Opened by Ensemble built-in AO3 browser.";
+    ? t("browser.summonerPluginTooltip", {
+        name: status.sourcePluginName ?? status.sourcePluginId ?? t("browser.unknown"),
+        id: status.sourcePluginId ?? "plugin",
+        proto: isInsecureHttp ? t("browser.httpOverrideActive") : t("browser.httpsOnlyComma"),
+      })
+    : t("browser.summonerBuiltinTooltip");
   const hasPrivacyRestriction = !status.javascriptEnabled;
 
   return (
+    <I18nProvider locale={uiLanguage}>
     <div className={`browser-chrome-shell${activePanel ? " has-drawer-open" : ""}`}>
       <header className="titlebar browser-chrome-bar">
         <div className="browser-chrome-bar__left">
@@ -346,17 +387,19 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
             <Icon name={isPluginSession ? "extension" : "verified_user"} size={13} />
             <span className="browser-summoner-pill__text">
               {isPluginSession
-                ? `Plugin: ${status.sourcePluginName || status.sourcePluginId || "Unknown"}`
-                : "Built-in: Ensemble"}
+                ? t("browser.pluginLabel", {
+                    name: status.sourcePluginName || status.sourcePluginId || t("browser.unknown"),
+                  })
+                : t("browser.builtinLabel")}
             </span>
           </span>
 
-          <div className="browser-chrome-nav" role="group" aria-label="Browser navigation">
+          <div className="browser-chrome-nav" role="group" aria-label={t("browser.navAria")}>
             <button
               type="button"
               className="ao3-chrome-btn"
-              aria-label="Back"
-              title="Back"
+              aria-label={t("common.back")}
+              title={t("common.back")}
               onClick={() => void api.browserHistoryBack(sessionId)}
             >
               <Icon name="arrow_back" size={16} />
@@ -364,8 +407,8 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
             <button
               type="button"
               className="ao3-chrome-btn"
-              aria-label="Forward"
-              title="Forward"
+              aria-label={t("browser.forward")}
+              title={t("browser.forward")}
               onClick={() => void api.browserHistoryForward(sessionId)}
             >
               <Icon name="arrow_forward" size={16} />
@@ -373,8 +416,8 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
             <button
               type="button"
               className="ao3-chrome-btn"
-              aria-label="Reload page"
-              title="Reload"
+              aria-label={t("browser.reloadPage")}
+              title={t("browser.reload")}
               onClick={() => void api.browserReload(sessionId)}
             >
               <Icon name="refresh" size={16} />
@@ -395,13 +438,13 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
             aria-controls="browser-chrome-drawer"
             aria-label={
               isInsecureHttp
-                ? `Not Secure HTTP connection for ${displayHost}. Click for details.`
-                : `Inspect TLS certificate for ${displayHost}`
+                ? t("browser.insecureHttpAria", { host: displayHost })
+                : t("browser.inspectTlsAria", { host: displayHost })
             }
             title={
               isInsecureHttp
-                ? `Not Secure (HTTP): traffic on ${displayHost} is not encrypted`
-                : `Click to review SSL/TLS certificate for ${displayHost}`
+                ? t("browser.insecureHttpTitle", { host: displayHost })
+                : t("browser.inspectTlsTitle", { host: displayHost })
             }
             onClick={handleToggleSslPanel}
           >
@@ -411,7 +454,7 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
               className="browser-address-pill__lock"
             />
             {isInsecureHttp && (
-              <span className="browser-address-pill__http-label">Not Secure (HTTP)</span>
+              <span className="browser-address-pill__http-label">{t("browser.notSecureHttp")}</span>
             )}
             <span className="browser-address-pill__text">
               {status.url || status.allowedHost || "https://"}
@@ -442,7 +485,7 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
               onClick={() => void handleQuickImport()}
             >
               <Icon name="download_done" size={14} />
-              <span>{importing ? "Importing..." : "Import Download"}</span>
+              <span>{importing ? t("browser.importing") : t("browser.importDownload")}</span>
             </button>
           )}
 
@@ -453,17 +496,17 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
             }`}
             aria-expanded={activePanel === "privacy"}
             aria-controls="browser-chrome-drawer"
-            aria-label="Site permissions and privacy settings"
+            aria-label={t("browser.permissionsAria")}
             title={
               hasPrivacyRestriction
-                ? "Site permissions (JavaScript disabled)"
-                : "Site permissions and privacy"
+                ? t("browser.permissionsJsOffTitle")
+                : t("browser.permissionsTitle")
             }
             onClick={handleTogglePrivacyPanel}
           >
             <Icon name={hasPrivacyRestriction ? "shield_lock" : "tune"} size={15} />
             {hasPrivacyRestriction && (
-              <span className="browser-privacy-btn__label">JS Off</span>
+              <span className="browser-privacy-btn__label">{t("browser.jsOff")}</span>
             )}
           </button>
 
@@ -473,7 +516,7 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
             <button
               type="button"
               className="titlebar__win-btn"
-              aria-label="Minimize window"
+              aria-label={t("titlebar.minimizeWindow")}
               onClick={handleMinimize}
             >
               <Icon name="minimize" size={16} />
@@ -481,7 +524,7 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
             <button
               type="button"
               className="titlebar__win-btn"
-              aria-label={isMaximized ? "Restore window" : "Maximize window"}
+              aria-label={isMaximized ? t("titlebar.restoreWindow") : t("titlebar.maximizeWindow")}
               onClick={handleMaximize}
             >
               <Icon name={isMaximized ? "filter_none" : "crop_square"} size={14} />
@@ -489,7 +532,7 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
             <button
               type="button"
               className="titlebar__win-btn is-close"
-              aria-label="Close window"
+              aria-label={t("titlebar.closeWindow")}
               onClick={handleClose}
             >
               <Icon name="close" size={16} />
@@ -505,8 +548,8 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
           role="dialog"
           aria-label={
             activePanel === "ssl"
-              ? "SSL certificate review"
-              : "Site permissions and privacy settings"
+              ? t("browser.sslReviewAria")
+              : t("browser.permissionsAria")
           }
         >
           <div className="browser-drawer__header">
@@ -525,9 +568,9 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
               <h2 className="browser-drawer__title">
                 {activePanel === "ssl"
                   ? isInsecureHttp
-                    ? `Connection Security (Not Secure HTTP): ${displayHost}`
-                    : `SSL Certificate: ${displayHost}`
-                  : `Site Permissions & Privacy: ${displayHost}`}
+                    ? t("browser.connSecurityHttp", { host: displayHost })
+                    : t("browser.sslCertTitle", { host: displayHost })
+                  : t("browser.permissionsPanelTitle", { host: displayHost })}
               </h2>
             </div>
 
@@ -540,14 +583,14 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                   onClick={() => void inspectSsl()}
                 >
                   <Icon name="refresh" size={14} />
-                  <span>{sslLoading ? "Checking..." : "Re-check"}</span>
+                  <span>{sslLoading ? t("browser.checking") : t("browser.recheck")}</span>
                 </button>
               )}
               <button
                 type="button"
                 className="ao3-chrome-btn"
-                aria-label="Close panel"
-                title="Close (Escape)"
+                aria-label={t("browser.closePanel")}
+                title={t("browser.closePanelTitle")}
                 onClick={closePanel}
               >
                 <Icon name="close" size={16} />
@@ -562,9 +605,9 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                   <div className="browser-drawer__error browser-drawer__error--http" role="alert">
                     <Icon name="lock_open" size={20} />
                     <div className="browser-drawer__error-body">
-                      <strong>Not Secure (HTTP)</strong>
+                      <strong>{t("browser.notSecureHttp")}</strong>
                       <span>
-                        Unencrypted HTTP connection enabled via Experimental Flag. Traffic on this page is not encrypted.
+                        {t("browser.httpWarningBody")}
                       </span>
                     </div>
                   </div>
@@ -573,14 +616,14 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                     <M3LoadingIndicator
                       size="compact"
                       contained={false}
-                      label="Inspecting TLS certificate..."
+                      label={t("browser.inspectingTls")}
                     />
                   </div>
                 ) : sslError && !sslInfo?.verified ? (
                   <div className="browser-drawer__error" role="alert">
                     <Icon name="error" size={18} />
                     <div className="browser-drawer__error-body">
-                      <strong>Could not verify TLS certificate</strong>
+                      <strong>{t("browser.tlsVerifyFailed")}</strong>
                       <span>{sslError}</span>
                     </div>
                     <button
@@ -589,7 +632,7 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                       onClick={() => void inspectSsl()}
                     >
                       <Icon name="refresh" size={14} />
-                      <span>Retry</span>
+                      <span>{t("common.retry")}</span>
                     </button>
                   </div>
                 ) : sslInfo ? (
@@ -607,8 +650,8 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                           />
                           <span>
                             {sslInfo.verified && !sslInfo.error
-                              ? "Verified HTTPS"
-                              : "Certificate Warning"}
+                              ? t("browser.verifiedHttps")
+                              : t("browser.certWarning")}
                           </span>
                         </span>
                         <span className="browser-ssl-meta">
@@ -621,7 +664,11 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                           )}
                           <span aria-hidden="true">·</span>
                           <span>
-                            Chain depth: {sslInfo.chainLength} ({sslInfo.host}:{sslInfo.port})
+                            {t("browser.chainDepth", {
+                              count: sslInfo.chainLength,
+                              host: sslInfo.host,
+                              port: sslInfo.port,
+                            })}
                           </span>
                         </span>
                       </div>
@@ -632,32 +679,32 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
 
                     <dl className="browser-ssl-card browser-ssl-dl">
                       <div>
-                        <dt>Subject</dt>
+                        <dt>{t("browser.subject")}</dt>
                         <dd>
                           <strong>{sslInfo.subjectCn || sslInfo.host}</strong>
                           {sslInfo.subjectOrg && <span> ({sslInfo.subjectOrg})</span>}
                         </dd>
                       </div>
                       <div>
-                        <dt>Issuer</dt>
+                        <dt>{t("browser.issuer")}</dt>
                         <dd>
-                          <strong>{sslInfo.issuerCn || "Unknown issuer"}</strong>
+                          <strong>{sslInfo.issuerCn || t("browser.unknownIssuer")}</strong>
                           {sslInfo.issuerOrg && <span> ({sslInfo.issuerOrg})</span>}
                         </dd>
                       </div>
                       <div>
-                        <dt>Valid from</dt>
-                        <dd>{sslInfo.validFrom || "Unavailable"}</dd>
+                        <dt>{t("browser.validFrom")}</dt>
+                        <dd>{sslInfo.validFrom || t("browser.unavailable")}</dd>
                       </div>
                       <div>
-                        <dt>Valid until</dt>
-                        <dd>{sslInfo.validUntil || "Unavailable"}</dd>
+                        <dt>{t("browser.validUntil")}</dt>
+                        <dd>{sslInfo.validUntil || t("browser.unavailable")}</dd>
                       </div>
                     </dl>
 
                     <div className="browser-ssl-card browser-ssl-details">
                       <div className="browser-ssl-field">
-                        <span className="browser-ssl-field__label">SAN DNS names</span>
+                        <span className="browser-ssl-field__label">{t("browser.sanDns")}</span>
                         {sslInfo.sanDnsNames.length > 0 ? (
                           <div className="browser-ssl-chips">
                             {sslInfo.sanDnsNames.slice(0, 12).map((dns) => (
@@ -667,42 +714,42 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                             ))}
                             {sslInfo.sanDnsNames.length > 12 && (
                               <span className="browser-ssl-chip-more">
-                                +{sslInfo.sanDnsNames.length - 12} more
+                                {t("browser.moreCount", { count: sslInfo.sanDnsNames.length - 12 })}
                               </span>
                             )}
                           </div>
                         ) : (
-                          <span className="browser-ssl-field__empty">No SAN entries reported.</span>
+                          <span className="browser-ssl-field__empty">{t("browser.noSanEntries")}</span>
                         )}
                       </div>
 
                       <div className="browser-ssl-field">
                         <div className="browser-ssl-fp-head">
-                          <span className="browser-ssl-field__label">SHA-256 fingerprint</span>
+                          <span className="browser-ssl-field__label">{t("browser.sha256Fingerprint")}</span>
                           <button
                             type="button"
                             className="browser-drawer__action-btn"
                             onClick={() => void handleCopyFingerprint()}
                           >
                             <Icon name={copiedFingerprint ? "check" : "content_copy"} size={13} />
-                            <span>{copiedFingerprint ? "Copied" : "Copy"}</span>
+                            <span>{copiedFingerprint ? t("browser.copied") : t("ui.copy")}</span>
                           </button>
                         </div>
                         <code className="browser-ssl-fingerprint">
-                          {sslInfo.sha256Fingerprint || "Unavailable"}
+                          {sslInfo.sha256Fingerprint || t("browser.unavailable")}
                         </code>
                       </div>
                     </div>
                   </div>
                 ) : (
                   <div className="browser-drawer__state">
-                    <span>No certificate details returned for this session.</span>
+                    <span>{t("browser.noCertDetails")}</span>
                     <button
                       type="button"
                       className="browser-drawer__action-btn"
                       onClick={() => void inspectSsl()}
                     >
-                      Inspect Certificate
+                      {t("browser.inspectCertificate")}
                     </button>
                   </div>
                 )}
@@ -713,7 +760,7 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
               <div className="browser-privacy-grid">
                 <div className="browser-privacy-card">
                   <div className="browser-privacy-summoner">
-                    <span className="browser-privacy-label">Session summoner</span>
+                    <span className="browser-privacy-label">{t("browser.sessionSummoner")}</span>
                     <div className="browser-privacy-summoner__value">
                       <Icon
                         name={isPluginSession ? "extension" : "verified_user"}
@@ -721,8 +768,10 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                       />
                       <strong>
                         {isPluginSession
-                          ? `Plugin: ${status.sourcePluginName || status.sourcePluginId || "Unknown"}`
-                          : "Built-in: Ensemble"}
+                          ? t("browser.pluginLabel", {
+                              name: status.sourcePluginName || status.sourcePluginId || t("browser.unknown"),
+                            })
+                          : t("browser.builtinLabel")}
                       </strong>
                       {isPluginSession && status.sourcePluginId && (
                         <code className="browser-ssl-chip">{status.sourcePluginId}</code>
@@ -730,15 +779,15 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                     </div>
                   </div>
 
-                  <div className="browser-privacy-chips" aria-label="Enforced security boundaries">
+                  <div className="browser-privacy-chips" aria-label={t("browser.securityBoundariesAria")}>
                     <span className={`browser-sec-chip ${isInsecureHttp ? "is-danger" : "is-locked"}`}>
                       <Icon name={isInsecureHttp ? "lock_open" : "lock"} size={13} />
-                      <span>{isInsecureHttp ? "Not Secure (HTTP)" : "HTTPS Only"}</span>
+                      <span>{isInsecureHttp ? t("browser.notSecureHttp") : t("browser.httpsOnly")}</span>
                     </span>
                     {status.noRedirect && (
                       <span className="browser-sec-chip is-locked">
                         <Icon name="block" size={13} />
-                        <span>No Redirects</span>
+                        <span>{t("browser.noRedirects")}</span>
                       </span>
                     )}
                     {status.allowedHost && (
@@ -753,7 +802,7 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                     <div className="browser-blocked-alert" role="alert">
                       <Icon name="gpp_maybe" size={16} />
                       <div className="browser-blocked-alert__body">
-                        <strong>Blocked navigation</strong>
+                        <strong>{t("browser.blockedNavigation")}</strong>
                         <code>{status.lastBlockedNavigation}</code>
                       </div>
                     </div>
@@ -762,8 +811,8 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
 
                 <div className="browser-privacy-card browser-privacy-switches">
                   <SwitchControl
-                    label="JavaScript"
-                    description="Toggling reloads the page with JavaScript enabled or disabled."
+                    label={t("browser.jsLabel")}
+                    description={t("browser.jsDesc")}
                     checked={status.javascriptEnabled}
                     disabled={updatingPrivacy}
                     onChange={(next) =>
@@ -772,8 +821,8 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
                   />
                   <div className="browser-privacy-divider" aria-hidden="true" />
                   <SwitchControl
-                    label='Send "Do Not Track" (DNT: 1)'
-                    description='Sends a DNT: 1 preflight header and sets navigator.doNotTrack = "1" when JavaScript is enabled. Websites may choose whether to honor this signal.'
+                    label={t("browser.dntLabel")}
+                    description={t("browser.dntDesc")}
                     checked={status.sendDoNotTrack}
                     disabled={updatingPrivacy}
                     onChange={(next) =>
@@ -793,5 +842,6 @@ export function BrowserChrome({ sessionId }: BrowserChromeProps) {
         </section>
       )}
     </div>
+    </I18nProvider>
   );
 }

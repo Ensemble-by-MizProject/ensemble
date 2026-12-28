@@ -1,4 +1,6 @@
 pub mod account;
+pub mod agents;
+pub mod ao3_upload;
 pub mod browser;
 pub mod html;
 pub mod lore;

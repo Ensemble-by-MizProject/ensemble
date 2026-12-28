@@ -117,6 +117,7 @@ pub struct PluginPendingAction {
     pub payload: String,
     pub secondary_payload: String,
     pub tertiary_payload: String,
+    pub meta_json: String,
     pub width: i32,
     pub height: i32,
 }
@@ -130,9 +131,118 @@ impl Default for PluginPendingAction {
             payload: String::new(),
             secondary_payload: String::new(),
             tertiary_payload: String::new(),
+            meta_json: String::new(),
             width: 420,
             height: 320,
         }
+    }
+}
+
+const MAX_JSON_BYTES: usize = 512 * 1024;
+const MAX_JSON_DEPTH: usize = 32;
+
+fn percent_encode_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            out.push_str(&format!("{:02X}", byte));
+        }
+    }
+    out
+}
+
+fn json_to_script_value(
+    val: &serde_json::Value,
+    depth: usize,
+    guard: &mut crate::guard::ResourceGuard,
+) -> Result<ScriptValue, ScriptTrap> {
+    if depth > MAX_JSON_DEPTH {
+        return Err(ScriptTrap::new(
+            format!("ValueError: JSON nesting depth exceeds {} levels", MAX_JSON_DEPTH),
+            0,
+        ));
+    }
+    match val {
+        serde_json::Value::Null => Ok(ScriptValue::None),
+        serde_json::Value::Bool(b) => Ok(ScriptValue::from_bool(*b)),
+        serde_json::Value::Number(n) => {
+            let f = n.as_f64().unwrap_or(0.0);
+            Ok(ScriptValue::from_number(f))
+        }
+        serde_json::Value::String(s) => {
+            guard.alloc_bytes(s.len().saturating_add(32), 0)?;
+            Ok(ScriptValue::from_string(s.clone()))
+        }
+        serde_json::Value::Array(items) => {
+            guard.alloc_bytes(32usize.saturating_mul(items.len().max(1)), 0)?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(json_to_script_value(item, depth + 1, guard)?);
+            }
+            Ok(ScriptValue::from_list(out))
+        }
+        serde_json::Value::Object(map) => {
+            guard.alloc_bytes(32usize.saturating_mul(map.len().max(1)), 0)?;
+            let mut out = BTreeMap::new();
+            for (k, v) in map {
+                guard.alloc_bytes(k.len(), 0)?;
+                out.insert(k.clone(), json_to_script_value(v, depth + 1, guard)?);
+            }
+            Ok(ScriptValue::from_dict(out))
+        }
+    }
+}
+
+fn script_value_to_json(
+    val: &ScriptValue,
+    depth: usize,
+) -> Result<serde_json::Value, ScriptTrap> {
+    if depth > MAX_JSON_DEPTH {
+        return Err(ScriptTrap::new(
+            format!("ValueError: JSON nesting depth exceeds {} levels", MAX_JSON_DEPTH),
+            0,
+        ));
+    }
+    match val {
+        ScriptValue::None => Ok(serde_json::Value::Null),
+        ScriptValue::Bool(b) => Ok(serde_json::Value::Bool(*b)),
+        ScriptValue::Number(n) => {
+            if n.is_finite() {
+                if (n.fract()).abs() < 1e-12 && n.abs() < 1e15 {
+                    Ok(serde_json::json!(*n as i64))
+                } else {
+                    Ok(serde_json::Number::from_f64(*n)
+                        .map(serde_json::Value::Number)
+                        .unwrap_or(serde_json::Value::Null))
+                }
+            } else {
+                Ok(serde_json::Value::Null)
+            }
+        }
+        ScriptValue::String(s) => Ok(serde_json::Value::String(s.clone())),
+        ScriptValue::List(list) => {
+            let items = list.lock();
+            let mut out = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                out.push(script_value_to_json(item, depth + 1)?);
+            }
+            Ok(serde_json::Value::Array(out))
+        }
+        ScriptValue::Dict(dict) => {
+            let map = dict.lock();
+            let mut out = serde_json::Map::new();
+            for (k, v) in map.iter() {
+                out.insert(k.clone(), script_value_to_json(v, depth + 1)?);
+            }
+            Ok(serde_json::Value::Object(out))
+        }
+        ScriptValue::NativeFunc(_, _) | ScriptValue::UserFunc(_) => Err(ScriptTrap::new(
+            "TypeError: functions cannot be serialized to JSON",
+            0,
+        )),
     }
 }
 
@@ -392,6 +502,40 @@ impl PluginSandbox {
             );
 
             e.define(
+                "bool",
+                ScriptValue::from_native(
+                    "bool",
+                    Arc::new(|args, _guard| {
+                        if args.is_empty() {
+                            return Ok(ScriptValue::from_bool(false));
+                        }
+                        Ok(ScriptValue::from_bool(args[0].is_truthy()))
+                    }),
+                ),
+            );
+
+            e.define(
+                "type",
+                ScriptValue::from_native(
+                    "type",
+                    Arc::new(|args, _guard| {
+                        let name = match args.first() {
+                            None | Some(ScriptValue::None) => "NoneType",
+                            Some(ScriptValue::Bool(_)) => "bool",
+                            Some(ScriptValue::Number(_)) => "number",
+                            Some(ScriptValue::String(_)) => "str",
+                            Some(ScriptValue::List(_)) => "list",
+                            Some(ScriptValue::Dict(_)) => "dict",
+                            Some(ScriptValue::NativeFunc(_, _) | ScriptValue::UserFunc(_)) => {
+                                "function"
+                            }
+                        };
+                        Ok(ScriptValue::from_string(name))
+                    }),
+                ),
+            );
+
+            e.define(
                 "round",
                 ScriptValue::from_native(
                     "round",
@@ -573,8 +717,116 @@ impl PluginSandbox {
 
             // 10. `files` namespace (isolated virtual pseudo-FS: /picked, /storage, /project)
             e.define("files", self.build_files_namespace());
+
+            // 11. `json` namespace (pure local JSON parsing and serialization)
+            e.define("json", self.build_json_namespace());
         }
         env
+    }
+
+    fn build_json_namespace(&self) -> ScriptValue {
+        let mut ns = BTreeMap::new();
+
+        ns.insert(
+            "parse".to_string(),
+            ScriptValue::from_native(
+                "json.parse",
+                Arc::new(|args, guard| {
+                    if args.len() != 1 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: json.parse(text) requires 1 argument",
+                            0,
+                        ));
+                    }
+                    let raw = args[0].as_string();
+                    if raw.len() > MAX_JSON_BYTES {
+                        return Err(ScriptTrap::new(
+                            format!(
+                                "ResourceError: JSON input ({} bytes) exceeds 512 KiB limit",
+                                raw.len()
+                            ),
+                            0,
+                        ));
+                    }
+                    let parsed: serde_json::Value = serde_json::from_str(&raw).map_err(|e| {
+                        ScriptTrap::new(format!("ValueError: invalid JSON: {}", e), 0)
+                    })?;
+                    json_to_script_value(&parsed, 0, guard)
+                }),
+            ),
+        );
+
+        ns.insert(
+            "try_parse".to_string(),
+            ScriptValue::from_native(
+                "json.try_parse",
+                Arc::new(|args, guard| {
+                    if args.is_empty() || args.len() > 2 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: json.try_parse(text, [default]) requires 1 or 2 arguments",
+                            0,
+                        ));
+                    }
+                    let raw = args[0].as_string();
+                    if raw.len() > MAX_JSON_BYTES {
+                        return Err(ScriptTrap::new(
+                            format!(
+                                "ResourceError: JSON input ({} bytes) exceeds 512 KiB limit",
+                                raw.len()
+                            ),
+                            0,
+                        ));
+                    }
+                    let fallback = if args.len() >= 2 {
+                        args[1].clone()
+                    } else {
+                        ScriptValue::None
+                    };
+                    match serde_json::from_str::<serde_json::Value>(&raw) {
+                        Ok(parsed) => json_to_script_value(&parsed, 0, guard),
+                        Err(_) => Ok(fallback),
+                    }
+                }),
+            ),
+        );
+
+        ns.insert(
+            "stringify".to_string(),
+            ScriptValue::from_native(
+                "json.stringify",
+                Arc::new(|args, guard| {
+                    if args.is_empty() || args.len() > 2 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: json.stringify(value, [pretty]) requires 1 or 2 arguments",
+                            0,
+                        ));
+                    }
+                    let pretty = args.get(1).is_some_and(ScriptValue::is_truthy);
+                    let json_val = script_value_to_json(&args[0], 0)?;
+                    let encoded = if pretty {
+                        serde_json::to_string_pretty(&json_val)
+                    } else {
+                        serde_json::to_string(&json_val)
+                    }
+                    .map_err(|e| {
+                        ScriptTrap::new(format!("ValueError: JSON serialization failed: {}", e), 0)
+                    })?;
+                    if encoded.len() > MAX_JSON_BYTES {
+                        return Err(ScriptTrap::new(
+                            format!(
+                                "ResourceError: JSON output ({} bytes) exceeds 512 KiB limit",
+                                encoded.len()
+                            ),
+                            0,
+                        ));
+                    }
+                    guard.alloc_bytes(encoded.len(), 0)?;
+                    Ok(ScriptValue::from_string(encoded))
+                }),
+            ),
+        );
+
+        ScriptValue::from_dict(ns)
     }
 
     fn build_editor_namespace(&self) -> ScriptValue {
@@ -1796,6 +2048,21 @@ impl PluginSandbox {
                     } else {
                         String::new()
                     };
+                    let variant = if args.len() >= 4 {
+                        match args[3].as_string().trim().to_lowercase().as_str() {
+                            "primary" | "tonal" | "outlined" | "text" | "chip" => {
+                                args[3].as_string().trim().to_lowercase()
+                            }
+                            _ => "primary".to_string(),
+                        }
+                    } else {
+                        String::new()
+                    };
+                    let meta_json = if variant.is_empty() {
+                        String::new()
+                    } else {
+                        serde_json::json!({ "variant": variant }).to_string()
+                    };
                     let pid = lock.plugin_id.clone();
                     lock.pending_actions.push(PluginPendingAction {
                         action_type: PluginActionType::UiAddButton,
@@ -1803,6 +2070,7 @@ impl PluginSandbox {
                         payload: wid,
                         secondary_payload: label,
                         tertiary_payload: cb,
+                        meta_json,
                         ..Default::default()
                     });
                     Ok(ScriptValue::None)
@@ -1840,6 +2108,16 @@ impl PluginSandbox {
                     } else {
                         String::new()
                     };
+                    let submit_cb = if args.len() >= 4 {
+                        sanitize_plain_text(&args[3].as_string(), 128)
+                    } else {
+                        String::new()
+                    };
+                    let meta_json = if submit_cb.is_empty() {
+                        String::new()
+                    } else {
+                        serde_json::json!({ "callback": submit_cb }).to_string()
+                    };
                     lock.context.ui_widget_values.insert(wid.clone(), def.clone());
                     let pid = lock.plugin_id.clone();
                     lock.pending_actions.push(PluginPendingAction {
@@ -1848,6 +2126,7 @@ impl PluginSandbox {
                         payload: wid,
                         secondary_payload: ph,
                         tertiary_payload: def,
+                        meta_json,
                         ..Default::default()
                     });
                     Ok(ScriptValue::None)
@@ -1880,6 +2159,21 @@ impl PluginSandbox {
                     } else {
                         String::new()
                     };
+                    let read_only = args.get(2).is_some_and(ScriptValue::is_truthy);
+                    let label = if args.len() >= 4 {
+                        sanitize_plain_text(&args[3].as_string(), MAX_DESCRIPTOR_TEXT_CHARS)
+                    } else {
+                        String::new()
+                    };
+                    let meta_json = if read_only || !label.is_empty() {
+                        serde_json::json!({
+                            "readOnly": read_only,
+                            "label": label,
+                        })
+                        .to_string()
+                    } else {
+                        String::new()
+                    };
                     lock.context.ui_widget_values.insert(wid.clone(), def.clone());
                     let pid = lock.plugin_id.clone();
                     lock.pending_actions.push(PluginPendingAction {
@@ -1887,6 +2181,7 @@ impl PluginSandbox {
                         source_plugin_id: pid,
                         payload: wid,
                         secondary_payload: def,
+                        meta_json,
                         ..Default::default()
                     });
                     Ok(ScriptValue::None)
@@ -2356,9 +2651,12 @@ impl PluginSandbox {
                     req_builder = req_builder.header(hk.as_str(), hv.as_str());
                 }
 
-                let resp = match req_builder.send() {
+                let io_started = guard.begin_http_call(0)?;
+                let send_result = req_builder.send();
+                let resp = match send_result {
                     Ok(r) => r,
                     Err(err) => {
+                        guard.end_http_call(io_started, 0)?;
                         let mut res = BTreeMap::new();
                         res.insert("status".to_string(), ScriptValue::from_number(0.0));
                         res.insert("ok".to_string(), ScriptValue::from_bool(false));
@@ -2385,6 +2683,7 @@ impl PluginSandbox {
                 if ((300..400).contains(&status_code) && status_code != 304)
                     || !redirect_header.is_empty()
                 {
+                    let _ = guard.end_http_call(io_started, 0);
                     let raw_target = if redirect_header.is_empty() {
                         "<unknown diversion endpoint>".to_string()
                     } else if let Ok(resolved) = parsed_url.join(&redirect_header) {
@@ -2418,8 +2717,9 @@ impl PluginSandbox {
 
                 use std::io::Read;
                 let mut raw_bytes = Vec::new();
-                resp.take(512 * 1024).read_to_end(&mut raw_bytes)
-                    .map_err(|e| ScriptTrap::new(format!("NetworkError: {e}"), 0))?;
+                let read_res = resp.take(512 * 1024).read_to_end(&mut raw_bytes);
+                guard.end_http_call(io_started, 0)?;
+                read_res.map_err(|e| ScriptTrap::new(format!("NetworkError: {e}"), 0))?;
                 guard.alloc_bytes(raw_bytes.len(), 0)?;
                 let body_str = String::from_utf8_lossy(&raw_bytes).into_owned();
 
@@ -2551,6 +2851,24 @@ impl PluginSandbox {
                         ScriptValue::from_string(analysis.violation_summary.unwrap_or_default()),
                     );
                     Ok(ScriptValue::from_dict(d))
+                }),
+            ),
+        );
+
+        ns.insert(
+            "encode_component".to_string(),
+            ScriptValue::from_native(
+                "http.encode_component",
+                Arc::new(|args, guard| {
+                    if args.len() != 1 {
+                        return Err(ScriptTrap::new(
+                            "TypeError: http.encode_component(text) requires 1 argument",
+                            0,
+                        ));
+                    }
+                    let encoded = percent_encode_component(&args[0].as_string());
+                    guard.alloc_bytes(encoded.len(), 0)?;
+                    Ok(ScriptValue::from_string(encoded))
                 }),
             ),
         );
@@ -4022,5 +4340,210 @@ mod tests {
         assert_eq!(actions[0].payload, "attached.txt");
 
         let _ = fs::remove_dir_all(AppPaths::plugin_store_dir().join(&uidp));
+    }
+
+    #[test]
+    fn json_encode_component_builtins_and_ui_metadata() {
+        let sb = PluginSandbox::new("dict_test", "uidp_dict_test");
+        let perms = PluginPermissions {
+            allow_ui: true,
+            ..Default::default()
+        };
+        sb.set_permissions(perms);
+
+        let script = r#"
+parsed = json.parse('[{"word":"ephemeral","meanings":[{"partOfSpeech":"adj"}]}]')
+bad = json.try_parse("{bad json", {"fallback": True})
+encoded = json.stringify(bad)
+q = http.encode_component("a/b c?d='e'&é")
+t_list = type(parsed)
+t_num = type(42)
+t_bool = type(bool("yes"))
+t_empty = bool("")
+trimmed = "...hello!!!".strip(".!")
+ltrimmed = "  hi  ".lstrip()
+rtrimmed = "  hi  ".rstrip()
+joined = ", ".join(["one", "two", "three"])
+found = "ephemeral".find("hem")
+missing = "ephemeral".find("xyz")
+cnt = "banana".count("na")
+items = ["a", "b", "c"]
+popped = items.pop()
+popped_first = items.pop(0)
+d = {"k1": 1, "k2": 2}
+d_vals = d.values()
+d_items = d.items()
+ui.create_window("Dict", 520, 480)
+ui.add_input("inp_word", "Word", "ephemeral", "on_lookup")
+ui.add_text_area("out_entry", "ready", True, "Definitions")
+ui.add_button("btn_syn", "fleeting", "on_synonym_click", "chip")
+ui.show_window()
+"#;
+        let mut lexer = crate::lexer::ScriptLexer::new(script);
+        let tokens = lexer.tokenize().expect("tokenize");
+        let mut parser = crate::parser::ScriptParser::new(tokens);
+        let ast = parser.parse_program().expect("parse");
+        let env = sb.build_root_environment();
+        let mut guard = crate::guard::ResourceGuard::default();
+        let mut eval = crate::evaluator::ScriptEvaluator::new(env);
+        eval.execute_program(&ast, &mut guard).expect("execute");
+
+        let e = eval.global_env();
+        let g = e.lock();
+        assert_eq!(g.get("q", 0).unwrap().as_string(), "a%2Fb%20c%3Fd%3D%27e%27%26%C3%A9");
+        assert_eq!(g.get("t_list", 0).unwrap().as_string(), "list");
+        assert_eq!(g.get("t_num", 0).unwrap().as_string(), "number");
+        assert_eq!(g.get("t_bool", 0).unwrap().as_string(), "bool");
+        assert!(!g.get("t_empty", 0).unwrap().is_truthy());
+        assert_eq!(g.get("trimmed", 0).unwrap().as_string(), "hello");
+        assert_eq!(g.get("ltrimmed", 0).unwrap().as_string(), "hi  ");
+        assert_eq!(g.get("rtrimmed", 0).unwrap().as_string(), "  hi");
+        assert_eq!(g.get("joined", 0).unwrap().as_string(), "one, two, three");
+        assert_eq!(g.get("found", 0).unwrap().as_number() as i32, 2);
+        assert_eq!(g.get("missing", 0).unwrap().as_number() as i32, -1);
+        assert_eq!(g.get("cnt", 0).unwrap().as_number() as i32, 2);
+        assert_eq!(g.get("popped", 0).unwrap().as_string(), "c");
+        assert_eq!(g.get("popped_first", 0).unwrap().as_string(), "a");
+        assert!(g.get("encoded", 0).unwrap().as_string().contains("\"fallback\":true"));
+        assert!(matches!(g.get("d_vals", 0), Ok(ScriptValue::List(_))));
+        assert!(matches!(g.get("d_items", 0), Ok(ScriptValue::List(_))));
+        drop(g);
+
+        let actions = sb.take_pending_actions();
+        let input_act = actions
+            .iter()
+            .find(|a| a.action_type == PluginActionType::UiAddInput)
+            .expect("input action");
+        assert!(input_act.meta_json.contains("\"callback\":\"on_lookup\""));
+        let ta_act = actions
+            .iter()
+            .find(|a| a.action_type == PluginActionType::UiAddTextArea)
+            .expect("textarea action");
+        assert!(ta_act.meta_json.contains("\"readOnly\":true"));
+        assert!(ta_act.meta_json.contains("\"label\":\"Definitions\""));
+        let btn_act = actions
+            .iter()
+            .find(|a| a.action_type == PluginActionType::UiAddButton)
+            .expect("button action");
+        assert!(btn_act.meta_json.contains("\"variant\":\"chip\""));
+    }
+
+    #[test]
+    fn json_rejects_oversize_deep_nesting_and_functions() {
+        let sb = PluginSandbox::new("json_guard", "uidp_json_guard");
+        let deep = format!("{}{}", "[".repeat(40), "]".repeat(40));
+        let err = invoke_ns_fn(&sb, "json", "parse", vec![ScriptValue::from_string(deep)])
+            .expect_err("deep JSON must fail");
+        assert!(err.message.contains("depth"), "unexpected: {}", err.message);
+
+        let big = format!("\"{}\"", "a".repeat(MAX_JSON_BYTES + 16));
+        let err = invoke_ns_fn(&sb, "json", "parse", vec![ScriptValue::from_string(big)])
+            .expect_err("oversized JSON must fail");
+        assert!(err.message.contains("ResourceError"), "unexpected: {}", err.message);
+
+        let func_val = ScriptValue::from_native("noop", Arc::new(|_, _| Ok(ScriptValue::None)));
+        let err = invoke_ns_fn(&sb, "json", "stringify", vec![func_val])
+            .expect_err("function must not serialize");
+        assert!(err.message.contains("TypeError"), "unexpected: {}", err.message);
+    }
+
+    #[test]
+    fn resource_guard_pauses_cpu_clock_during_http_io_and_caps_calls() {
+        let mut guard = crate::guard::ResourceGuard::default();
+        let started = guard.begin_http_call(1).expect("first call allowed");
+        std::thread::sleep(Duration::from_millis(280));
+        guard.end_http_call(started, 1).expect("io wait within 30s");
+        for _ in 0..600 {
+            guard.step(1).expect("pure CPU time must stay under 250ms after I/O wait");
+        }
+        assert!(guard.elapsed_ms() < 200);
+
+        for _ in 1..guard.limits().max_http_calls {
+            let s = guard.begin_http_call(1).expect("call within limit");
+            guard.end_http_call(s, 1).expect("end call");
+        }
+        let trap = guard
+            .begin_http_call(1)
+            .expect_err("exceeding max_http_calls must trap");
+        assert!(trap.message.contains("ResourceError"));
+    }
+
+    #[test]
+    fn dictionary_plugin_script_executes_and_formats_fixture_payloads() {
+        let plugin_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../dictionary-ensemble-plugin/plugins/dictionary_thesaurus.er");
+        if !plugin_path.exists() {
+            return;
+        }
+        let source = fs::read_to_string(&plugin_path).expect("read dictionary_thesaurus.er");
+        let audit = crate::permissions::PluginScanner::audit_script(&source);
+        assert!(audit.syntax_valid, "syntax error: {:?}", audit.syntax_error);
+        assert!(audit.scan_report.uses_editor_read);
+        assert!(audit.scan_report.uses_editor_write);
+        assert!(audit.scan_report.uses_storage);
+        assert!(audit.scan_report.uses_ui);
+        assert!(audit.scan_report.uses_network);
+        assert!(audit
+            .scan_report
+            .detected_domains
+            .contains(&"api.dictionaryapi.dev".to_string()));
+        assert!(!audit
+            .scan_report
+            .detected_domains
+            .iter()
+            .any(|d| d.starts_with("json.") || d.starts_with("http.")));
+
+        let sb = PluginSandbox::new("dictionary_thesaurus", "uidp_dict_fixture");
+        let perms = PluginPermissions {
+            allow_ui: true,
+            allow_storage: true,
+            allow_editor_read: true,
+            allow_editor_write: true,
+            ..Default::default()
+        };
+        sb.set_permissions(perms);
+
+        let mut lexer = crate::lexer::ScriptLexer::new(&source);
+        let tokens = lexer.tokenize().expect("tokenize dictionary plugin");
+        let mut parser = crate::parser::ScriptParser::new(tokens);
+        let ast = parser.parse_program().expect("parse dictionary plugin");
+        let env = sb.build_root_environment();
+        let mut guard = crate::guard::ResourceGuard::default();
+        let mut eval = crate::evaluator::ScriptEvaluator::new(env);
+        eval.execute_program(&ast, &mut guard).expect("load dictionary plugin");
+
+        let fixture = r#"[{"word":"ephemeral","phonetic":"/əˈfɛ.mə.ɹəl/","meanings":[{"partOfSpeech":"adjective","definitions":[{"definition":"Lasting for a short period of time.","example":"Fashions are ephemeral.","synonyms":["fleeting","brief"],"antonyms":["eternal"]}],"synonyms":["transient"]}]}]"#;
+        let func_val = eval
+            .global_env()
+            .lock()
+            .get("collect_entry_text_and_synonyms", 0)
+            .expect("collect func");
+        let parsed = match func_val {
+            ScriptValue::UserFunc(func) => eval
+                .invoke_function(
+                    &func,
+                    &[invoke_ns_fn(
+                        &sb,
+                        "json",
+                        "parse",
+                        vec![ScriptValue::from_string(fixture)],
+                    )
+                    .unwrap()],
+                    &mut guard,
+                )
+                .expect("format fixture"),
+            _ => panic!("expected user function"),
+        };
+        if let ScriptValue::Dict(d) = parsed {
+            let text = d.lock()["text"].as_string();
+            assert!(text.contains("ephemeral"));
+            assert!(text.contains("[adjective]"));
+            assert!(text.contains("Lasting for a short period of time."));
+            assert!(text.contains("Example: \"Fashions are ephemeral.\""));
+            assert!(text.contains("fleeting"));
+            assert!(text.contains("eternal"));
+        } else {
+            panic!("expected formatted dict");
+        }
     }
 }

@@ -1,6 +1,8 @@
 ---
 name: ensemble-lore-graph
 version: 1.0.0
+category: lore
+subcategory: lore-graph-templates
 description: Craft, organize, and sync Ensemble .grph Lore Graphs and Lore Database entities using live MCP tools without overlapping nodes or invalid DSL syntax.
 ---
 

@@ -1,6 +1,8 @@
 ---
 name: ensemble-rtl-cjk
 version: 1.0.0
+category: publishing
+subcategory: html-and-accessibility
 description: Right-to-Left (Arabic, Hebrew, Persian, Urdu) and CJK (Chinese, Japanese, Korean) formatting, punctuation, and typography rules for AO3 fanfiction in Ensemble. Use when drafting, translating, or editing RTL or CJK chapters, bilingual/mixed-script scenes, furigana/ruby annotations, or `#workskin` directional styling.
 ---
 

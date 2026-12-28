@@ -24,6 +24,13 @@ static UL_LI_RE: Lazy<Regex> =
 static LI_UL_CLOSE_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)</li>\s*</(ul|ol)>").unwrap());
 static HR_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s*<hr\s*/?>\s*").unwrap());
+static PRE_BLOCK_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?is)<pre\b[^>]*>.*?</pre>").unwrap());
+static BR_NORMALIZE_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)<br\s*/?>[ \t]*\n?").unwrap());
+static BR_TRAILING_NL_BEFORE_CLOSE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)<br />\n(</(?:p|div|li|blockquote|h[1-6]|td|th)>)").unwrap()
+});
 static MULTI_NEWLINE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").unwrap());
 
 static TOKEN_RE: Lazy<Regex> =
@@ -42,7 +49,15 @@ impl HtmlFormatter {
             return raw_html.to_string();
         }
 
+        let mut pre_blocks: Vec<String> = Vec::new();
         let mut html = raw_html.replace("\r\n", "\n").replace('\r', "\n");
+        html = PRE_BLOCK_RE
+            .replace_all(&html, |caps: &regex::Captures| {
+                let idx = pre_blocks.len();
+                pre_blocks.push(caps[0].to_string());
+                format!("__ENSEMBLE_PRE_{}__", idx)
+            })
+            .to_string();
 
         html = P_BETWEEN_RE
             .replace_all(&html, |caps: &regex::Captures| {
@@ -122,9 +137,19 @@ impl HtmlFormatter {
             html = after_close;
         }
 
+        html = BR_NORMALIZE_RE.replace_all(&html, "<br />\n").to_string();
+        html = BR_TRAILING_NL_BEFORE_CLOSE_RE
+            .replace_all(&html, "<br />$1")
+            .to_string();
         html = MULTI_NEWLINE_RE.replace_all(&html, "\n\n").to_string();
+        html = html.trim().to_string();
 
-        html.trim().to_string()
+        for (idx, block) in pre_blocks.iter().enumerate() {
+            let token = format!("__ENSEMBLE_PRE_{}__", idx);
+            html = html.replace(&token, block);
+        }
+
+        html
     }
 
     pub fn get_tag_path_at(text: &str, cursor_pos: usize) -> Vec<String> {

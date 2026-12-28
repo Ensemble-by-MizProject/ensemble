@@ -80,6 +80,11 @@ impl EnsembleMcpService {
                     "source": s.source,
                     "enabled": s.enabled,
                     "securityPassed": s.security_passed,
+                    "version": s.version,
+                    "category": s.category,
+                    "subcategory": s.subcategory,
+                    "fandom": s.fandom,
+                    "tags": s.tags,
                     "byteSize": s.byte_size,
                     "lineCount": s.line_count
                 })
@@ -150,6 +155,11 @@ impl EnsembleMcpService {
                 "source": resolved.source,
                 "enabled": resolved.enabled,
                 "securityPassed": resolved.security_passed,
+                "version": resolved.version,
+                "category": resolved.category,
+                "subcategory": resolved.subcategory,
+                "fandom": resolved.fandom,
+                "tags": resolved.tags,
                 "sha256Hex": resolved.sha256_hex,
                 "markdown": resolved.markdown
             })),

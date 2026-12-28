@@ -80,6 +80,7 @@ pub struct ProjectMetadataDto {
     pub is_legacy_format: bool,
     pub work_skin_css: String,
     pub total_words: usize,
+    pub ao3_work_url: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,6 +155,9 @@ fn convert_full_work_to_project(
             .collect();
     }
 
+    if work_id > 0 {
+        proj.ao3_work_url = format!("https://archiveofourown.org/works/{}", work_id);
+    }
     proj.active_chapter_index = 0;
     proj.mark_dirty_by("ao3-import");
     let commit_author = proj.author.clone();
@@ -587,6 +591,7 @@ fn build_workspace_state(state: &AppState) -> WorkspaceStateDto {
         is_legacy_format: proj.is_legacy_format,
         work_skin_css: proj.work_skin_css.clone(),
         total_words,
+        ao3_work_url: proj.ao3_work_url.clone(),
     };
 
     WorkspaceStateDto {

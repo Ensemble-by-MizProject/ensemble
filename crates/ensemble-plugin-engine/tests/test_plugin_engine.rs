@@ -14,6 +14,10 @@ fn test_plugin_engine_full_suite() {
             "# @name: Word Counter Test\n",
             "# @version: 1.0.0\n",
             "\n",
+            "@on_message\n",
+            "def handle_message(sender, topic, payload):\n",
+            "    return 1\n",
+            "\n",
             "@on_chapter_change\n",
             "def handle_change(idx):\n",
             "    w = editor.get_word_count()\n",
@@ -59,7 +63,11 @@ fn test_plugin_engine_full_suite() {
             ..Default::default()
         };
 
+        assert_eq!(pm.plugin_metadata().next().unwrap().successful_runs, 1);
+        pm.route_plugin_message("sender", "test_plugin_a", "update", "", &ctx);
+        assert_eq!(pm.plugin_metadata().next().unwrap().successful_runs, 2);
         pm.notify_chapter_changed(&ctx);
+        assert_eq!(pm.plugin_metadata().next().unwrap().successful_runs, 3);
         let captured_actions = pm.take_emitted_actions();
         assert_eq!(captured_actions.len(), 1);
         assert_eq!(
@@ -69,6 +77,7 @@ fn test_plugin_engine_full_suite() {
         assert_eq!(captured_actions[0].payload, "Prologue: 420");
 
         pm.trigger_toolbar_action("test_plugin_a", "make_upper", &ctx);
+        assert_eq!(pm.plugin_metadata().next().unwrap().successful_runs, 4);
         let captured_actions = pm.take_emitted_actions();
         assert_eq!(captured_actions.len(), 1);
         assert_eq!(

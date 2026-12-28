@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { Icon } from "../ui/Icon";
 
 export type AltchaBadgeStatus = "ready" | "solving" | "verified" | "error";
@@ -8,6 +9,7 @@ export interface AltchaStatusBadgeProps {
 }
 
 export function AltchaStatusBadge({ status, errorMessage }: AltchaStatusBadgeProps) {
+  const { t } = useI18n();
   const icon =
     status === "solving"
       ? "hourglass_top"
@@ -19,12 +21,12 @@ export function AltchaStatusBadge({ status, errorMessage }: AltchaStatusBadgePro
 
   const label =
     status === "solving"
-      ? "Verifying..."
+      ? t("altcha.solving")
       : status === "verified"
-        ? "Verified"
+        ? t("altcha.verified")
         : status === "error"
-          ? errorMessage || "Verification failed"
-          : "Bot protection active";
+          ? errorMessage || t("altcha.errorFallback")
+          : t("altcha.ready");
 
   return (
     <span

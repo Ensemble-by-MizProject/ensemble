@@ -222,6 +222,8 @@ pub struct PluginExecutionResultDto {
     pub overlays_updated: bool,
     pub diagnostics_updated: bool,
     pub browser_session_opened: Option<String>,
+    pub pending_selection_replacement: Option<String>,
+    pub pending_cursor_insert_html: Option<String>,
     pub quarantines: Vec<PluginQuarantineDto>,
     pub errors: Vec<String>,
 }
@@ -473,6 +475,265 @@ const BUILTIN_SAMPLE_PLUGINS: &[BuiltinSamplePlugin] = &[
             "    ui.set_text(\"txt_result\", \"HTTP Status: \" + str(resp[\"status\"]) + \" (OK: \" + str(resp[\"ok\"]) + \")\\nError: \" + resp[\"error\"] + \"\\nBytes received: \" + str(len(resp[\"body\"])))\n",
         ),
     },
+    BuiltinSamplePlugin {
+        id: "dictionary_thesaurus",
+        filename: "dictionary_thesaurus.er",
+        name: "Dictionary & Thesaurus",
+        version: "1.0.0",
+        author: "Mizumo-prjkt",
+        category: "Formatting",
+        description: "Look up definitions, phonetics, examples, synonyms, and antonyms via Free Dictionary API (dictionaryapi.dev), with recent history and one-click selection replacement.",
+        scopes: &[
+            ("Active Chapter", "chapter"),
+            ("HTTPS: api.dictionaryapi.dev", "network"),
+            ("Local Storage", "sandbox"),
+            ("Sandbox UI", "ui"),
+        ],
+        source: concat!(
+            "# @name: Dictionary & Thesaurus\n",
+            "# @version: 1.0.0\n",
+            "# @author: Mizumo-prjkt\n",
+            "# @description: Look up definitions, phonetics, examples, synonyms, and antonyms via Free Dictionary API (dictionaryapi.dev), with recent history and one-click selection replacement.\n",
+            "\n",
+            "API_BASE = \"https://api.dictionaryapi.dev/api/v2/entries/en/\"\n",
+            "PUNCT_CHARS = \".,!?;:\\\"'()[]{}\"\n",
+            "MAX_WORD_CHARS = 64\n",
+            "MAX_SYNONYMS = 8\n",
+            "MAX_HISTORY = 8\n",
+            "LAST_RESULT_TEXT = \"Select a word or type one above, then click Look Up or press Enter.\"\n",
+            "LAST_WORD = \"\"\n",
+            "LAST_SYNONYMS = []\n",
+            "SYNONYM_MAP = {}\n",
+            "HISTORY_MAP = {}\n",
+            "\n",
+            "def clean_query(raw):\n",
+            "    if raw == None:\n",
+            "        return \"\"\n",
+            "    return str(raw).strip().strip(PUNCT_CHARS).strip()\n",
+            "\n",
+            "def load_history():\n",
+            "    raw = storage.get(\"recent_words\", \"[]\")\n",
+            "    if raw == None or raw == \"\":\n",
+            "        return []\n",
+            "    parsed = json.try_parse(raw, [])\n",
+            "    if type(parsed) != \"list\":\n",
+            "        return []\n",
+            "    return parsed\n",
+            "\n",
+            "def save_history(word):\n",
+            "    lower_word = word.lower()\n",
+            "    updated = [lower_word]\n",
+            "    for item in load_history():\n",
+            "        if len(updated) >= MAX_HISTORY:\n",
+            "            break\n",
+            "        item_str = str(item).strip().lower()\n",
+            "        if len(item_str) > 0 and item_str != lower_word and not (item_str in updated):\n",
+            "            updated.append(item_str)\n",
+            "    storage.set(\"recent_words\", json.stringify(updated))\n",
+            "\n",
+            "def collect_entry_text_and_synonyms(entries):\n",
+            "    lines = []\n",
+            "    synonyms = []\n",
+            "    antonyms = []\n",
+            "    entry_idx = 0\n",
+            "    for entry in entries:\n",
+            "        if entry_idx >= 2:\n",
+            "            break\n",
+            "        if type(entry) != \"dict\":\n",
+            "            continue\n",
+            "        entry_idx += 1\n",
+            "        word = str(entry.get(\"word\", \"\"))\n",
+            "        phonetic = str(entry.get(\"phonetic\", \"\"))\n",
+            "        heading = word\n",
+            "        if phonetic != \"\":\n",
+            "            heading = word + \"  \" + phonetic\n",
+            "        if len(lines) > 0:\n",
+            "            lines.append(\"\")\n",
+            "        lines.append(heading)\n",
+            "        meanings = entry.get(\"meanings\", [])\n",
+            "        if type(meanings) != \"list\":\n",
+            "            continue\n",
+            "        for meaning in meanings:\n",
+            "            if type(meaning) != \"dict\":\n",
+            "                continue\n",
+            "            lines.append(\"\")\n",
+            "            lines.append(\"[\" + str(meaning.get(\"partOfSpeech\", \"term\")) + \"]\")\n",
+            "            for s in meaning.get(\"synonyms\", []):\n",
+            "                s_str = str(s).strip()\n",
+            "                if s_str != \"\" and not (s_str in synonyms):\n",
+            "                    synonyms.append(s_str)\n",
+            "            for a in meaning.get(\"antonyms\", []):\n",
+            "                a_str = str(a).strip()\n",
+            "                if a_str != \"\" and not (a_str in antonyms):\n",
+            "                    antonyms.append(a_str)\n",
+            "            def_num = 0\n",
+            "            for d in meaning.get(\"definitions\", []):\n",
+            "                if def_num >= 3:\n",
+            "                    break\n",
+            "                if type(d) != \"dict\":\n",
+            "                    continue\n",
+            "                def_text = str(d.get(\"definition\", \"\")).strip()\n",
+            "                if def_text == \"\":\n",
+            "                    continue\n",
+            "                def_num += 1\n",
+            "                lines.append(\"  \" + str(def_num) + \". \" + def_text)\n",
+            "                example = str(d.get(\"example\", \"\")).strip()\n",
+            "                if example != \"\":\n",
+            "                    lines.append(\"     Example: \\\"\" + example + \"\\\"\")\n",
+            "                for s in d.get(\"synonyms\", []):\n",
+            "                    s_str = str(s).strip()\n",
+            "                    if s_str != \"\" and not (s_str in synonyms):\n",
+            "                        synonyms.append(s_str)\n",
+            "                for a in d.get(\"antonyms\", []):\n",
+            "                    a_str = str(a).strip()\n",
+            "                    if a_str != \"\" and not (a_str in antonyms):\n",
+            "                        antonyms.append(a_str)\n",
+            "    if len(synonyms) > 0:\n",
+            "        syn_preview = []\n",
+            "        for s in synonyms:\n",
+            "            if len(syn_preview) >= MAX_SYNONYMS:\n",
+            "                break\n",
+            "            syn_preview.append(s)\n",
+            "        lines.append(\"\")\n",
+            "        lines.append(\"Synonyms: \" + \", \".join(syn_preview))\n",
+            "    if len(antonyms) > 0:\n",
+            "        ant_preview = []\n",
+            "        for a in antonyms:\n",
+            "            if len(ant_preview) >= 6:\n",
+            "                break\n",
+            "            ant_preview.append(a)\n",
+            "        lines.append(\"Antonyms: \" + \", \".join(ant_preview))\n",
+            "    return {\"text\": \"\\n\".join(lines), \"synonyms\": synonyms}\n",
+            "\n",
+            "def render_window(current_word, body_text, synonyms):\n",
+            "    LAST_WORD = current_word\n",
+            "    LAST_RESULT_TEXT = body_text\n",
+            "    LAST_SYNONYMS = synonyms\n",
+            "    SYNONYM_MAP = {}\n",
+            "    HISTORY_MAP = {}\n",
+            "    ui.create_window(\"Dictionary & Thesaurus\", 520, 480)\n",
+            "    ui.add_input(\"inp_word\", \"Word to look up (e.g. ephemeral)\", current_word, \"on_lookup\")\n",
+            "    ui.add_button(\"btn_lookup\", \"Look Up\", \"on_lookup\", \"primary\")\n",
+            "    ui.add_button(\"btn_use_sel\", \"Use Selection\", \"on_use_selection\", \"tonal\")\n",
+            "    ui.add_button(\"btn_clear_hist\", \"Clear History\", \"on_clear_history\", \"text\")\n",
+            "    ui.add_text_area(\"out_entry\", body_text, True, \"Definitions & Examples\")\n",
+            "    if len(synonyms) > 0:\n",
+            "        ui.add_label(\"lbl_syns\", \"Synonyms (click to replace active selection, or look up if nothing is selected):\")\n",
+            "        idx = 0\n",
+            "        for syn in synonyms:\n",
+            "            if idx >= MAX_SYNONYMS:\n",
+            "                break\n",
+            "            wid = \"syn_\" + str(idx)\n",
+            "            SYNONYM_MAP[wid] = syn\n",
+            "            ui.add_button(wid, syn, \"on_synonym_click\", \"chip\")\n",
+            "            idx += 1\n",
+            "    recent = load_history()\n",
+            "    if len(recent) > 0:\n",
+            "        ui.add_label(\"lbl_recent\", \"Recent Lookups:\")\n",
+            "        ridx = 0\n",
+            "        for item in recent:\n",
+            "            if ridx >= MAX_HISTORY:\n",
+            "                break\n",
+            "            rword = str(item)\n",
+            "            wid = \"hist_\" + str(ridx)\n",
+            "            HISTORY_MAP[wid] = rword\n",
+            "            ui.add_button(wid, rword, \"on_history_click\", \"chip\")\n",
+            "            ridx += 1\n",
+            "    ui.show_window()\n",
+            "\n",
+            "def perform_lookup(raw_word):\n",
+            "    word = clean_query(raw_word)\n",
+            "    if word == \"\":\n",
+            "        render_window(\"\", \"Enter a word or select one in the editor, then click Look Up.\", [])\n",
+            "        return\n",
+            "    if len(word) > MAX_WORD_CHARS:\n",
+            "        render_window(word, \"Please enter a shorter word or phrase (up to 64 characters).\", [])\n",
+            "        return\n",
+            "    encoded = http.encode_component(word.lower())\n",
+            "    url = API_BASE + encoded\n",
+            "    check = http.inspect_link(url)\n",
+            "    if not check.get(\"safe\", False):\n",
+            "        render_window(word, \"Lookup URL was blocked by Ensemble's safety guard.\", [])\n",
+            "        return\n",
+            "    resp = http.get(url)\n",
+            "    status_code = int(resp.get(\"status\", 0))\n",
+            "    body = str(resp.get(\"body\", \"\"))\n",
+            "    if status_code == 0:\n",
+            "        render_window(word, \"Could not reach api.dictionaryapi.dev. \" + str(resp.get(\"error\", \"\")), [])\n",
+            "        return\n",
+            "    if status_code == 404:\n",
+            "        err_obj = json.try_parse(body, None)\n",
+            "        if type(err_obj) == \"dict\":\n",
+            "            render_window(word, str(err_obj.get(\"title\", \"No Definitions Found\")) + \"\\n\\n\" + str(err_obj.get(\"message\", \"\")), [])\n",
+            "            return\n",
+            "        render_window(word, \"No definitions found for \\\"\" + word + \"\\\".\", [])\n",
+            "        return\n",
+            "    if status_code == 429:\n",
+            "        render_window(word, \"Free Dictionary API rate limit reached. Wait a moment and try again.\", [])\n",
+            "        return\n",
+            "    if not resp.get(\"ok\", False):\n",
+            "        render_window(word, \"Dictionary request returned HTTP \" + str(status_code) + \".\", [])\n",
+            "        return\n",
+            "    parsed = json.try_parse(body, None)\n",
+            "    if type(parsed) == \"list\" and len(parsed) > 0:\n",
+            "        formatted = collect_entry_text_and_synonyms(parsed)\n",
+            "        save_history(word)\n",
+            "        status.set_badge(\"Dictionary: \" + word)\n",
+            "        render_window(word, formatted.get(\"text\", \"\"), formatted.get(\"synonyms\", []))\n",
+            "        return\n",
+            "    render_window(word, \"Unexpected response format from api.dictionaryapi.dev for \\\"\" + word + \"\\\".\", [])\n",
+            "\n",
+            "@on_toolbar_click(\"Dictionary\")\n",
+            "@on_context_menu(\"Look Up Word in Dictionary\")\n",
+            "def open_dictionary():\n",
+            "    sel = clean_query(editor.get_selection())\n",
+            "    if sel != \"\" and len(sel) <= MAX_WORD_CHARS:\n",
+            "        perform_lookup(sel)\n",
+            "        return\n",
+            "    render_window(LAST_WORD, LAST_RESULT_TEXT, LAST_SYNONYMS)\n",
+            "\n",
+            "def on_lookup(widget_id):\n",
+            "    perform_lookup(ui.get_text(\"inp_word\"))\n",
+            "\n",
+            "def on_use_selection(widget_id):\n",
+            "    sel = clean_query(editor.get_selection())\n",
+            "    if sel == \"\":\n",
+            "        status.notify(\"Select a word in the editor first.\")\n",
+            "        return\n",
+            "    perform_lookup(sel)\n",
+            "\n",
+            "def on_synonym_click(widget_id):\n",
+            "    if widget_id == None:\n",
+            "        return\n",
+            "    wid = str(widget_id)\n",
+            "    if not (wid in SYNONYM_MAP):\n",
+            "        return\n",
+            "    syn = SYNONYM_MAP.get(wid, \"\")\n",
+            "    if syn == \"\":\n",
+            "        return\n",
+            "    current_sel = editor.get_selection()\n",
+            "    if current_sel != None and str(current_sel).strip() != \"\":\n",
+            "        editor.replace_selection(syn)\n",
+            "        status.notify(\"Replaced selection with \\\"\" + syn + \"\\\".\")\n",
+            "    else:\n",
+            "        perform_lookup(syn)\n",
+            "\n",
+            "def on_history_click(widget_id):\n",
+            "    if widget_id == None:\n",
+            "        return\n",
+            "    wid = str(widget_id)\n",
+            "    if not (wid in HISTORY_MAP):\n",
+            "        return\n",
+            "    word = HISTORY_MAP.get(wid, \"\")\n",
+            "    if word != \"\":\n",
+            "        perform_lookup(word)\n",
+            "\n",
+            "def on_clear_history(widget_id):\n",
+            "    storage.remove(\"recent_words\")\n",
+            "    status.notify(\"Cleared recent dictionary lookups.\")\n",
+            "    render_window(LAST_WORD, LAST_RESULT_TEXT, LAST_SYNONYMS)\n",
+        ),
+    },
 ];
 
 fn marketplace_repo_config_path() -> PathBuf {
@@ -673,6 +934,7 @@ fn apply_pending_actions(
     emitted_errors: Vec<(String, String)>,
     emitted_quarantines: Vec<ensemble_plugin_engine::SecurityQuarantineEvent>,
     initial_log: Option<String>,
+    has_active_selection: bool,
 ) -> PluginExecutionResultDto {
     let mut workspace_modified = false;
     let mut status_message: Option<String> = None;
@@ -685,6 +947,8 @@ fn apply_pending_actions(
     let mut overlays_updated = false;
     let mut diagnostics_updated = false;
     let mut browser_session_opened: Option<String> = None;
+    let mut pending_selection_replacement: Option<String> = None;
+    let mut pending_cursor_insert_html: Option<String> = None;
     let mut extra_errors: Vec<String> = Vec::new();
 
     let mut mutating_labels: Vec<&'static str> = Vec::new();
@@ -749,7 +1013,13 @@ fn apply_pending_actions(
                     workspace_modified = true;
                 }
             }
+            PluginActionType::ReplaceSelection if has_active_selection => {
+                pending_selection_replacement = Some(act.payload);
+            }
             PluginActionType::InsertHtmlAtCursor | PluginActionType::ReplaceSelection => {
+                if matches!(act.action_type, PluginActionType::InsertHtmlAtCursor) {
+                    pending_cursor_insert_html = Some(act.payload.clone());
+                }
                 let updated = state.handler.with_project_mut(|proj| {
                     let idx = proj.active_chapter_index;
                     if let Some(ch) = proj.chapters.get_mut(idx) {
@@ -823,10 +1093,21 @@ fn apply_pending_actions(
                         value: String::new(),
                         callback: None,
                         accept: None,
+                        variant: None,
+                        read_only: None,
                     });
                 }
             }
             PluginActionType::UiAddInput => {
+                let submit_cb = serde_json::from_str::<serde_json::Value>(&act.meta_json)
+                    .ok()
+                    .and_then(|meta| {
+                        meta.get("callback")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    });
                 let mut wins = state.plugin_windows.lock();
                 if let Some(win) = wins.get_mut(&pid) {
                     win.widgets.push(PluginWidgetDescriptor {
@@ -834,25 +1115,54 @@ fn apply_pending_actions(
                         kind: "input".to_string(),
                         text: act.secondary_payload,
                         value: act.tertiary_payload,
-                        callback: None,
+                        callback: submit_cb,
                         accept: None,
+                        variant: None,
+                        read_only: None,
                     });
                 }
             }
             PluginActionType::UiAddTextArea => {
+                let (read_only, label) = serde_json::from_str::<serde_json::Value>(&act.meta_json)
+                    .ok()
+                    .map(|meta| {
+                        let ro = meta
+                            .get("readOnly")
+                            .and_then(|v| v.as_bool())
+                            .filter(|v| *v);
+                        let lbl = meta
+                            .get("label")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .unwrap_or_default()
+                            .to_string();
+                        (ro, lbl)
+                    })
+                    .unwrap_or((None, String::new()));
                 let mut wins = state.plugin_windows.lock();
                 if let Some(win) = wins.get_mut(&pid) {
                     win.widgets.push(PluginWidgetDescriptor {
                         id: act.payload,
                         kind: "textarea".to_string(),
-                        text: String::new(),
+                        text: label,
                         value: act.secondary_payload,
                         callback: None,
                         accept: None,
+                        variant: None,
+                        read_only,
                     });
                 }
             }
             PluginActionType::UiAddButton => {
+                let variant = serde_json::from_str::<serde_json::Value>(&act.meta_json)
+                    .ok()
+                    .and_then(|meta| {
+                        meta.get("variant")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    });
                 let mut wins = state.plugin_windows.lock();
                 if let Some(win) = wins.get_mut(&pid) {
                     win.widgets.push(PluginWidgetDescriptor {
@@ -866,6 +1176,8 @@ fn apply_pending_actions(
                             Some(act.tertiary_payload)
                         },
                         accept: None,
+                        variant,
+                        read_only: None,
                     });
                 }
             }
@@ -895,6 +1207,8 @@ fn apply_pending_actions(
                         value: String::new(),
                         callback,
                         accept,
+                        variant: None,
+                        read_only: None,
                     });
                 }
             }
@@ -1257,6 +1571,8 @@ fn apply_pending_actions(
         overlays_updated,
         diagnostics_updated,
         browser_session_opened,
+        pending_selection_replacement,
+        pending_cursor_insert_html,
         quarantines,
         errors,
     }
@@ -2076,27 +2392,27 @@ fn clear_plugin_editor_state(state: &AppState, plugin_id: &str) -> bool {
 }
 
 #[tauri::command]
-pub fn run_plugin_action(
+pub async fn run_plugin_action(
     plugin_id: String,
     func_name: String,
     selected_text: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<PluginExecutionResultDto> {
-    let ctx = build_host_context(
-        &state,
-        BTreeMap::new(),
-        selected_text.unwrap_or_default(),
-        Some(&plugin_id),
-    );
+    let sel = selected_text.unwrap_or_default();
+    let has_active_selection = !sel.is_empty();
+    let ctx = build_host_context(&state, BTreeMap::new(), sel, Some(&plugin_id));
+    let pm_arc = std::sync::Arc::clone(&state.plugin_manager);
+    let pid = plugin_id.clone();
+    let fname = func_name.clone();
 
-    let (actions, errors, quarantines) = {
-        let mut pm = state.plugin_manager.lock();
+    let (actions, errors, quarantines) = tokio::task::spawn_blocking(move || -> AppResult<_> {
+        let mut pm = pm_arc.lock();
         let plugin_meta = pm
             .plugins()
             .into_iter()
-            .find(|p| p.id == plugin_id)
-            .ok_or_else(|| AppError::Plugin(format!("Plugin '{}' is not installed", plugin_id)))?;
+            .find(|p| p.id == pid)
+            .ok_or_else(|| AppError::Plugin(format!("Plugin '{}' is not installed", pid)))?;
         if plugin_meta.quarantined {
             return Err(AppError::Plugin(format!(
                 "Plugin '{}' is quarantined: {}",
@@ -2110,13 +2426,15 @@ pub fn run_plugin_action(
             )));
         }
 
-        pm.trigger_plugin_action(&plugin_id, &func_name, &ctx);
-        (
+        pm.trigger_plugin_action(&pid, &fname, &ctx);
+        Ok((
             pm.take_emitted_actions(),
             pm.take_emitted_errors(),
             pm.take_emitted_quarantines(),
-        )
-    };
+        ))
+    })
+    .await
+    .map_err(|e| AppError::Plugin(format!("Plugin worker task failed: {}", e)))??;
 
     Ok(apply_pending_actions(
         &app,
@@ -2125,15 +2443,17 @@ pub fn run_plugin_action(
         errors,
         quarantines,
         Some(format!("Executed {} on {}", func_name, plugin_id)),
+        has_active_selection,
     ))
 }
 
 #[tauri::command]
-pub fn trigger_plugin_widget_callback(
+pub async fn trigger_plugin_widget_callback(
     plugin_id: String,
     widget_id: String,
     callback: String,
     widget_values: BTreeMap<String, String>,
+    selected_text: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<PluginExecutionResultDto> {
@@ -2148,17 +2468,25 @@ pub fn trigger_plugin_widget_callback(
         }
     }
 
-    let ctx = build_host_context(&state, widget_values, String::new(), Some(&plugin_id));
+    let sel = selected_text.unwrap_or_default();
+    let has_active_selection = !sel.is_empty();
+    let ctx = build_host_context(&state, widget_values, sel, Some(&plugin_id));
+    let pm_arc = std::sync::Arc::clone(&state.plugin_manager);
+    let pid = plugin_id.clone();
+    let wid = widget_id.clone();
+    let cb = callback.clone();
 
-    let (actions, errors, quarantines) = {
-        let mut pm = state.plugin_manager.lock();
-        pm.trigger_ui_widget_callback(&plugin_id, &callback, &widget_id, &ctx);
+    let (actions, errors, quarantines) = tokio::task::spawn_blocking(move || {
+        let mut pm = pm_arc.lock();
+        pm.trigger_ui_widget_callback(&pid, &cb, &wid, &ctx);
         (
             pm.take_emitted_actions(),
             pm.take_emitted_errors(),
             pm.take_emitted_quarantines(),
         )
-    };
+    })
+    .await
+    .map_err(|e| AppError::Plugin(format!("Plugin worker task failed: {}", e)))?;
 
     let mut result = apply_pending_actions(
         &app,
@@ -2167,6 +2495,7 @@ pub fn trigger_plugin_widget_callback(
         errors,
         quarantines,
         Some(format!("Triggered {} ({})", callback, widget_id)),
+        has_active_selection,
     );
 
     if result.open_window.is_none() {
@@ -2512,6 +2841,7 @@ pub async fn pick_plugin_sandbox_files(
             errors,
             quarantines,
             Some(format!("Attached {} into sandbox", entry.virtual_path)),
+            false,
         );
         if exec.open_window.is_none() {
             let wins = state.plugin_windows.lock();

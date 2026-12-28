@@ -2,6 +2,7 @@ pub mod altcha;
 pub mod client;
 pub mod marketplace_comments;
 pub mod parser;
+pub mod plugin_fetcher;
 pub mod session;
 pub mod skill_fetcher;
 pub mod types;
@@ -21,6 +22,14 @@ pub use marketplace_comments::{
     COMMENT_MAX_LENGTH, COMMENT_MIN_LENGTH, COMMENT_TAG_MAX_LENGTH,
 };
 pub use parser::Ao3Parser;
+pub use plugin_fetcher::{
+    check_github_official_ci, extract_er_files_from_zip,
+    fetch_unverified_github_plugins_from_head, fetch_unverified_github_skills_from_head,
+    fetch_verified_github_plugin_release, parse_github_repo_shorthand, parse_sha256sums,
+    resolve_github_head_commit, workflow_contains_official_ci, CiVerificationStatus,
+    FetchedPluginFile, PluginReleaseManifest, VerifiedPluginRelease, OFFICIAL_PLUGIN_CI_NEEDLE,
+    OFFICIAL_SKILL_CI_NEEDLE,
+};
 pub use session::Ao3Session;
 pub use skill_fetcher::{
     check_portal_health, compute_pack_content_sha256, compute_sha256_hex,

@@ -60,20 +60,45 @@ pub struct CliArgs {
     pub project_file: Option<String>,
 }
 
+pub fn normalize_cli_argv<I, T>(iter: I) -> Vec<std::ffi::OsString>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString>,
+{
+    let mut out = Vec::new();
+    let mut after_double_dash = false;
+    for raw in iter {
+        let os = raw.into();
+        if !after_double_dash {
+            if os == "--" {
+                after_double_dash = true;
+            } else if os == "-gh" {
+                out.push(std::ffi::OsString::from("--gh"));
+                continue;
+            }
+        }
+        out.push(os);
+    }
+    out
+}
+
 pub fn parse_cli_args_from<I, T>(iter: I) -> Result<CliArgs, clap::Error>
 where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
-    CliArgs::try_parse_from(iter)
+    CliArgs::try_parse_from(normalize_cli_argv(iter))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let args = CliArgs::parse();
+    let args = CliArgs::parse_from(normalize_cli_argv(std::env::args_os()));
 
     // A prompt from another process must not truncate the studio's active debug log.
-    if !matches!(args.command, Some(cli_plugins::CliCommand::Llama { .. })) {
+    if !matches!(
+        args.command,
+        Some(cli_plugins::CliCommand::Llama { .. } | cli_plugins::CliCommand::Agent { .. })
+    ) {
         init_debug_system();
         log::info!("Starting Ensemble v1.3.0 (Tauri v2)");
     }
@@ -274,6 +299,8 @@ pub fn run() {
             commands::project::update_project_metadata,
             commands::project::update_work_skin_css,
             commands::project::select_chapter,
+            commands::project::read_search_chapter,
+            commands::project::apply_search_edits,
             commands::project::add_chapter,
             commands::project::rename_chapter,
             commands::project::update_chapter_html,
@@ -284,6 +311,8 @@ pub fn run() {
             commands::project::list_snapshots,
             commands::project::create_snapshot,
             commands::project::get_snapshot_diff,
+            commands::project::preview_snapshot_restore,
+            commands::project::restore_snapshot,
             commands::html::lint_html,
             commands::html::lint_css,
             commands::html::sanitize_ao3_html,
@@ -332,6 +361,8 @@ pub fn run() {
             commands::mcp::install_mcp_agent_configs,
             commands::mcp::pick_skill_file,
             commands::mcp::inspect_skill_import,
+            commands::mcp::inspect_skill_package,
+            commands::mcp::install_staged_skill_package,
             commands::mcp::import_local_skill,
             commands::mcp::list_installed_skills,
             commands::mcp::toggle_skill_enabled,
@@ -354,6 +385,10 @@ pub fn run() {
             commands::account::account_get_status,
             commands::account::account_begin_oauth_sign_in,
             commands::account::account_sign_out,
+            commands::account::account_sign_out_all_devices,
+            commands::account::account_list_device_sessions,
+            commands::account::account_revoke_device_session,
+            commands::account::account_check_device_session,
             commands::account::account_refresh_sync,
             commands::account::account_update_skill_sync_mode,
             commands::account::account_remove_synced_skill,
@@ -389,6 +424,14 @@ pub fn run() {
             commands::net::ao3_webview_capture_work,
             commands::net::ao3_webview_capture_skin,
             commands::net::ao3_webview_import_captured_download,
+            commands::ao3_upload::ao3_upload_get_status,
+            commands::ao3_upload::ao3_upload_set_mode,
+            commands::ao3_upload::ao3_upload_open_auth_browser,
+            commands::ao3_upload::ao3_upload_capture_browser_auth,
+            commands::ao3_upload::ao3_upload_verify_session,
+            commands::ao3_upload::ao3_upload_clear_auth,
+            commands::ao3_upload::ao3_upload_inspect_project,
+            commands::ao3_upload::ao3_upload_execute,
             commands::browser::browser_session_status,
             commands::browser::browser_open_plugin_url,
             commands::browser::browser_navigate,
@@ -399,6 +442,7 @@ pub fn run() {
             commands::browser::browser_update_session_settings,
             commands::browser::browser_inspect_ssl,
             commands::browser::browser_set_chrome_panel_height,
+            commands::browser::browser_clear_browsing_data,
             commands::system::get_task_manager_telemetry,
             commands::system::get_local_ai_readiness,
             commands::system::get_help_topics,
@@ -410,6 +454,25 @@ pub fn run() {
             commands::wrangling::sync_wrangling_cache,
             commands::wrangling::clear_wrangling_cache,
             commands::wrangling::search_wrangling_tags,
+            commands::agents::agents_get_status,
+            commands::agents::agents_list_models,
+            commands::agents::agents_get_usage,
+            commands::agents::agents_get_peer_quota_board,
+            commands::agents::agents_install_integration,
+            commands::agents::agents_set_antigravity_enabled,
+            commands::agents::agents_list_project_chats,
+            commands::agents::agents_create_project_chat,
+            commands::agents::agents_load_project_chat,
+            commands::agents::agents_delete_project_chat,
+            commands::agents::agents_rename_project_chat,
+            commands::agents::agents_fork_project_chat,
+            commands::agents::agents_clear_project_chat,
+            commands::agents::agents_get_context_diagnostics,
+            commands::agents::agents_compact_project_chat,
+            commands::agents::agents_send_message,
+            commands::agents::agents_run_haa2a_turn,
+            commands::agents::agents_ask_side_question,
+            commands::agents::agents_cancel_turn,
         ])
         .run(tauri::generate_context!());
 

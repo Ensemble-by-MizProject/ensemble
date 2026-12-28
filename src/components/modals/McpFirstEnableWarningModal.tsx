@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "../../i18n";
 import { api } from "../../lib/tauri";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -17,6 +18,7 @@ export function McpFirstEnableWarningModal({
   onCancel,
   onConfirmEnable,
 }: McpFirstEnableWarningModalProps) {
+  const { t } = useI18n();
   const [acknowledged, setAcknowledged] = useState(false);
 
   useEffect(() => {
@@ -30,9 +32,10 @@ export function McpFirstEnableWarningModal({
       open={open}
       onClose={onCancel}
       size="md"
+      protectedModal
       icon="warning"
-      title="Before Enabling AI & MCP Access"
-      subtitle="Review these safety cautions before connecting external AI tools to your stories"
+      title={t("mcpWarn.modalTitle")}
+      subtitle={t("mcpWarn.modalSubtitle")}
       className="mcp-warning-modal"
       footer={
         <div className="mcp-warning-modal__footer">
@@ -42,7 +45,7 @@ export function McpFirstEnableWarningModal({
             disabled={submitting}
             onClick={onCancel}
           >
-            Keep MCP Off
+            {t("mcpWarn.keepOff")}
           </Button>
           <Button
             variant="primary"
@@ -50,7 +53,7 @@ export function McpFirstEnableWarningModal({
             disabled={!acknowledged || submitting}
             onClick={onConfirmEnable}
           >
-            {submitting ? "Enabling..." : "Enable MCP Access"}
+            {submitting ? t("mcpWarn.enabling") : t("mcpWarn.enable")}
           </Button>
         </div>
       }
@@ -59,34 +62,36 @@ export function McpFirstEnableWarningModal({
         <div className="modal-alert is-warning" role="note">
           <Icon name="warning" size={18} />
           <div className="modal-alert__body">
-            <p className="modal-alert__title">Important cautions for AI-assisted fanfiction</p>
+            <p className="modal-alert__title">{t("mcpWarn.alertTitle")}</p>
             <p className="modal-alert__desc">
-              MCP lets local or cloud AI assistants inspect and propose edits to your open Ensemble workspace. Review these points before turning it on:
+              {t("mcpWarn.alertDesc")}
             </p>
           </div>
         </div>
 
         <ul className="mcp-warning-modal__list">
           <li>
-            <strong>Fandom &amp; reader reception:</strong> Some readers dislike AI-assisted fanfiction. Be mindful of community norms and tag honestly where expected.
+            <strong>{t("mcpWarn.point1Title")}</strong> {t("mcpWarn.point1Body")}
           </li>
           <li>
-            <strong>Your discretion &amp; provider ToS:</strong> Ensemble connects via documented local MCP rules, so any bans, strikes, or ToS enforcement by external AI providers are your own responsibility and not Ensemble&apos;s fault.
+            <strong>{t("mcpWarn.point2Title")}</strong> {t("mcpWarn.point2Body")}
           </li>
           <li>
-            <strong>Avoid sending extreme material to cloud models:</strong> Do not submit dark, explicit, or restricted content to hosted cloud providers; connect an <strong>offline local AI model</strong> instead.
+            <strong>{t("mcpWarn.point3Title")}</strong> {t("mcpWarn.point3BodyBefore")}
+            <strong>{t("mcpWarn.point3BodyStrong")}</strong>
+            {t("mcpWarn.point3BodyAfter")}
           </li>
           <li>
-            <strong>Avoid &ldquo;free&rdquo; hosted AI models:</strong> Do not rely on free cloud tiers for your drafts, as providers may collect and train on your stories and Ensemble cannot prevent or recover that data.
+            <strong>{t("mcpWarn.point4Title")}</strong> {t("mcpWarn.point4Body")}
           </li>
           <li>
-            <strong>Run abliterated models locally only:</strong> Abliterated local models (via Ollama, LM Studio, or llama.cpp) follow direction with fewer refusals. Never connect to cloud &ldquo;abliterated&rdquo; providers, which can be scams or remote hijack attempts, and verify model files come from trusted sources to avoid malicious agents stealing keys or private data.
+            <strong>{t("mcpWarn.point5Title")}</strong> {t("mcpWarn.point5Body")}
           </li>
           <li>
-            <strong>No liability for data loss or breaches:</strong> Ensemble only exposes a local MCP controller for your chosen model. You are solely responsible for securing your LLM and protecting any data processed through MCP.
+            <strong>{t("mcpWarn.point6Title")}</strong> {t("mcpWarn.point6Body")}
           </li>
           <li>
-            <strong>Check your hardware first for Local AI:</strong> Please make sure that your computer hardware can run a Local AI model before enabling MCP access, as it may cause your computer to crash or freeze. We recommend{" "}
+            <strong>{t("mcpWarn.point7Title")}</strong> {t("mcpWarn.point7BodyBefore")}
             <a
               href="https://canirun.ai/"
               target="_blank"
@@ -97,8 +102,8 @@ export function McpFirstEnableWarningModal({
               }}
             >
               canirun.ai
-            </a>{" "}
-            to check if your hardware can run a Local AI model.
+            </a>
+            {t("mcpWarn.point7BodyAfter")}
           </li>
         </ul>
 
@@ -110,7 +115,7 @@ export function McpFirstEnableWarningModal({
             onChange={(event) => setAcknowledged(event.target.checked)}
           />
           <span>
-            I understand these risks and agree to enable MCP access at my own discretion.
+            {t("mcpWarn.ackLabel")}
           </span>
         </label>
       </div>

@@ -139,7 +139,7 @@ pub struct LoreReference {
     pub notes: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoreManager {
     pub entities: Vec<LoreEntity>,
     pub history_events: Vec<LoreHistoryEvent>,

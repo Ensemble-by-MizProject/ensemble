@@ -1,36 +1,34 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { useI18n } from "../../i18n";
+import { saveProjectDialog } from "../../lib/tauri";
 import type { ProjectMetadataDto } from "../../types/ipc";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { ModalDialog } from "../ui/ModalDialog";
 import { TagAutocompleteInput } from "../ui/TagAutocompleteInput";
+import { DraftBackdrop } from "./DraftBackdrop";
 
 export interface NewProjectWizardResult {
   metadata: Partial<ProjectMetadataDto>;
   firstChapterTitle: string;
+  savePath?: string | null;
 }
 
 export interface NewProjectWizardModalProps {
   open: boolean;
   onClose: () => void;
   autocompleteEnabled?: boolean;
+  useEffExtension?: boolean;
   onCreate: (result: NewProjectWizardResult) => Promise<void>;
 }
 
-const WIZARD_STEPS = [
-  { id: 0, label: "Story Basics", icon: "edit_document" },
-  { id: 1, label: "Fandoms", icon: "auto_awesome_mosaic" },
-  { id: 2, label: "Cast & Ships", icon: "group" },
-  { id: 3, label: "Tags & Create", icon: "local_offer" },
-] as const;
-
 const AO3_RATINGS = [
-  { value: "Not Rated", short: "NR", desc: "Unrated or still deciding" },
-  { value: "General Audiences", short: "G", desc: "Suitable for all readers" },
-  { value: "Teen And Up Audiences", short: "T", desc: "Mild themes or language" },
-  { value: "Mature", short: "M", desc: "Adult themes, not explicit" },
-  { value: "Explicit", short: "E", desc: "Explicit adult content" },
-];
+  { value: "Not Rated", short: "NR", descKey: "wizard.ratingDesc.nr" },
+  { value: "General Audiences", short: "G", descKey: "wizard.ratingDesc.g" },
+  { value: "Teen And Up Audiences", short: "T", descKey: "wizard.ratingDesc.t" },
+  { value: "Mature", short: "M", descKey: "wizard.ratingDesc.m" },
+  { value: "Explicit", short: "E", descKey: "wizard.ratingDesc.e" },
+] as const;
 
 const AO3_ARCHIVE_WARNINGS = [
   "Creator Chose Not To Use Archive Warnings",
@@ -64,16 +62,69 @@ function toggleWarning(list: string[], value: string): string[] {
   return next;
 }
 
+function slugifyFileName(raw: string): string {
+  const clean = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  return clean || "untitled-work";
+}
+
 export function NewProjectWizardModal({
   open,
   onClose,
   autocompleteEnabled = true,
+  useEffExtension = false,
   onCreate,
 }: NewProjectWizardModalProps) {
+  const { t } = useI18n();
   const baseId = useId();
   const titleId = `${baseId}-title`;
   const authorId = `${baseId}-author`;
   const chapterId = `${baseId}-chapter`;
+
+  const steps = useMemo(
+    () => [
+      {
+        id: 0,
+        label: t("wizard.step.basics"),
+        headline: t("wizard.step.basicsTitle"),
+        desc: t("wizard.step.basicsDesc"),
+        icon: "edit_document",
+      },
+      {
+        id: 1,
+        label: t("wizard.step.fandoms"),
+        headline: t("wizard.step.fandomsTitle"),
+        desc: t("wizard.step.fandomsDesc"),
+        icon: "auto_awesome_mosaic",
+      },
+      {
+        id: 2,
+        label: t("wizard.step.cast"),
+        headline: t("wizard.step.castTitle"),
+        desc: t("wizard.step.castDesc"),
+        icon: "group",
+      },
+      {
+        id: 3,
+        label: t("wizard.step.tags"),
+        headline: t("wizard.step.tagsTitle"),
+        desc: t("wizard.step.tagsDesc"),
+        icon: "local_offer",
+      },
+      {
+        id: 4,
+        label: t("wizard.step.save"),
+        headline: t("wizard.step.saveTitle"),
+        desc: t("wizard.step.saveDesc"),
+        icon: "folder_open",
+      },
+    ],
+    [t],
+  );
 
   const [step, setStep] = useState(0);
   const [maxVisited, setMaxVisited] = useState(0);
@@ -89,8 +140,11 @@ export function NewProjectWizardModal({
   const [relationships, setRelationships] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [firstChapterTitle, setFirstChapterTitle] = useState("Chapter 1");
+  const [saveMode, setSaveMode] = useState<"now" | "later">("now");
+  const [savePath, setSavePath] = useState<string | null>(null);
   const [titleError, setTitleError] = useState("");
   const [submitError, setSubmitError] = useState("");
+  const [pickingPath, setPickingPath] = useState(false);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -107,14 +161,21 @@ export function NewProjectWizardModal({
     setRelationships([]);
     setTags([]);
     setFirstChapterTitle("Chapter 1");
+    setSaveMode("now");
+    setSavePath(null);
     setTitleError("");
     setSubmitError("");
+    setPickingPath(false);
     setCreating(false);
   }, [open]);
 
+  const activeStep = steps[step] ?? steps[0];
+  const progressPercent = ((step + 1) / steps.length) * 100;
+  const targetExt = useEffExtension ? "eff" : "ao3proj";
+
   const goToStep = (next: number) => {
     if (step === 0 && next > 0 && !title.trim()) {
-      setTitleError("Enter a work title before continuing.");
+      setTitleError(t("wizard.workTitleRequired"));
       return;
     }
     setTitleError("");
@@ -123,11 +184,28 @@ export function NewProjectWizardModal({
     setMaxVisited((prev) => Math.max(prev, next));
   };
 
+  const handlePickSavePath = async () => {
+    setPickingPath(true);
+    setSubmitError("");
+    try {
+      const suggested = `${slugifyFileName(title)}.${targetExt}`;
+      const chosen = await saveProjectDialog(suggested);
+      if (chosen) {
+        setSavePath(chosen);
+        setSaveMode("now");
+      }
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPickingPath(false);
+    }
+  };
+
   const handleCreate = async () => {
     const cleanTitle = title.trim();
     if (!cleanTitle) {
       setStep(0);
-      setTitleError("Work title cannot be empty.");
+      setTitleError(t("wizard.workTitleRequired"));
       return;
     }
     setCreating(true);
@@ -146,11 +224,12 @@ export function NewProjectWizardModal({
           tags,
         },
         firstChapterTitle: firstChapterTitle.trim() || "Chapter 1",
+        savePath: saveMode === "now" ? savePath : null,
       });
       onClose();
     } catch (err) {
       setSubmitError(
-        err instanceof Error ? err.message : String(err || "Could not create project."),
+        err instanceof Error ? err.message : String(err || t("wizard.createError")),
       );
     } finally {
       setCreating(false);
@@ -161,16 +240,17 @@ export function NewProjectWizardModal({
     <ModalDialog
       open={open}
       onClose={onClose}
-      title="Create New Project"
-      subtitle="Step-by-step AO3 work setup with wrangling tag suggestions"
+      title={t("wizard.modalTitle")}
+      subtitle={t("wizard.stepOf", { current: step + 1, total: steps.length })}
       icon="note_add"
-      size="lg"
+      size="xl"
+      className="modal-dialog--setup-wizard"
       footer={
         <div className="wizard-footer">
           <div className="wizard-footer__left">
             {step === 0 ? (
               <Button variant="text" onClick={onClose} disabled={creating}>
-                Cancel
+                {t("common.cancel")}
               </Button>
             ) : (
               <Button
@@ -179,81 +259,112 @@ export function NewProjectWizardModal({
                 onClick={() => goToStep(step - 1)}
                 disabled={creating}
               >
-                Back
+                {t("common.back")}
               </Button>
             )}
           </div>
           <div className="wizard-footer__right">
-            {(step === 1 || step === 2) && (
+            {(step === 1 || step === 2 || step === 3) && (
               <Button
                 variant="text"
                 onClick={() => goToStep(step + 1)}
                 disabled={creating}
               >
-                Skip Step
+                {t("common.skip")}
               </Button>
             )}
-            {step < WIZARD_STEPS.length - 1 ? (
+            {step < steps.length - 1 ? (
               <Button
                 variant="primary"
                 icon="arrow_forward"
                 onClick={() => goToStep(step + 1)}
                 disabled={creating}
               >
-                Next
+                {t("common.next")}
               </Button>
             ) : (
               <Button
                 variant="primary"
-                icon="check"
+                icon={saveMode === "now" && savePath ? "save" : "check"}
                 onClick={() => void handleCreate()}
                 disabled={creating}
               >
-                {creating ? "Creating Project..." : "Create Project"}
+                {creating
+                  ? t("wizard.creating")
+                  : saveMode === "now" && savePath
+                    ? t("wizard.createAndSave")
+                    : t("wizard.createProject")}
               </Button>
             )}
           </div>
         </div>
       }
     >
-      <div className="wizard-shell">
-        <nav className="wizard-stepper" aria-label="New project setup steps">
-          {WIZARD_STEPS.map((item, idx) => {
-            const isActive = idx === step;
-            const isDone = idx < step;
-            const clickable = idx <= maxVisited && !creating;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`wizard-step${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`}
-                aria-current={isActive ? "step" : undefined}
-                disabled={!clickable}
-                onClick={() => goToStep(idx)}
-              >
-                <span className="wizard-step__badge" aria-hidden="true">
-                  {isDone ? <Icon name="check" size={14} /> : idx + 1}
-                </span>
-                <span className="wizard-step__label">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+      <div className="setup-wizard">
+        <aside className="setup-wizard__intro">
+          <div className="setup-wizard__intro-content">
+            <div
+              className="setup-wizard__progress-track"
+              role="progressbar"
+              aria-valuemin={1}
+              aria-valuemax={steps.length}
+              aria-valuenow={step + 1}
+              aria-label={t("wizard.stepOf", { current: step + 1, total: steps.length })}
+            >
+              <div
+                className="setup-wizard__progress-fill"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
 
-        {submitError && (
-          <div className="modal-alert is-error" role="alert">
-            <Icon name="error" size={18} />
-            <span>{submitError}</span>
+            <div className="setup-wizard__icon-badge" aria-hidden="true">
+              <Icon name={activeStep.icon} size={22} />
+            </div>
+
+            <h3 className="setup-wizard__headline">{activeStep.headline}</h3>
+            <p className="setup-wizard__desc">{activeStep.desc}</p>
+
+            <DraftBackdrop key={activeStep.id} step={activeStep.id} />
+
+            <nav className="setup-wizard__rail" aria-label={t("wizard.modalTitle")}>
+              {steps.map((item, idx) => {
+                const isActive = idx === step;
+                const isDone = idx < step;
+                const clickable = idx <= maxVisited && !creating;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`setup-wizard__rail-item${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`}
+                    aria-current={isActive ? "step" : undefined}
+                    disabled={!clickable}
+                    onClick={() => goToStep(idx)}
+                  >
+                    <span className="setup-wizard__rail-dot" aria-hidden="true">
+                      {isDone ? <Icon name="check" size={13} /> : idx + 1}
+                    </span>
+                    <span className="setup-wizard__rail-label">{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
           </div>
-        )}
+        </aside>
 
-        <div className="wizard-body">
+        <section className="setup-wizard__pane" aria-live="polite">
+          {submitError && (
+            <div className="modal-alert is-error" role="alert">
+              <Icon name="error" size={18} />
+              <span>{submitError}</span>
+            </div>
+          )}
+
           {step === 0 && (
             <div className="modal-form">
               <div className="modal-grid-2">
                 <div className="form-field">
                   <label htmlFor={titleId} className="form-field__label">
-                    Work Title
+                    {t("wizard.workTitle")}
                   </label>
                   <input
                     id={titleId}
@@ -264,14 +375,14 @@ export function NewProjectWizardModal({
                       setTitle(e.target.value);
                       if (titleError) setTitleError("");
                     }}
-                    placeholder="Enter story title"
+                    placeholder={t("wizard.workTitlePlaceholder")}
                     autoFocus
                   />
                   {titleError && <span className="form-field__error">{titleError}</span>}
                 </div>
                 <div className="form-field">
                   <label htmlFor={authorId} className="form-field__label">
-                    Author / Pseud
+                    {t("wizard.authorPseud")}
                   </label>
                   <input
                     id={authorId}
@@ -279,14 +390,14 @@ export function NewProjectWizardModal({
                     className="form-input"
                     value={author}
                     onChange={(e) => setAuthor(e.target.value)}
-                    placeholder="Anonymous"
+                    placeholder={t("wizard.defaultAuthor")}
                   />
                 </div>
               </div>
 
               <fieldset className="form-fieldset">
-                <legend className="form-field__label">Rating</legend>
-                <div className="wizard-rating-grid" role="radiogroup" aria-label="AO3 Rating">
+                <legend className="form-field__label">{t("wizard.rating")}</legend>
+                <div className="wizard-rating-grid" role="radiogroup" aria-label={t("wizard.rating")}>
                   {AO3_RATINGS.map((opt) => {
                     const selected = rating === opt.value;
                     return (
@@ -300,7 +411,7 @@ export function NewProjectWizardModal({
                       >
                         <span className="wizard-rating-card__short">{opt.short}</span>
                         <span className="wizard-rating-card__name">{opt.value}</span>
-                        <span className="wizard-rating-card__desc">{opt.desc}</span>
+                        <span className="wizard-rating-card__desc">{t(opt.descKey)}</span>
                       </button>
                     );
                   })}
@@ -308,7 +419,7 @@ export function NewProjectWizardModal({
               </fieldset>
 
               <fieldset className="form-fieldset">
-                <legend className="form-field__label">Archive Warnings</legend>
+                <legend className="form-field__label">{t("wizard.archiveWarnings")}</legend>
                 <div className="wizard-chip-group">
                   {AO3_ARCHIVE_WARNINGS.map((warn) => {
                     const selected = archiveWarnings.includes(warn);
@@ -329,7 +440,7 @@ export function NewProjectWizardModal({
               </fieldset>
 
               <fieldset className="form-fieldset">
-                <legend className="form-field__label">Categories</legend>
+                <legend className="form-field__label">{t("wizard.categories")}</legend>
                 <div className="wizard-chip-group">
                   {AO3_CATEGORIES.map((cat) => {
                     const selected = categories.includes(cat);
@@ -354,16 +465,16 @@ export function NewProjectWizardModal({
           {step === 1 && (
             <div className="modal-form">
               <TagAutocompleteInput
-                label="Fandoms"
+                label={t("wizard.step.fandoms")}
                 kind="fandom"
                 values={fandoms}
                 onChange={setFandoms}
                 autocompleteEnabled={autocompleteEnabled}
-                placeholder="Type a fandom (for example: Genshin Impact or Project SEKAI)..."
-                hint="Suggestions come from Ensemble's local JSON wrangling cache. Press Enter or comma to add custom fandoms."
+                placeholder={t("wizard.fandomPlaceholder")}
+                hint={t("wizard.fandomHint")}
               />
               <div className="wizard-quick-row">
-                <span className="form-field__hint">Quick add:</span>
+                <span className="form-field__hint">{t("wizard.quickAdd")}</span>
                 <button
                   type="button"
                   aria-pressed={fandoms.includes("Original Work")}
@@ -371,7 +482,7 @@ export function NewProjectWizardModal({
                   onClick={() => setFandoms((prev) => toggleValue(prev, "Original Work"))}
                 >
                   {fandoms.includes("Original Work") && <Icon name="check" size={14} />}
-                  <span>Original Work</span>
+                  <span>{t("wizard.originalWork")}</span>
                 </button>
               </div>
             </div>
@@ -380,29 +491,29 @@ export function NewProjectWizardModal({
           {step === 2 && (
             <div className="modal-form">
               <TagAutocompleteInput
-                label="Characters"
+                label={t("wizard.characters")}
                 kind="character"
                 values={characters}
                 onChange={setCharacters}
                 fandomContext={fandoms}
                 autocompleteEnabled={autocompleteEnabled}
-                placeholder="Search characters from your selected fandoms..."
+                placeholder={t("wizard.charactersPlaceholder")}
                 hint={
                   fandoms.length > 0
-                    ? `Prioritizing characters from: ${fandoms.join(", ")}`
-                    : "Select fandoms on Step 2 to prioritize fandom-scoped character suggestions."
+                    ? t("wizard.charactersHintScoped", { fandoms: fandoms.join(", ") })
+                    : t("wizard.charactersHintDefault")
                 }
               />
               <TagAutocompleteInput
-                label="Relationships / Ships"
+                label={t("wizard.relationships")}
                 kind="relationship"
                 values={relationships}
                 onChange={setRelationships}
                 fandomContext={fandoms}
                 characterContext={characters}
                 autocompleteEnabled={autocompleteEnabled}
-                placeholder="Use / for romantic ships and & for platonic relationships..."
-                hint="AO3 convention: A/B (romantic) or A & B (platonic). Typing / or & suggests any character from the wrangling index."
+                placeholder={t("wizard.relationshipsPlaceholder")}
+                hint={t("wizard.relationshipsHint")}
               />
             </div>
           )}
@@ -410,17 +521,17 @@ export function NewProjectWizardModal({
           {step === 3 && (
             <div className="modal-form">
               <TagAutocompleteInput
-                label="Additional Tags"
+                label={t("wizard.additionalTags")}
                 kind="freeform"
                 values={tags}
                 onChange={setTags}
                 autocompleteEnabled={autocompleteEnabled}
-                placeholder="Add tropes, genres, or AU tags (for example: Slow Burn, Found Family)..."
-                hint="Press Enter or comma to add any custom tag."
+                placeholder={t("wizard.additionalTagsPlaceholder")}
+                hint={t("wizard.additionalTagsHint")}
               />
               <div className="form-field">
                 <label htmlFor={chapterId} className="form-field__label">
-                  First Chapter Title (Optional)
+                  {t("wizard.firstChapterTitle")}
                 </label>
                 <input
                   id={chapterId}
@@ -428,32 +539,102 @@ export function NewProjectWizardModal({
                   className="form-input"
                   value={firstChapterTitle}
                   onChange={(e) => setFirstChapterTitle(e.target.value)}
-                  placeholder="Chapter 1"
+                  placeholder={t("wizard.defaultChapterTitle")}
                 />
               </div>
+            </div>
+          )}
 
-              <div className="wizard-summary" aria-label="Project setup summary">
-                <h3 className="wizard-summary__title">Ready to Create</h3>
+          {step === 4 && (
+            <div className="modal-form">
+              <fieldset className="form-fieldset">
+                <legend className="form-field__label">{t("wizard.saveModeTitle")}</legend>
+                <div className="setup-wizard__save-options" role="radiogroup" aria-label={t("wizard.saveModeTitle")}>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={saveMode === "now"}
+                    className={`setup-wizard__save-card${saveMode === "now" ? " is-selected" : ""}`}
+                    onClick={() => setSaveMode("now")}
+                  >
+                    <Icon name="folder_open" size={18} />
+                    <span className="setup-wizard__save-card-body">
+                      <strong>{t("wizard.saveNowLabel")}</strong>
+                      <span>{t("wizard.saveNowDesc")}</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={saveMode === "later"}
+                    className={`setup-wizard__save-card${saveMode === "later" ? " is-selected" : ""}`}
+                    onClick={() => setSaveMode("later")}
+                  >
+                    <Icon name="edit_note" size={18} />
+                    <span className="setup-wizard__save-card-body">
+                      <strong>{t("wizard.saveLaterLabel")}</strong>
+                      <span>{t("wizard.saveLaterDesc")}</span>
+                    </span>
+                  </button>
+                </div>
+              </fieldset>
+
+              {saveMode === "now" && (
+                <div className="setup-wizard__path-box">
+                  <div className="setup-wizard__path-meta">
+                    <span className="form-field__label">{t("wizard.selectedPathLabel")}</span>
+                    <code className="setup-wizard__path-value">
+                      {savePath || t("wizard.noPathChosen")}
+                    </code>
+                  </div>
+                  <div className="setup-wizard__path-actions">
+                    <Button
+                      variant="tonal"
+                      size="sm"
+                      icon="folder_open"
+                      disabled={pickingPath || creating}
+                      onClick={() => void handlePickSavePath()}
+                    >
+                      {savePath ? t("wizard.changeLocation") : t("wizard.chooseLocation")}
+                    </Button>
+                    {savePath && (
+                      <Button
+                        variant="text"
+                        size="sm"
+                        disabled={creating}
+                        onClick={() => setSavePath(null)}
+                      >
+                        {t("common.clear")}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="wizard-summary" aria-label={t("wizard.summaryTitle")}>
+                <h3 className="wizard-summary__title">{t("wizard.summaryTitle")}</h3>
                 <dl className="wizard-summary__grid">
-                  <dt>Title</dt>
-                  <dd>{title.trim() || "Untitled Work"}</dd>
-                  <dt>Author</dt>
-                  <dd>{author.trim() || "Anonymous"}</dd>
-                  <dt>Rating</dt>
+                  <dt>{t("wizard.workTitle")}</dt>
+                  <dd>{title.trim() || t("wizard.defaultWorkTitle")}</dd>
+                  <dt>{t("wizard.authorPseud")}</dt>
+                  <dd>{author.trim() || t("wizard.defaultAuthor")}</dd>
+                  <dt>{t("wizard.rating")}</dt>
                   <dd>{rating}</dd>
-                  <dt>Fandoms</dt>
-                  <dd>{fandoms.length > 0 ? fandoms.join(", ") : "None yet"}</dd>
-                  <dt>Characters</dt>
-                  <dd>{characters.length > 0 ? characters.join(", ") : "None yet"}</dd>
-                  <dt>Relationships</dt>
-                  <dd>{relationships.length > 0 ? relationships.join(", ") : "None yet"}</dd>
-                  <dt>Additional Tags</dt>
-                  <dd>{tags.length > 0 ? tags.join(", ") : "None yet"}</dd>
+                  <dt>{t("wizard.step.fandoms")}</dt>
+                  <dd>{fandoms.length > 0 ? fandoms.join(", ") : t("wizard.noneYet")}</dd>
+                  <dt>{t("wizard.characters")}</dt>
+                  <dd>{characters.length > 0 ? characters.join(", ") : t("wizard.noneYet")}</dd>
+                  <dt>{t("wizard.relationships")}</dt>
+                  <dd>{relationships.length > 0 ? relationships.join(", ") : t("wizard.noneYet")}</dd>
+                  <dt>{t("wizard.additionalTags")}</dt>
+                  <dd>{tags.length > 0 ? tags.join(", ") : t("wizard.noneYet")}</dd>
+                  <dt>{t("wizard.format")}</dt>
+                  <dd><code>.{targetExt}</code></dd>
                 </dl>
               </div>
             </div>
           )}
-        </div>
+        </section>
       </div>
     </ModalDialog>
   );

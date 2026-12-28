@@ -20,6 +20,7 @@ fn test_project_archive_full_suite() {
     let mut original_proj = Ao3Project::new();
     original_proj.title = "My Test AO3 Epic".to_string();
     original_proj.author = "TestAuthor".to_string();
+    original_proj.ao3_work_url = "https://archiveofourown.org/works/12345678".to_string();
     original_proj.work_skin_css =
         ".custom-class { color: #bd93f9; font-weight: bold; }".to_string();
     original_proj.history_log = "Initial commit: created story.".to_string();
@@ -56,6 +57,7 @@ fn test_project_archive_full_suite() {
     // 5. Verify integrity of loaded contents
     assert_eq!(loaded_proj.title, original_proj.title);
     assert_eq!(loaded_proj.author, original_proj.author);
+    assert_eq!(loaded_proj.ao3_work_url, original_proj.ao3_work_url);
     assert_eq!(loaded_proj.work_skin_css, original_proj.work_skin_css);
     assert_eq!(loaded_proj.history_log, original_proj.history_log);
     assert_eq!(loaded_proj.chapters.len(), 2);

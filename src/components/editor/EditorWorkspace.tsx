@@ -1,3 +1,4 @@
+import type { SearchTarget } from "../../lib/projectSearch";
 import {
   useCallback,
   useEffect,
@@ -6,8 +7,10 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type MutableRefObject,
 } from "react";
 import type { Editor } from "@tiptap/react";
+import { useI18n, type TranslationKey } from "../../i18n";
 import { copyToClipboard, readFromClipboard } from "../../lib/tauri";
 import type {
   ContextMenuStyle,
@@ -40,6 +43,8 @@ import {
 } from "./Ao3LivePreview";
 
 export interface EditorWorkspaceProps {
+  searchTarget?: SearchTarget | null;
+  onSearchHandled?: (selected: boolean) => void;
   chapterId: string;
   chapterTitle: string;
   chapterHtml: string;
@@ -75,18 +80,24 @@ export interface EditorWorkspaceProps {
   ) => Promise<string>;
   onFormatHtml?: () => void;
   onRunPluginAction?: (pluginId: string, funcName: string, selectedText?: string) => void;
+  selectionBridgeRef?: MutableRefObject<{
+    getSelectedText: () => string;
+    replaceSelection: (text: string) => boolean;
+  } | null>;
   onLaunchPluginSession?: (plugin: PluginInfoDto) => void;
   onTogglePinPlugin?: (pluginId: string) => void;
   onOpenPluginsManager?: () => void;
 }
 
-const MODE_TABS: { id: EditorMode; label: string; icon: string }[] = [
-  { id: "rich", label: "Rich Text", icon: "edit_note" },
-  { id: "html", label: "Raw HTML", icon: "code" },
-  { id: "css", label: "Work Skin CSS", icon: "brush" },
+const MODE_TABS: { id: EditorMode; labelKey: TranslationKey; icon: string }[] = [
+  { id: "rich", labelKey: "editor.tab.rich", icon: "edit_note" },
+  { id: "html", labelKey: "editor.tab.html", icon: "code" },
+  { id: "css", labelKey: "editor.tab.css", icon: "brush" },
 ];
 
 export function EditorWorkspace({
+  searchTarget,
+  onSearchHandled,
   chapterId,
   chapterTitle,
   chapterHtml,
@@ -116,10 +127,12 @@ export function EditorWorkspace({
   onGenerateImageEmbed,
   onFormatHtml,
   onRunPluginAction,
+  selectionBridgeRef,
   onLaunchPluginSession,
   onTogglePinPlugin,
   onOpenPluginsManager,
 }: EditorWorkspaceProps) {
+  const { t } = useI18n();
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const richEditorRef = useRef<RichTextEditorHandle | null>(null);
@@ -165,6 +178,57 @@ export function EditorWorkspace({
     }
     return Array.from(found).slice(0, 12);
   }, [workSkinCss]);
+
+  const getActiveSelectedText = useCallback((): string => {
+    if (activeMode === "rich" && richEditorInstance) {
+      const { from, to } = richEditorInstance.state.selection;
+      if (to > from) {
+        return richEditorInstance.state.doc.textBetween(from, to, "\n");
+      }
+      return "";
+    }
+    if (activeMode === "html") {
+      return htmlEditorRef.current?.getSelectedText() ?? "";
+    }
+    if (activeMode === "css") {
+      return cssEditorRef.current?.getSelectedText() ?? "";
+    }
+    return "";
+  }, [activeMode, richEditorInstance]);
+
+  const replaceActiveSelection = useCallback(
+    (text: string): boolean => {
+      if (activeMode === "rich" && richEditorInstance) {
+        const { from, to } = richEditorInstance.state.selection;
+        if (to > from) {
+          richEditorInstance.chain().focus().insertContent(text).run();
+          return true;
+        }
+        return false;
+      }
+      if (activeMode === "html" && htmlEditorRef.current?.hasSelection()) {
+        htmlEditorRef.current.pasteText(text);
+        return true;
+      }
+      if (activeMode === "css" && cssEditorRef.current?.hasSelection()) {
+        cssEditorRef.current.pasteText(text);
+        return true;
+      }
+      return false;
+    },
+    [activeMode, richEditorInstance],
+  );
+
+  useEffect(() => {
+    if (!selectionBridgeRef) return;
+    selectionBridgeRef.current = {
+      getSelectedText: getActiveSelectedText,
+      replaceSelection: replaceActiveSelection,
+    };
+    return () => {
+      selectionBridgeRef.current = null;
+    };
+  }, [selectionBridgeRef, getActiveSelectedText, replaceActiveSelection]);
 
   const handleOpenContextMenu = useCallback(
     (targetMode: EditorMode) => (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -230,7 +294,7 @@ export function EditorWorkspace({
       } else if (onLaunchPluginSession) {
         pluginChildren.push({
           id: `ctx-plugin-open-${plugin.id}`,
-          label: `Open ${plugin.name}`,
+          label: t("editor.ctx.openPlugin", { name: plugin.name }),
           icon: "open_in_new",
           onSelect: () => onLaunchPluginSession(plugin),
         });
@@ -240,7 +304,7 @@ export function EditorWorkspace({
     if (pluginChildren.length === 0) {
       pluginChildren.push({
         id: "ctx-plugins-empty",
-        label: "No active plugins enabled",
+        label: t("editor.ctx.noPlugins"),
         icon: "info",
         disabled: true,
         onSelect: () => {},
@@ -250,8 +314,8 @@ export function EditorWorkspace({
     if (onOpenPluginsManager) {
       pluginChildren.push({
         id: "ctx-plugins-manage",
-        label: "Manage Plugins & Samples...",
-        submeta: "Settings",
+        label: t("editor.ctx.managePlugins"),
+        submeta: t("editor.ctx.settingsMeta"),
         icon: "tune",
         onSelect: onOpenPluginsManager,
       });
@@ -260,7 +324,10 @@ export function EditorWorkspace({
     return {
       type: "submenu",
       id: "ctx-plugins-root",
-      label: enabledPlugins.length > 0 ? `Plugins (${enabledPlugins.length})` : "Plugins",
+      label:
+        enabledPlugins.length > 0
+          ? t("editor.ctx.pluginsCount", { count: enabledPlugins.length })
+          : t("editor.ctx.plugins"),
       icon: "extension",
       children: pluginChildren,
     };
@@ -270,6 +337,7 @@ export function EditorWorkspace({
     onOpenPluginsManager,
     onRunPluginAction,
     plugins,
+    t,
   ]);
 
   const menuStyleSubmenuItem: ContextMenuItem | null = useMemo(
@@ -278,26 +346,26 @@ export function EditorWorkspace({
         ? {
             type: "submenu",
             id: "ctx-menu-style",
-            label: "Menu Style",
+            label: t("editor.ctx.menuStyle"),
             icon: "palette",
             children: [
               {
                 id: "style-expressive",
-                label: "Material 3 Expressive",
+                label: t("editor.ctx.styleExpressive"),
                 icon: "auto_awesome_mosaic",
                 checked: contextMenuStyle === "material-expressive",
                 onSelect: () => onChangeMenuStyle("material-expressive"),
               },
               {
                 id: "style-compact",
-                label: "Material 3 Compact",
+                label: t("editor.ctx.styleCompact"),
                 icon: "density_small",
                 checked: contextMenuStyle === "material-compact",
                 onSelect: () => onChangeMenuStyle("material-compact"),
               },
               {
                 id: "style-tonal",
-                label: "Material 3 Tonal",
+                label: t("editor.ctx.styleTonal"),
                 icon: "contrast",
                 checked: contextMenuStyle === "material-tonal",
                 onSelect: () => onChangeMenuStyle("material-tonal"),
@@ -305,7 +373,7 @@ export function EditorWorkspace({
             ],
           }
         : null,
-    [contextMenuStyle, onChangeMenuStyle],
+    [contextMenuStyle, onChangeMenuStyle, t],
   );
 
   const quickFormatActions: ContextMenuFormatAction[] | undefined =
@@ -313,35 +381,35 @@ export function EditorWorkspace({
       ? [
           {
             id: "fmt-bold",
-            label: "Bold (Ctrl+B)",
+            label: t("editor.toolbar.bold"),
             icon: "format_bold",
             active: richEditorInstance.isActive("bold"),
             onSelect: () => richEditorInstance.chain().focus().toggleBold().run(),
           },
           {
             id: "fmt-italic",
-            label: "Italic (Ctrl+I)",
+            label: t("editor.toolbar.italic"),
             icon: "format_italic",
             active: richEditorInstance.isActive("italic"),
             onSelect: () => richEditorInstance.chain().focus().toggleItalic().run(),
           },
           {
             id: "fmt-underline",
-            label: "Underline (Ctrl+U)",
+            label: t("editor.toolbar.underline"),
             icon: "format_underlined",
             active: richEditorInstance.isActive("underline"),
             onSelect: () => richEditorInstance.chain().focus().toggleUnderline().run(),
           },
           {
             id: "fmt-strike",
-            label: "Strikethrough",
+            label: t("editor.toolbar.strikethrough"),
             icon: "strikethrough_s",
             active: richEditorInstance.isActive("strike"),
             onSelect: () => richEditorInstance.chain().focus().toggleStrike().run(),
           },
           {
             id: "fmt-clear",
-            label: "Clear Formatting",
+            label: t("editor.toolbar.clearFormatting"),
             icon: "format_clear",
             onSelect: () => {
               richEditorInstance.chain().focus().unsetAllMarks().clearNodes().run();
@@ -369,19 +437,19 @@ export function EditorWorkspace({
       const skinChildren: ContextMenuItem & { type: "submenu" } = {
         type: "submenu",
         id: "ctx-workskin",
-        label: "Work Skin Style",
+        label: t("editor.ctx.workSkinStyle"),
         icon: "brush",
         children: [
           ...detectedWorkSkinClasses.map((cls) => ({
             id: `apply-span-${cls}`,
-            label: `Inline .${cls}`,
+            label: t("editor.ctx.inlineClass", { name: cls }),
             icon: "code",
             checked: activeSkin.spanClass === cls,
             onSelect: () => richEditorRef.current?.applyWorkSkinClass(cls, "span"),
           })),
           ...detectedWorkSkinClasses.slice(0, 6).map((cls) => ({
             id: `apply-div-${cls}`,
-            label: `Block div.${cls}`,
+            label: t("editor.ctx.blockClass", { name: cls }),
             icon: "view_agenda",
             checked: activeSkin.divClass === cls,
             onSelect: () => richEditorRef.current?.applyWorkSkinClass(cls, "div"),
@@ -390,7 +458,9 @@ export function EditorWorkspace({
             ? [
                 {
                   id: "remove-span-skin",
-                  label: `Remove .${activeSkin.spanClass}`,
+                  label: t("editor.ctx.removeClass", {
+                    name: activeSkin.spanClass,
+                  }),
                   icon: "format_clear",
                   onSelect: () => richEditorRef.current?.removeWorkSkinClass("span"),
                 },
@@ -400,7 +470,9 @@ export function EditorWorkspace({
             ? [
                 {
                   id: "remove-div-skin",
-                  label: `Unwrap div.${activeSkin.divClass}`,
+                  label: t("editor.ctx.unwrapClass", {
+                    name: activeSkin.divClass,
+                  }),
                   icon: "format_clear",
                   onSelect: () => richEditorRef.current?.removeWorkSkinClass("div"),
                 },
@@ -412,7 +484,7 @@ export function EditorWorkspace({
       const items: ContextMenuItem[] = [
         {
           id: "ctx-cut",
-          label: "Cut",
+          label: t("editor.ctx.cut"),
           icon: "content_cut",
           shortcut: "Ctrl+X",
           disabled: !hasSel,
@@ -424,7 +496,7 @@ export function EditorWorkspace({
         },
         {
           id: "ctx-copy",
-          label: "Copy",
+          label: t("editor.ctx.copy"),
           icon: "content_copy",
           shortcut: "Ctrl+C",
           disabled: !hasSel,
@@ -434,7 +506,7 @@ export function EditorWorkspace({
         },
         {
           id: "ctx-paste",
-          label: "Paste",
+          label: t("editor.ctx.paste"),
           icon: "content_paste",
           shortcut: "Ctrl+V",
           onSelect: () => {
@@ -446,7 +518,7 @@ export function EditorWorkspace({
         },
         {
           id: "ctx-paste-plain",
-          label: "Paste as Plain Text",
+          label: t("editor.ctx.pastePlain"),
           icon: "content_paste_go",
           shortcut: "Ctrl+Shift+V",
           onSelect: () => {
@@ -461,7 +533,7 @@ export function EditorWorkspace({
         },
         {
           id: "ctx-delete",
-          label: "Delete",
+          label: t("editor.ctx.delete"),
           icon: "backspace",
           disabled: !hasSel,
           onSelect: () => editor?.chain().focus().deleteSelection().run(),
@@ -469,7 +541,7 @@ export function EditorWorkspace({
         { type: "divider", id: "ctx-rich-div-1" },
         {
           id: "ctx-select-all",
-          label: "Select All",
+          label: t("editor.ctx.selectAll"),
           icon: "select_all",
           shortcut: "Ctrl+A",
           onSelect: () => editor?.chain().focus().selectAll().run(),
@@ -477,7 +549,7 @@ export function EditorWorkspace({
         skinChildren,
         {
           id: "ctx-find",
-          label: "Find & Replace",
+          label: t("editor.ctx.findReplace"),
           icon: "find_in_page",
           shortcut: "Ctrl+F",
           onSelect: () => {
@@ -504,7 +576,7 @@ export function EditorWorkspace({
     const codeItems: ContextMenuItem[] = [
       {
         id: "ctx-code-cut",
-        label: "Cut",
+        label: t("editor.ctx.cut"),
         icon: "content_cut",
         shortcut: "Ctrl+X",
         disabled: !hasSel,
@@ -515,7 +587,7 @@ export function EditorWorkspace({
       },
       {
         id: "ctx-code-copy",
-        label: "Copy",
+        label: t("editor.ctx.copy"),
         icon: "content_copy",
         shortcut: "Ctrl+C",
         disabled: !hasSel,
@@ -526,7 +598,7 @@ export function EditorWorkspace({
       },
       {
         id: "ctx-code-paste",
-        label: "Paste",
+        label: t("editor.ctx.paste"),
         icon: "content_paste",
         shortcut: "Ctrl+V",
         onSelect: () => {
@@ -537,7 +609,7 @@ export function EditorWorkspace({
       },
       {
         id: "ctx-code-delete",
-        label: "Delete",
+        label: t("editor.ctx.delete"),
         icon: "backspace",
         disabled: !hasSel,
         onSelect: () => codeHandle?.deleteSelection(),
@@ -545,7 +617,7 @@ export function EditorWorkspace({
       { type: "divider", id: "ctx-code-div-1" },
       {
         id: "ctx-code-select-all",
-        label: "Select All",
+        label: t("editor.ctx.selectAll"),
         icon: "select_all",
         shortcut: "Ctrl+A",
         onSelect: () => codeHandle?.selectAll(),
@@ -554,7 +626,7 @@ export function EditorWorkspace({
         ? [
             {
               id: "ctx-code-format",
-              label: "Format AO3 HTML",
+              label: t("editor.ctx.formatHtml"),
               icon: "auto_fix_high",
               onSelect: onFormatHtml,
             },
@@ -562,7 +634,7 @@ export function EditorWorkspace({
         : []),
       {
         id: "ctx-code-find",
-        label: "Find & Replace",
+        label: t("editor.ctx.findReplace"),
         icon: "find_in_page",
         shortcut: "Ctrl+F",
         onSelect: () => {
@@ -588,6 +660,7 @@ export function EditorWorkspace({
     pluginsSubmenuItem,
     menuStyleSubmenuItem,
     onFormatHtml,
+    t,
   ]);
 
   const effectiveDiagExpanded = diagnosticsExpanded ?? internalDiagExpanded;
@@ -598,7 +671,8 @@ export function EditorWorkspace({
       if (!mod) return;
       const key = event.key.toLowerCase();
 
-      if (key === "f") {
+      if (!workspaceRef.current?.getClientRects().length || document.querySelector(".search-review")) return;
+      if (key === "f" && !event.shiftKey) {
         event.preventDefault();
         if (
           showPreview &&
@@ -609,7 +683,7 @@ export function EditorWorkspace({
         }
         setFindOpen(true);
         setShowReplace(false);
-      } else if (key === "r" || key === "h") {
+      } else if (key === "r" || (key === "h" && !event.shiftKey)) {
         event.preventDefault();
         setFindOpen(true);
         setShowReplace(true);
@@ -658,6 +732,17 @@ export function EditorWorkspace({
     if (activeMode === "html") return htmlEditorRef.current;
     return cssEditorRef.current;
   }, [activeMode]);
+
+  useEffect(() => {
+    if (!searchTarget || activeMode !== searchTarget.mode) return;
+    if (searchTarget.chapterId && chapterId !== searchTarget.chapterId) return;
+    if (activeMode === "rich" && !richEditorInstance) return;
+    const frame = requestAnimationFrame(() => {
+      const selected = getActiveSearchTarget()?.selectSearchHit(searchTarget.hit);
+      onSearchHandled?.(!!selected);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeMode, chapterId, getActiveSearchTarget, onSearchHandled, richEditorInstance, searchTarget]);
 
   const handleFindQueryChange = useCallback(
     (query: string, matchCase: boolean): SearchResultSummary => {
@@ -755,11 +840,14 @@ export function EditorWorkspace({
         line: Math.max(1, d.line),
         col: Math.max(1, d.col),
         severity: d.severity,
-        message: `[Plugin: ${d.pluginName}] ${d.message}`,
+        message: t("editor.diagnostics.pluginMessage", {
+          name: d.pluginName,
+          message: d.message,
+        }),
         fixHint: d.fixHint,
       }));
     return fromPlugins.length > 0 ? [...diagnostics, ...fromPlugins] : diagnostics;
-  }, [diagnostics, pluginDiagnostics]);
+  }, [diagnostics, pluginDiagnostics, t]);
 
   const cssCodeDiagnostics = useMemo<DiagnosticItemDto[]>(() => {
     const fromPlugins = pluginDiagnostics
@@ -770,11 +858,14 @@ export function EditorWorkspace({
         line: Math.max(1, d.line),
         col: Math.max(1, d.col),
         severity: d.severity,
-        message: `[Plugin: ${d.pluginName}] ${d.message}`,
+        message: t("editor.diagnostics.pluginMessage", {
+          name: d.pluginName,
+          message: d.message,
+        }),
         fixHint: d.fixHint,
       }));
     return fromPlugins.length > 0 ? [...cssDiagnostics, ...fromPlugins] : cssDiagnostics;
-  }, [cssDiagnostics, pluginDiagnostics]);
+  }, [cssDiagnostics, pluginDiagnostics, t]);
 
   const handleJumpToDiagnostic = useCallback(
     (target: "html" | "css" | "prose", line: number, col = 1) => {
@@ -848,10 +939,10 @@ export function EditorWorkspace({
 
   const activeModeLabel =
     activeMode === "rich"
-      ? "Rich Text"
+      ? t("editor.tab.rich")
       : activeMode === "html"
-        ? "Raw HTML"
-        : "Work Skin CSS";
+        ? t("editor.tab.html")
+        : t("editor.tab.css");
 
   const editorPaneStyle = showPreview
     ? { flexBasis: `${splitPercent}%`, flexGrow: 0, flexShrink: 0 }
@@ -864,7 +955,7 @@ export function EditorWorkspace({
         <div
           className="editor-mode-track"
           role="tablist"
-          aria-label="Editor modes"
+          aria-label={t("editor.tab.ariaLabel")}
         >
           {MODE_TABS.map((tab, idx) => {
             const isSelected = activeMode === tab.id;
@@ -887,7 +978,7 @@ export function EditorWorkspace({
                 <span className="material-symbols-rounded" aria-hidden="true">
                   {tab.icon}
                 </span>
-                <span>{tab.label}</span>
+                <span>{t(tab.labelKey)}</span>
               </button>
             );
           })}
@@ -903,7 +994,7 @@ export function EditorWorkspace({
               <span className="material-symbols-rounded" aria-hidden="true">
                 code
               </span>
-              <span>Format HTML</span>
+              <span>{t("editor.bar.formatHtml")}</span>
             </button>
           )}
           <button
@@ -922,7 +1013,7 @@ export function EditorWorkspace({
             <span className="material-symbols-rounded" aria-hidden="true">
               find_in_page
             </span>
-            <span>Find</span>
+            <span>{t("editor.bar.find")}</span>
             <kbd className="editor-shortcut-kbd">Ctrl+F</kbd>
           </button>
         </div>
@@ -947,7 +1038,9 @@ export function EditorWorkspace({
             richEditorRef.current?.insertLink(url, label)
           }
           onGenerateImageEmbed={onGenerateImageEmbed}
-          onRunPluginAction={(pid, fn) => onRunPluginAction?.(pid, fn)}
+          onRunPluginAction={(pid, fn) =>
+            onRunPluginAction?.(pid, fn, getActiveSelectedText() || undefined)
+          }
           onLaunchPluginSession={onLaunchPluginSession}
           onTogglePinPlugin={onTogglePinPlugin}
           onOpenPluginsManager={onOpenPluginsManager}
@@ -1000,7 +1093,9 @@ export function EditorWorkspace({
               </div>
               {activeMode !== "css" && (
                 <span className="editor-pane-subheader__meta">
-                  {syncEnabled ? "Line & block sync active" : "Sync paused"}
+                  {syncEnabled
+                    ? t("editor.pane.syncActive")
+                    : t("editor.pane.syncPaused")}
                 </span>
               )}
             </div>
@@ -1048,7 +1143,7 @@ export function EditorWorkspace({
               diagnostics={htmlCodeDiagnostics}
               codeFont={codeFont}
               active={activeMode === "html"}
-              ariaLabel="Raw AO3 HTML editor"
+              ariaLabel={t("editor.code.htmlAriaLabel")}
               onChange={onChapterHtmlChange}
               onCursorChange={onCursorChange}
               onSyncAnchor={handleEditorSyncAnchor}
@@ -1076,7 +1171,7 @@ export function EditorWorkspace({
               diagnostics={cssCodeDiagnostics}
               codeFont={codeFont}
               active={activeMode === "css"}
-              ariaLabel="Work Skin CSS editor"
+              ariaLabel={t("editor.code.cssAriaLabel")}
               onChange={onWorkSkinCssChange}
               onCursorChange={onCursorChange}
               onOpenFindReplace={(withReplace) => {
@@ -1094,7 +1189,7 @@ export function EditorWorkspace({
               role="separator"
               tabIndex={0}
               aria-orientation="vertical"
-              aria-label="Resize editor and AO3 preview panes"
+              aria-label={t("editor.split.resizeAria")}
               aria-valuenow={splitPercent}
               aria-valuemin={30}
               aria-valuemax={75}
@@ -1137,7 +1232,7 @@ export function EditorWorkspace({
         onClose={closeContextMenu}
         quickActions={quickFormatActions}
         items={contextMenuItems}
-        ariaLabel="Editor context menu"
+        ariaLabel={t("editor.ctx.ariaLabel")}
       />
     </div>
   );

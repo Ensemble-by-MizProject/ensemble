@@ -8,6 +8,9 @@ import {
   readFromClipboard,
   saveProjectDialog,
 } from "./lib/tauri";
+import { I18nProvider, normalizeUiLanguage, type TranslationKey, type UiLanguageCode } from "./i18n";
+import { en } from "./i18n/locales/en";
+import { filPH } from "./i18n/locales/fil-PH";
 import type {
   AppSettingsDto,
   ApprovalDecision,
@@ -34,8 +37,12 @@ import {
   WorkspaceSidebar,
   type WorkspaceDestination,
 } from "./components/shell/WorkspaceSidebar";
+import { WorkspaceTools, type ToolSelection } from "./components/shell/WorkspaceTools";
+import { ProjectSearch } from "./components/shell/ProjectSearch";
+import type { SearchTarget } from "./lib/projectSearch";
 import { StatusBar, type SaveStatusKind } from "./components/shell/StatusBar";
 import { EditorWorkspace } from "./components/editor/EditorWorkspace";
+import { AgentChatDrawer } from "./components/editor/AgentChatDrawer";
 import { WelcomeScreen } from "./screens/WelcomeScreen";
 import { SettingsScreen, type SettingsCategoryId } from "./screens/SettingsScreen";
 import { PluginsScreen, type PluginsScreenTab } from "./screens/PluginsScreen";
@@ -55,6 +62,7 @@ import {
   type UnsavedActionKind,
 } from "./components/modals/UnsavedChangesModal";
 import { Ao3ImportModal } from "./components/modals/Ao3ImportModal";
+import { Ao3DirectUploadModal } from "./components/modals/Ao3DirectUploadModal";
 import { HelpAboutModal } from "./components/modals/HelpAboutModal";
 import { PluginWindowsLayer, type PluginFloatingSession } from "./components/plugins/PluginWindowModal";
 import { RemoteSkillReviewModal } from "./components/skills/RemoteSkillReviewModal";
@@ -70,6 +78,7 @@ type AppView =
   | "plugins"
   | "skills"
   | "marketplace"
+  | "snapshots"
   | "lore";
 type PendingUnsavedAction =
   | { kind: Exclude<UnsavedActionKind, "open-recent"> }
@@ -82,6 +91,7 @@ type ActiveModal =
   | "task-manager"
   | "image-embed"
   | "ao3-import"
+  | "ao3-upload"
   | "help"
   | "about";
 
@@ -143,6 +153,8 @@ const DEFAULT_THEME_STATE: ThemeStateDto = {
     mcpAllowDiskReload: false,
     mcpRequireChapterRevision: false,
     mcpHttpEnabled: false,
+    mcpChapterReadLimit: 3,
+    mcpAllowFullChapterRead: false,
     experimentalFlagsAcknowledged: false,
     flagSkillsMarketplaceLive: false,
     flagCommunityGithubSkills: false,
@@ -158,13 +170,34 @@ const DEFAULT_THEME_STATE: ThemeStateDto = {
     flagZstdProjectCompression: false,
     flagLegacyJsonAo3proj: false,
     flagEffFormatPreview: false,
-    flagUserGeneratedThemes: false,
+    flagAo3DirectUpload: false,
+    customAccentHex: null,
+    customSurfaceTint: "neutral",
+    uiTexture: "none",
+    uiCornerStyle: "editorial",
+    uiDensity: "comfortable",
+    uiButtonFeel: "standard",
+    antigravityEnabled: false,
+    antigravityExecutionMode: "safe-mode",
+    antigravityDefaultModel: "",
+    antigravityDefaultEffort: "medium",
+    antigravityChromiumPath: "",
+    antigravityShowThoughts: false,
+    antigravityAutoCompact: true,
+    antigravityAutoCompactThreshold: 85,
+    editorAgentPanelOpen: false,
+    uiLanguage: "en",
     proseFont: "Literata",
     codeFont: "IBM Plex Mono",
     proseFontSize: 16,
     preserveTabState: true,
     contextMenuStyle: "material-expressive",
     pinnedPluginIds: [],
+    browserDisableGifRender: false,
+    browserRejectOversizedImages: true,
+    browserMaxImageDownloadMb: 5,
+    browserSendDoNotTrack: true,
+    browserDisableJavascript: false,
   },
 };
 
@@ -175,6 +208,8 @@ const DEFAULT_MCP_STATUS: McpStatusDto = {
   accessMode: "ask-before-write",
   allowDiskReload: false,
   requireChapterRevision: false,
+  chapterReadLimit: 3,
+  allowFullChapterRead: false,
   httpEnabled: false,
   port: 0,
   endpoint: "",
@@ -185,6 +220,19 @@ const DEFAULT_MCP_STATUS: McpStatusDto = {
   pendingApprovals: [],
   discoveryFilePath: "",
 };
+
+function formatAppMessage(
+  locale: UiLanguageCode,
+  key: TranslationKey,
+  vars?: Record<string, string | number>,
+): string {
+  const dict = locale === "fil-PH" ? filPH : en;
+  const tpl = dict[key] ?? en[key] ?? key;
+  if (!vars) return tpl;
+  return tpl.replace(/\{(\w+)\}/g, (_m, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : `{${name}}`,
+  );
+}
 
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceStateDto>({
@@ -199,6 +247,19 @@ export function App() {
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const [themeState, setThemeState] = useState<ThemeStateDto>(DEFAULT_THEME_STATE);
+  const uiLang: UiLanguageCode = normalizeUiLanguage(themeState.settings.uiLanguage);
+  const uiLangRef = useRef<UiLanguageCode>(uiLang);
+  uiLangRef.current = uiLang;
+  const appT = useCallback(
+    (key: TranslationKey, vars?: Record<string, string | number>) =>
+      formatAppMessage(uiLang, key, vars),
+    [uiLang],
+  );
+  const appTLive = useCallback(
+    (key: TranslationKey, vars?: Record<string, string | number>) =>
+      formatAppMessage(uiLangRef.current, key, vars),
+    [],
+  );
   const [themePref, setThemePref] = useState<ThemePreference>("reversi");
   const [mcpStatus, setMcpStatus] = useState<McpStatusDto>(DEFAULT_MCP_STATUS);
   const [accountStatus, setAccountStatus] = useState<MizProjectAccountStatusDto | null>(null);
@@ -220,6 +281,12 @@ export function App() {
 
   const [view, setView] = useState<AppView>("welcome");
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>("appearance");
+  const [settingsNavNonce, setSettingsNavNonce] = useState(0);
+  const openSettingsCategory = useCallback((category: SettingsCategoryId) => {
+    setSettingsCategory(category);
+    setSettingsNavNonce((n) => n + 1);
+    setView("settings");
+  }, []);
   const [pluginsTab, setPluginsTab] = useState<PluginsScreenTab>("installed");
   const [skillsTab, setSkillsTab] = useState<SkillsScreenTab>("bundled");
   const [marketplaceTab, setMarketplaceTab] = useState<MarketplaceTab>("plugins");
@@ -227,6 +294,11 @@ export function App() {
   const [openPluginSessions, setOpenPluginSessions] = useState<PluginFloatingSession[]>([]);
   const nextPluginZRef = useRef(20);
 
+  const [pane, setPane] = useState<WorkspaceDestination>("chapters");
+  const [paneMaximized, setPaneMaximized] = useState(false);
+  const [toolSelection, setToolSelection] = useState<ToolSelection>({});
+  const [searchFocus, setSearchFocus] = useState({ replace: false });
+  const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [editorMode, setEditorMode] = useState<EditorMode>("rich");
   const [showPreview, setShowPreview] = useState(true);
@@ -251,7 +323,9 @@ export function App() {
     target: HTMLInputElement | HTMLTextAreaElement | null;
   }>({ open: false, x: 0, y: 0, target: null });
   const toastTimerRef = useRef<number | null>(null);
+  const htmlWrite = useRef<Promise<unknown>>(Promise.resolve());
   const htmlSaveTimerRef = useRef<number | null>(null);
+  const cssWrite = useRef<Promise<unknown>>(Promise.resolve());
   const cssSaveTimerRef = useRef<number | null>(null);
   const lintTimerRef = useRef<number | null>(null);
   const hasUnsavedChangesRef = useRef(false);
@@ -358,7 +432,7 @@ export function App() {
       setSaveErrorDetail(undefined);
       if (switchToEditorIfLoaded && next.hasProject) {
         setView("editor");
-      } else if (!next.hasProject && (view === "editor" || view === "lore")) {
+      } else if (!next.hasProject && (view === "editor" || view === "lore" || view === "snapshots")) {
         setView("welcome");
       }
       void refreshAuxiliaryState(next.hasProject);
@@ -441,7 +515,7 @@ export function App() {
         if (ws.hasProject) {
           setView((curr) => (curr === "welcome" ? "editor" : curr));
         } else {
-          setView((curr) => (curr === "editor" || curr === "lore" ? "welcome" : curr));
+          setView((curr) => (curr === "editor" || curr === "lore" || curr === "snapshots" ? "welcome" : curr));
         }
         void refreshAuxiliaryState(ws.hasProject);
       } catch {
@@ -461,7 +535,7 @@ export function App() {
           void getCurrentWindow().setFocus().catch(() => {});
         }
         if (shouldToast && ws.hasProject) {
-          showToast(`Imported "${ws.metadata?.title ?? "AO3 Work"}"`, "success");
+          showToast(appTLive("toast.imported", { title: ws.metadata?.title ?? "AO3 Work" }), "success");
         }
       } catch {
         // Ignore transient background refresh errors
@@ -478,7 +552,7 @@ export function App() {
       try {
         const ws = await api.openProjectFile(path);
         applyWorkspace(ws, true);
-        showToast(`Opened ${ws.metadata?.title ?? "project"}`, "success");
+        showToast(appTLive("toast.opened", { title: ws.metadata?.title ?? "project" }), "success");
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "danger");
       }
@@ -546,7 +620,7 @@ export function App() {
       unlistenAccount?.();
       unlistenPluginEditor?.();
     };
-  }, [applyWorkspace, refreshAuxiliaryState, refreshPluginEditorState, showToast]);
+  }, [applyWorkspace, appTLive, refreshAuxiliaryState, refreshPluginEditorState, showToast]);
 
   const handleAccountSignIn = useCallback(async () => {
     setAccountBusy(true);
@@ -555,8 +629,11 @@ export function App() {
       setAccountStatus(next);
       showToast(
         next.user
-          ? `Signed in as ${next.user.displayName} (${next.user.handle}).`
-          : "MizProject Account connected.",
+          ? appTLive("toast.signedInAs", {
+              name: next.user.displayName,
+              handle: next.user.handle,
+            })
+          : appTLive("toast.accountConnected"),
         "success",
       );
     } catch (err) {
@@ -564,7 +641,7 @@ export function App() {
     } finally {
       setAccountBusy(false);
     }
-  }, [showToast]);
+  }, [appTLive, showToast]);
 
   const handleAccountSignOut = useCallback(async () => {
     setAccountBusy(true);
@@ -572,13 +649,55 @@ export function App() {
       const next = await api.accountSignOut();
       setAccountStatus(next);
       autoSyncedSessionRef.current = null;
-      showToast("Signed out of MizProject Account.", "info");
+      if (next.revocationWarning) {
+        showToast(next.revocationWarning, "warning", { durationMs: 10000 });
+      } else {
+        showToast(appTLive("toast.signedOut"), "info");
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "warning");
     } finally {
       setAccountBusy(false);
     }
-  }, [showToast]);
+  }, [appTLive, showToast]);
+
+  const handleAccountSignOutAllDevices = useCallback(async () => {
+    setAccountBusy(true);
+    try {
+      const next = await api.accountSignOutAllDevices();
+      setAccountStatus(next);
+      autoSyncedSessionRef.current = null;
+      if (next.revocationWarning) {
+        showToast(next.revocationWarning, "warning", { durationMs: 10000 });
+      } else {
+        showToast(appTLive("toast.signedOutAll"), "success");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "warning");
+    } finally {
+      setAccountBusy(false);
+    }
+  }, [appTLive, showToast]);
+
+  const handleAccountCheckDeviceSession = useCallback(async () => {
+    setAccountBusy(true);
+    try {
+      const next = await api.accountCheckDeviceSession();
+      setAccountStatus(next);
+      if (next.remoteSignOutNotice) {
+        autoSyncedSessionRef.current = null;
+        showToast(next.remoteSignOutNotice, "warning", { durationMs: 10000 });
+      } else if (next.offlineWarning) {
+        showToast(appTLive("toast.authUnreachable", { message: next.offlineWarning }), "warning");
+      } else if (next.signedIn) {
+        showToast(appTLive("toast.deviceSessionActive"), "success");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "warning");
+    } finally {
+      setAccountBusy(false);
+    }
+  }, [appTLive, showToast]);
 
   const handleAccountSyncSkills = useCallback(
     async (allowAutoInstall: boolean) => {
@@ -588,7 +707,10 @@ export function App() {
         setAccountStatus(res.status);
         if (res.autoInstalledSlugs.length > 0) {
           showToast(
-            `Auto-synced ${res.autoInstalledSlugs.length} skill(s): ${res.autoInstalledSlugs.join(", ")}.`,
+            appTLive("toast.autoSyncedSkills", {
+              count: res.autoInstalledSlugs.length,
+              slugs: res.autoInstalledSlugs.join(", "),
+            }),
             "success",
           );
         } else if (res.stagedInspection) {
@@ -596,7 +718,7 @@ export function App() {
         } else if (res.skippedMessages.length > 0) {
           showToast(res.skippedMessages[0], "warning");
         } else {
-          showToast("All synced skills are already installed locally.", "success");
+          showToast(appTLive("toast.allSkillsInstalled"), "success");
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "warning");
@@ -604,7 +726,7 @@ export function App() {
         setAccountBusy(false);
       }
     },
-    [showToast],
+    [appTLive, showToast],
   );
 
   useEffect(() => {
@@ -648,6 +770,24 @@ export function App() {
     };
   }, []);
 
+  // Periodic device login check every 5 minutes while signed in and focused
+  useEffect(() => {
+    if (!accountStatus?.signedIn || !windowFocused) return;
+    const timer = window.setInterval(() => {
+      void api
+        .accountCheckDeviceSession()
+        .then((next) => {
+          setAccountStatus(next);
+          if (next.remoteSignOutNotice) {
+            autoSyncedSessionRef.current = null;
+            showToast(next.remoteSignOutNotice, "warning", { durationMs: 10000 });
+          }
+        })
+        .catch(() => {});
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [accountStatus?.signedIn, windowFocused, showToast]);
+
   // Re-apply Follow System theme when OS preference changes
   useEffect(() => {
     applyDocumentTheme(themeState, themePref);
@@ -655,7 +795,9 @@ export function App() {
       return;
     }
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const listener = () => applyDocumentTheme(themeState, "system");
+    const listener = () => {
+      applyDocumentTheme(themeState, "system");
+    };
     mq.addEventListener("change", listener);
     return () => mq.removeEventListener("change", listener);
   }, [themeState, themePref]);
@@ -736,13 +878,20 @@ export function App() {
     if (htmlSaveTimerRef.current !== null && workspace.activeChapter) {
       window.clearTimeout(htmlSaveTimerRef.current);
       htmlSaveTimerRef.current = null;
-      await api.updateChapterHtml(workspace.activeChapter.index, workspace.activeChapter.html);
+      const current = workspace.activeChapter;
+      htmlWrite.current = htmlWrite.current.catch(() => {}).then(() =>
+        api.updateChapterHtml(current.index, current.html),
+      );
     }
     if (cssSaveTimerRef.current !== null && workspace.metadata) {
       window.clearTimeout(cssSaveTimerRef.current);
       cssSaveTimerRef.current = null;
-      await api.updateWorkSkinCss(workspace.metadata.workSkinCss);
+      const current = workspace.metadata;
+      cssWrite.current = cssWrite.current.catch(() => {}).then(() =>
+        api.updateWorkSkinCss(current.workSkinCss),
+      );
     }
+    await Promise.all([htmlWrite.current, cssWrite.current]);
   }, [workspace.activeChapter, workspace.metadata]);
 
   const handleSaveProject = useCallback(
@@ -762,17 +911,17 @@ export function App() {
         }
         const ws = await api.saveProject(targetPath);
         applyWorkspace(ws, false);
-        showToast(`Saved ${ws.metadata?.title ?? "project"}`, "success");
+        showToast(appTLive("toast.saved", { title: ws.metadata?.title ?? "project" }), "success");
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setSaveStatus("error");
         setSaveErrorDetail(msg);
-        showToast(`Could not save project: ${msg}`, "danger");
+        showToast(appTLive("toast.saveFailed", { message: msg }), "danger");
         return false;
       }
     },
-    [applyWorkspace, flushPendingEdits, showToast, workspace.hasProject, workspace.metadata],
+    [applyWorkspace, appTLive, flushPendingEdits, showToast, workspace.hasProject, workspace.metadata],
   );
 
   const executePendingUnsavedAction = useCallback(
@@ -802,13 +951,7 @@ export function App() {
             return;
           }
           case "new-project": {
-            if (themeState.settings.flagGuidedNewProjectWizard) {
-              setActiveModal("new-project-wizard");
-              return;
-            }
-            const ws = await api.createNewProject();
-            applyWorkspace(ws, true);
-            showToast("Created new project", "success");
+            setActiveModal("new-project-wizard");
             return;
           }
           case "open-project": {
@@ -816,13 +959,13 @@ export function App() {
             if (!path) return;
             const ws = await api.openProjectFile(path);
             applyWorkspace(ws, true);
-            showToast(`Opened ${ws.metadata?.title ?? "project"}`, "success");
+            showToast(appTLive("toast.opened", { title: ws.metadata?.title ?? "project" }), "success");
             return;
           }
           case "open-recent": {
             const ws = await api.openProjectFile(action.path);
             applyWorkspace(ws, true);
-            showToast(`Opened ${ws.metadata?.title ?? "project"}`, "success");
+            showToast(appTLive("toast.opened", { title: ws.metadata?.title ?? "project" }), "success");
             return;
           }
           case "import-ao3": {
@@ -835,7 +978,7 @@ export function App() {
         showToast(err instanceof Error ? err.message : String(err), "danger");
       }
     },
-    [applyWorkspace, showToast],
+    [applyWorkspace, appTLive, showToast],
   );
 
   const requestProtectedAction = useCallback(
@@ -875,13 +1018,13 @@ export function App() {
       }
       const ws = await api.closeProjectToWelcome();
       applyWorkspace(ws, false);
-      showToast("Discarded unsaved project changes", "info");
+      showToast(appTLive("toast.discardedUnsaved"), "info");
       return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
       return false;
     }
-  }, [applyWorkspace, showToast]);
+  }, [applyWorkspace, appTLive, showToast]);
 
   const handleUnsavedDiscardAndContinue = useCallback(async () => {
     if (!pendingUnsavedAction) return;
@@ -989,7 +1132,8 @@ export function App() {
       const chIndex = workspace.activeChapter?.index ?? 0;
       htmlSaveTimerRef.current = window.setTimeout(() => {
         htmlSaveTimerRef.current = null;
-        void api.updateChapterHtml(chIndex, html).catch(() => {});
+        htmlWrite.current = htmlWrite.current.catch(() => {}).then(() => api.updateChapterHtml(chIndex, html));
+        void htmlWrite.current.catch(() => {});
       }, 280);
     },
     [workspace.activeChapter?.index],
@@ -1007,7 +1151,8 @@ export function App() {
     }
     cssSaveTimerRef.current = window.setTimeout(() => {
       cssSaveTimerRef.current = null;
-      void api.updateWorkSkinCss(css).catch(() => {});
+      cssWrite.current = cssWrite.current.catch(() => {}).then(() => api.updateWorkSkinCss(css));
+      void cssWrite.current.catch(() => {});
     }, 280);
   }, []);
 
@@ -1031,11 +1176,11 @@ export function App() {
       const ws = await api.addChapter("");
       applyWorkspace(ws, false);
       setView("editor");
-      showToast(`Added ${ws.activeChapter?.title ?? "chapter"}`, "success");
+      showToast(appTLive("toast.addedChapter", { title: ws.activeChapter?.title ?? "chapter" }), "success");
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
     }
-  }, [applyWorkspace, flushPendingEdits, showToast]);
+  }, [applyWorkspace, appTLive, flushPendingEdits, showToast]);
 
   const handleRenameChapter = useCallback(
     async (index: number, title: string) => {
@@ -1056,15 +1201,15 @@ export function App() {
         await flushPendingEdits();
         const ws = await api.deleteChapter(index);
         applyWorkspace(ws, false);
-        showToast(`Deleted "${deletedTitle}"`, "warning", {
-          undoLabel: "Undo",
+        showToast(appTLive("toast.deletedChapter", { title: deletedTitle }), "warning", {
+          undoLabel: appTLive("ui.undo"),
           durationMs: 7500,
           onUndo: () => {
             void api
               .restoreDeletedChapter()
               .then((res) => {
                 applyWorkspace(res.workspace, false);
-                showToast(`Restored "${res.title}"`, "success");
+                showToast(appTLive("toast.restoredChapter", { title: res.title }), "success");
               })
               .catch((err) => {
                 showToast(err instanceof Error ? err.message : String(err), "danger");
@@ -1075,7 +1220,7 @@ export function App() {
         showToast(err instanceof Error ? err.message : String(err), "danger");
       }
     },
-    [applyWorkspace, flushPendingEdits, showToast, workspace.chapters],
+    [applyWorkspace, appTLive, flushPendingEdits, showToast, workspace.chapters],
   );
 
   const handleReorderChapter = useCallback(
@@ -1096,81 +1241,92 @@ export function App() {
         await flushPendingEdits();
         const ws = await api.duplicateChapter(index);
         applyWorkspace(ws, false);
-        showToast(`Duplicated "${ws.activeChapter?.title ?? "chapter"}"`, "success");
+        showToast(appTLive("toast.duplicatedChapter", { title: ws.activeChapter?.title ?? "chapter" }), "success");
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "danger");
       }
     },
-    [applyWorkspace, flushPendingEdits, showToast],
+    [applyWorkspace, appTLive, flushPendingEdits, showToast],
   );
 
   const handleCopyAo3Html = useCallback(async () => {
     try {
       const sanitized = await api.exportAo3Html(activeHtml);
       await copyToClipboard(sanitized);
-      showToast("Copied sanitized AO3 HTML to clipboard", "success");
+      showToast(appTLive("toast.copiedAo3Html"), "success");
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
     }
-  }, [activeHtml, showToast]);
+  }, [activeHtml, appTLive, showToast]);
 
   const copyAo3MenuItems: PopoverMenuItem[] = useMemo(
     () => [
       {
         id: "copy-raw-html",
-        label: "Copy Raw Chapter HTML",
+        label: appT("titlebar.copyRawHtml"),
         icon: "code",
         onSelect: () => {
           void copyToClipboard(activeHtml).then(() =>
-            showToast("Copied raw chapter HTML", "success"),
+            showToast(appTLive("toast.copiedRawHtml"), "success"),
           );
         },
       },
       {
         id: "copy-workskin",
-        label: "Copy Work Skin CSS",
+        label: appT("titlebar.copyWorkSkinCss"),
         icon: "brush",
         onSelect: () => {
           void copyToClipboard(activeCss).then(() =>
-            showToast("Copied Work Skin CSS", "success"),
+            showToast(appTLive("toast.copiedWorkSkin"), "success"),
           );
         },
       },
       {
         id: "format-chapter-html",
-        label: "Format & Sanitize HTML",
+        label: appT("titlebar.formatSanitizeHtml"),
         icon: "auto_fix_high",
         onSelect: () => {
           void api.formatHtml(activeHtml).then((formatted) => {
             handleChapterHtmlChange(formatted);
-            showToast("Formatted chapter HTML", "success");
+            showToast(appTLive("toast.formattedHtml"), "success");
           });
         },
       },
       {
         id: "insert-image-embed",
-        label: "Insert Image Embed...",
+        label: appT("titlebar.insertImageEmbed"),
         icon: "image",
         dividerBefore: true,
         onSelect: () => setActiveModal("image-embed"),
       },
+      ...(themeState.settings.flagAo3DirectUpload
+        ? [
+            {
+              id: "upload-to-ao3",
+              label: appT("titlebar.uploadToAo3"),
+              icon: "cloud_upload",
+              dividerBefore: true,
+              onSelect: () => setActiveModal("ao3-upload"),
+            },
+          ]
+        : []),
     ],
-    [activeCss, activeHtml, handleChapterHtmlChange, showToast],
+    [activeCss, activeHtml, appT, appTLive, handleChapterHtmlChange, showToast, themeState.settings.flagAo3DirectUpload],
   );
 
   const handleCopyMcpEndpoint = useCallback(async () => {
     const target = mcpStatus.httpEnabled && mcpStatus.endpoint ? mcpStatus.endpoint : mcpStatus.ipcPath;
     if (!target) {
-      showToast("No active MCP target available", "warning");
+      showToast(appTLive("toast.noMcpTarget"), "warning");
       return;
     }
     try {
       await copyToClipboard(target);
-      showToast(`Copied ${target}`, "success");
+      showToast(appTLive("toast.copiedTarget", { target }), "success");
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
     }
-  }, [mcpStatus.endpoint, mcpStatus.httpEnabled, mcpStatus.ipcPath, showToast]);
+  }, [appTLive, mcpStatus.endpoint, mcpStatus.httpEnabled, mcpStatus.ipcPath, showToast]);
 
   const handleToggleMcp = useCallback(
     async (enabled: boolean) => {
@@ -1190,12 +1346,12 @@ export function App() {
             mcpWarningAcknowledged: next.warningAcknowledged,
           },
         }));
-        showToast("MCP access disabled", "info");
+        showToast(appTLive("toast.mcpDisabled"), "info");
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "danger");
       }
     },
-    [showToast],
+    [appTLive, showToast],
   );
 
   const handleConfirmMcpWarning = useCallback(async () => {
@@ -1215,8 +1371,8 @@ export function App() {
       setShowMcpWarningModal(false);
       showToast(
         next.httpEnabled
-          ? `MCP active via Local IPC and ${next.endpoint}`
-          : "MCP access enabled over Local OS IPC",
+          ? appTLive("toast.mcpActiveHttp", { endpoint: next.endpoint })
+          : appTLive("toast.mcpActiveIpc"),
         "success",
       );
     } catch (err) {
@@ -1224,7 +1380,7 @@ export function App() {
     } finally {
       setMcpWarningSubmitting(false);
     }
-  }, [showToast]);
+  }, [appTLive, showToast]);
 
   const handleResolveMcpApproval = useCallback(
     async (requestId: string, decision: ApprovalDecision) => {
@@ -1234,13 +1390,13 @@ export function App() {
         setMcpStatus(next);
         setReviewingApprovalId((prev) => (prev === requestId ? null : prev));
         if (decision === "deny") {
-          showToast("Denied MCP agent action", "info");
+          showToast(appTLive("toast.mcpDenied"), "info");
         } else if (decision === "allow-tool-10m") {
-          showToast("Allowed this action for 10 minutes", "success");
+          showToast(appTLive("toast.mcpAllowed10m"), "success");
         } else if (decision === "allow-session") {
-          showToast("Allowed MCP actions for this session", "success");
+          showToast(appTLive("toast.mcpAllowedSession"), "success");
         } else {
-          showToast("Allowed MCP agent action once", "success");
+          showToast(appTLive("toast.mcpAllowedOnce"), "success");
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "danger");
@@ -1248,7 +1404,7 @@ export function App() {
         setApprovalSubmitting(false);
       }
     },
-    [showToast],
+    [appTLive, showToast],
   );
 
   const handleRevokeMcpGrant = useCallback(
@@ -1256,23 +1412,26 @@ export function App() {
       try {
         const next = await api.revokeMcpGrants(grantId);
         setMcpStatus(next);
-        showToast(grantId ? "Revoked MCP approval grant" : "Revoked all MCP approval grants", "info");
+        showToast(
+          grantId ? appTLive("toast.mcpRevokedGrant") : appTLive("toast.mcpRevokedAll"),
+          "info",
+        );
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "danger");
       }
     },
-    [showToast],
+    [appTLive, showToast],
   );
 
   const handleRotateMcpToken = useCallback(async () => {
     try {
       const next = await api.rotateMcpToken();
       setMcpStatus(next);
-      showToast("Rotated HTTP Bearer token and revoked active MCP grants", "info");
+      showToast(appTLive("toast.mcpRotatedToken"), "info");
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
     }
-  }, [showToast]);
+  }, [appTLive, showToast]);
 
   const handleTestMcpConnection = useCallback(async (): Promise<McpTestResultDto> => {
     return api.testMcpConnection();
@@ -1282,14 +1441,23 @@ export function App() {
     try {
       const res = await api.installMcpAgentConfigs();
       if (res.errors.length > 0) {
-        showToast(`Installed ${res.updatedConfigs.length} configs with ${res.errors.length} warnings`, "warning");
+        showToast(
+          appTLive("toast.mcpInstalledWithWarnings", {
+            count: res.updatedConfigs.length,
+            errors: res.errors.length,
+          }),
+          "warning",
+        );
       } else {
-        showToast(`Installed MCP config into ${res.updatedConfigs.length} agent tools`, "success");
+        showToast(
+          appTLive("toast.mcpInstalled", { count: res.updatedConfigs.length }),
+          "success",
+        );
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
     }
-  }, [showToast]);
+  }, [appTLive, showToast]);
 
   const handleUpdateSettings = useCallback(
     async (nextSettings: AppSettingsDto) => {
@@ -1319,12 +1487,12 @@ export function App() {
         plugins.find((p) => p.id === pluginId)?.name ?? "Plugin";
       showToast(
         isPinned
-          ? `Unpinned "${targetName}" from formatting toolbar`
-          : `Pinned "${targetName}" to formatting toolbar`,
+          ? appTLive("toast.pluginUnpinned", { name: targetName })
+          : appTLive("toast.pluginPinned", { name: targetName }),
         "info",
       );
     },
-    [handleUpdateSettings, plugins, showToast, themeState.settings],
+    [appTLive, handleUpdateSettings, plugins, showToast, themeState.settings],
   );
 
   const openOrFocusPluginWindow = useCallback((win: PluginWindowDescriptorDto) => {
@@ -1443,10 +1611,20 @@ export function App() {
     [showToast],
   );
 
+  const pluginSelectionBridgeRef = useRef<{
+    getSelectedText: () => string;
+    replaceSelection: (text: string) => boolean;
+  } | null>(null);
+
   const handleRunPluginAction = useCallback(
     async (pluginId: string, funcName: string, selectedText?: string) => {
       try {
         const res = await api.runPluginAction(pluginId, funcName, selectedText);
+        if (res.pendingSelectionReplacement) {
+          pluginSelectionBridgeRef.current?.replaceSelection(
+            res.pendingSelectionReplacement,
+          );
+        }
         if (res.openWindow) {
           openOrFocusPluginWindow(res.openWindow);
         }
@@ -1459,7 +1637,7 @@ export function App() {
         }
         if (res.browserSessionOpened) {
           showToast(
-            `Opened plugin browser session (${res.browserSessionOpened})`,
+            appTLive("toast.pluginBrowserOpened", { id: res.browserSessionOpened }),
             "info",
           );
         } else if (res.errors.length > 0) {
@@ -1473,7 +1651,7 @@ export function App() {
         showToast(err instanceof Error ? err.message : String(err), "danger");
       }
     },
-    [applyWorkspace, openOrFocusPluginWindow, refreshPluginEditorState, showToast],
+    [applyWorkspace, appTLive, openOrFocusPluginWindow, refreshPluginEditorState, showToast],
   );
 
   const handleOpenPluginSession = useCallback(
@@ -1506,9 +1684,10 @@ export function App() {
 
       setPluginsTab("installed");
       setView("plugins");
-      showToast(`Opened ${plugin.name} in Plugins`, "info");
+      showToast(appTLive("toast.openedPluginInManager", { name: plugin.name }), "info");
     },
     [
+      appTLive,
       handleFocusPluginSession,
       handleMinimizePluginSession,
       handleRunPluginAction,
@@ -1518,24 +1697,52 @@ export function App() {
     ],
   );
 
-  const handleSidebarDestination = useCallback(
-    (dest: WorkspaceDestination) => {
-      if (dest === "chapters") setView("editor");
-      else if (dest === "lore") setView("lore");
-      else if (dest === "snapshots") setActiveModal("snapshots");
-      else if (dest === "plugins") {
-        setPluginsTab("installed");
-        setView("plugins");
-      } else if (dest === "skills") {
-        setSkillsTab("bundled");
-        setView("skills");
-      } else if (dest === "marketplace") {
-        setMarketplaceTab("plugins");
-        setView("marketplace");
-      } else if (dest === "settings") setView("settings");
-    },
-    [],
-  );
+  function handleSidebarDestination(dest: WorkspaceDestination) {
+    setPaneMaximized(false);
+    setSidebarCollapsed(!sidebarCollapsed && pane === dest);
+    setPane(dest);
+    if (dest === "search") setSearchFocus({ replace: false });
+  }
+
+  function expandWorkspaceTool(selection: ToolSelection = {}) {
+    if (pane === "chapters" || pane === "search") {
+      setPaneMaximized(value => !value);
+      return;
+    }
+    setToolSelection(selection);
+    if (pane === "plugins") setPluginsTab("installed");
+    if (pane === "skills") setSkillsTab(selection.skill ?? "bundled");
+    if (pane === "marketplace" && selection.catalog) setMarketplaceTab(selection.catalog);
+    if (pane === "settings") openSettingsCategory(selection.category ?? "appearance");
+    else setView(pane);
+  }
+
+  useEffect(() => {
+    if (view === "editor" && activeModal === "none") setToolSelection({});
+  }, [view, activeModal]);
+
+  const handleSearchHandled = useCallback((selected: boolean) => {
+    setSearchTarget(null);
+    if (!selected) showToast(appTLive("projectSearch.stale"), "warning");
+  }, [showToast, appTLive]);
+
+  async function jumpToSearchResult(target: SearchTarget) {
+    try {
+      if (target.chapterId && target.chapterId !== workspace.activeChapter?.id) {
+        const index = workspace.chapters.findIndex(chapter => chapter.id === target.chapterId);
+        if (index < 0) return handleSearchHandled(false);
+        await flushPendingEdits();
+        const ws = await api.selectChapter(index);
+        applyWorkspace(ws, false);
+        if (ws.activeChapter?.id !== target.chapterId) return handleSearchHandled(false);
+      }
+      setPaneMaximized(false);
+      setEditorMode(target.mode);
+      setSearchTarget(target);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "danger");
+    }
+  }
 
   // Disable native WebKitGTK Inspect Element context menu globally and serve Material 3 menu on native inputs
   useEffect(() => {
@@ -1564,6 +1771,7 @@ export function App() {
   // Global keyboard shortcuts (also suppresses F12 / Ctrl+Shift+I DevTools shortcuts)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector(".search-review")) return;
       if (
         e.key === "F12" ||
         ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "i")
@@ -1578,11 +1786,19 @@ export function App() {
         return;
       }
 
+      if (view === "editor" && activeModal === "none" && e.key === "Escape" && !e.defaultPrevented) {
+        setPaneMaximized(false);
+      }
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
 
       const key = e.key.toLowerCase();
-      if (key === "n") {
+      if ((key === "f" || key === "h") && e.shiftKey && view === "editor" && activeModal === "none") {
+        e.preventDefault();
+        setPane("search");
+        setSidebarCollapsed(false);
+        setSearchFocus({ replace: key === "h" });
+      } else if (key === "n") {
         e.preventDefault();
         void handleNewProject();
       } else if (key === "o") {
@@ -1596,17 +1812,20 @@ export function App() {
         if (workspace.hasProject) setShowPreview((p) => !p);
       } else if (key === ",") {
         e.preventDefault();
-        setView("settings");
+        openSettingsCategory("appearance");
       } else if (key === "1" && workspace.hasProject) {
         e.preventDefault();
+        setPaneMaximized(false);
         setView("editor");
         setEditorMode("rich");
       } else if (key === "2" && workspace.hasProject) {
         e.preventDefault();
+        setPaneMaximized(false);
         setView("editor");
         setEditorMode("html");
       } else if (key === "3" && workspace.hasProject) {
         e.preventDefault();
+        setPaneMaximized(false);
         setView("editor");
         setEditorMode("css");
       }
@@ -1614,20 +1833,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleNewProject, handleOpenProject, handleSaveProject, workspace.hasProject]);
-
-  const activeSidebarDest: WorkspaceDestination =
-    view === "lore"
-      ? "lore"
-      : view === "plugins"
-        ? "plugins"
-        : view === "skills"
-          ? "skills"
-          : view === "marketplace"
-            ? "marketplace"
-            : view === "settings"
-              ? "settings"
-              : "chapters";
+  }, [handleNewProject, handleOpenProject, handleSaveProject, workspace.hasProject, view, activeModal, openSettingsCategory]);
 
   const titlebarBackLabel =
     view === "settings" ||
@@ -1635,10 +1841,11 @@ export function App() {
     view === "skills" ||
     view === "marketplace" ||
     view === "lore" ||
+    view === "snapshots" ||
     (view === "welcome" && workspace.hasProject)
       ? workspace.hasProject
-        ? "Back to Editor"
-        : "Back to Welcome"
+        ? appT("titlebar.backToEditor")
+        : appT("titlebar.backToWelcome")
       : undefined;
 
   const activePluginCount = useMemo(
@@ -1655,6 +1862,7 @@ export function App() {
     themeState.tokens.themeAttribute === "paper-light" ? "paper-light" : themeState.tokens.themeAttribute;
 
   return (
+    <I18nProvider locale={themeState.settings.uiLanguage}>
     <div className={`app-shell${windowFocused ? "" : " is-unfocused"}`}>
       <EdgeResizeHandles />
 
@@ -1662,18 +1870,20 @@ export function App() {
         projectTitle={workspace.metadata?.title}
         chapterTitle={
           view === "welcome"
-            ? "Welcome"
+            ? appT("titlebar.welcome")
             : view === "settings"
-              ? "Settings & Preferences"
+              ? appT("titlebar.settingsPreferences")
               : view === "plugins"
-                ? "Plugins"
+                ? appT("nav.plugins")
                 : view === "skills"
-                  ? "Skills"
+                  ? appT("nav.skills")
                   : view === "marketplace"
-                    ? "Marketplace"
+                    ? appT("nav.marketplace")
                     : view === "lore"
-                      ? "Lore & Notes"
-                      : workspace.activeChapter?.title
+                      ? appT("nav.lore")
+                      : view === "snapshots"
+                        ? appT("nav.snapshots")
+                        : workspace.activeChapter?.title
         }
         hasProject={workspace.hasProject}
         isDirty={Boolean(workspace.metadata?.dirty)}
@@ -1733,13 +1943,17 @@ export function App() {
           setMarketplaceTab("plugins");
           setView("marketplace");
         }}
-        onOpenSettings={() => setView("settings")}
+        onOpenSettings={() => openSettingsCategory("appearance")}
         onOpenHelp={() => setActiveModal("help")}
         onReturnToWelcome={() => void handleReturnToWelcome()}
         accountStatus={accountStatus}
         accountBusy={accountBusy}
         onAccountSignIn={() => void handleAccountSignIn()}
         onAccountSignOut={() => void handleAccountSignOut()}
+        onAccountSignOutAllDevices={() => void handleAccountSignOutAllDevices()}
+        onAccountCheckDeviceSession={() => void handleAccountCheckDeviceSession()}
+        onAccountListDeviceSessions={() => api.accountListDeviceSessions()}
+        onAccountRevokeDeviceSession={(familyId) => api.accountRevokeDeviceSession(familyId)}
         onAccountSyncSkills={() =>
           void handleAccountSyncSkills(accountStatus?.skillSyncMode === "auto")
         }
@@ -1748,6 +1962,19 @@ export function App() {
             showToast(err instanceof Error ? err.message : String(err), "warning");
           });
         }}
+        agentPanelOpen={Boolean(themeState.settings.editorAgentPanelOpen)}
+        onToggleAgentPanel={
+          view === "editor" &&
+          workspace.hasProject &&
+          themeState.settings.allowMcpAccess &&
+          themeState.settings.antigravityEnabled
+            ? () =>
+                void handleUpdateSettings({
+                  ...themeState.settings,
+                  editorAgentPanelOpen: !themeState.settings.editorAgentPanelOpen,
+                })
+            : undefined
+        }
       />
 
       <main className="app-main">
@@ -1761,7 +1988,7 @@ export function App() {
             onOpenProject={() => void handleOpenProject()}
             onOpenRecent={(path) => void handleOpenRecent(path)}
             onImportAo3={handleOpenAo3Import}
-            onOpenSettings={() => setView("settings")}
+            onOpenSettings={() => openSettingsCategory("appearance")}
             onOpenPlugins={() => {
               setPluginsTab("installed");
               setView("plugins");
@@ -1775,15 +2002,25 @@ export function App() {
               setView("marketplace");
             }}
             onOpenHelp={() => setActiveModal("help")}
+            uiLanguage={themeState.settings.uiLanguage ?? "en"}
+            onChangeLanguage={(lang) =>
+              void handleUpdateSettings({
+                ...themeState.settings,
+                uiLanguage: lang,
+              })
+            }
           />
         )}
 
-        {view === "editor" && workspace.hasProject && (
-          <div className="workspace-layout" style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden" }}>
+        {(view === "editor" || view === "snapshots") && workspace.hasProject && (
+          <div className="workspace-layout" style={{ display: view === "editor" ? "flex" : "none", flex: 1, minHeight: 0, overflow: "hidden" }}>
             <WorkspaceSidebar
               collapsed={sidebarCollapsed}
-              onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
-              activeDestination={activeSidebarDest}
+              maximized={paneMaximized}
+              onExpand={() => expandWorkspaceTool()}
+              onOpenPlugins={() => { setPluginsTab("installed"); setView("plugins"); }}
+              onToggleCollapse={() => { setPaneMaximized(false); setSidebarCollapsed(true); }}
+              activeDestination={pane}
               onSelectDestination={handleSidebarDestination}
               chapters={workspace.chapters}
               activeChapterIndex={workspace.activeChapterIndex}
@@ -1799,17 +2036,34 @@ export function App() {
                 setPluginsTab("samples");
                 setView("plugins");
               }}
-              onSelectChapter={(idx) => void handleSelectChapter(idx)}
-              onAddChapter={() => void handleAddChapter()}
+              onSelectChapter={(idx) => { setPaneMaximized(false); void handleSelectChapter(idx); }}
+              onAddChapter={() => { setPaneMaximized(false); void handleAddChapter(); }}
               onRenameChapter={(idx, title) => void handleRenameChapter(idx, title)}
               onDeleteChapter={(idx) => void handleDeleteChapter(idx)}
               onDuplicateChapter={(idx) => void handleDuplicateChapter(idx)}
               onReorderChapter={(from, to) => void handleReorderChapter(from, to)}
-            />
+            >
+              <ProjectSearch key={workspace.metadata?.createdDate} workspace={workspace}
+                visible={!sidebarCollapsed && view === "editor" && pane === "search"}
+                onJump={jumpToSearchResult} focusRequest={searchFocus}
+                onApply={async payload => {
+                  await flushPendingEdits();
+                  applyWorkspace(await api.applySearchEdits(payload), false);
+                }} />
+              {!sidebarCollapsed && view === "editor" && pane !== "search" && pane !== "chapters" && (
+                <WorkspaceTools key={pane} tool={pane} plugins={plugins} snapshotCount={snapshotCount}
+                  liveSkills={themeState.settings.flagSkillsMarketplaceLive}
+                  catalog={marketplaceTab} onCatalog={setMarketplaceTab} onOpen={expandWorkspaceTool}
+                  onLaunch={plugin => void handleOpenPluginSession(plugin)}
+                  onBrowseSamples={() => { setPluginsTab("samples"); setView("plugins"); }} />
+              )}
+            </WorkspaceSidebar>
 
             <EditorWorkspace
+              searchTarget={searchTarget}
+              onSearchHandled={handleSearchHandled}
               chapterId={workspace.activeChapter?.id ?? "empty-chapter"}
-              chapterTitle={workspace.activeChapter?.title ?? "Untitled Chapter"}
+              chapterTitle={workspace.activeChapter?.title ?? appT("common.untitledChapter")}
               chapterHtml={activeHtml}
               workSkinCss={activeCss}
               activeMode={editorMode}
@@ -1846,12 +2100,13 @@ export function App() {
               onFormatHtml={() => {
                 void api.formatHtml(activeHtml).then((formatted) => {
                   handleChapterHtmlChange(formatted);
-                  showToast("Formatted chapter HTML", "success");
+                  showToast(appTLive("toast.formattedHtml"), "success");
                 });
               }}
               onRunPluginAction={(pid, fn, sel) =>
                 void handleRunPluginAction(pid, fn, sel)
               }
+              selectionBridgeRef={pluginSelectionBridgeRef}
               onLaunchPluginSession={(plugin) => void handleOpenPluginSession(plugin)}
               onTogglePinPlugin={(pid) => void handleTogglePinPlugin(pid)}
               onOpenPluginsManager={() => {
@@ -1859,6 +2114,43 @@ export function App() {
                 setView("plugins");
               }}
             />
+
+            {themeState.settings.allowMcpAccess && themeState.settings.antigravityEnabled && (
+              <AgentChatDrawer
+                open={Boolean(themeState.settings.editorAgentPanelOpen)}
+                projectKey={
+                  workspace.metadata?.filePath ||
+                  workspace.metadata?.createdDate ||
+                  workspace.metadata?.title ||
+                  "default-project"
+                }
+                chapterTitle={workspace.activeChapter?.title ?? appT("common.untitledChapter")}
+                getChapterContext={() => activeHtml}
+                themeState={themeState}
+                onClose={() =>
+                  void handleUpdateSettings({
+                    ...themeState.settings,
+                    editorAgentPanelOpen: false,
+                  })
+                }
+                onOpenSettings={() => openSettingsCategory("mcp")}
+                onInsertText={(text) => {
+                  const replaced = pluginSelectionBridgeRef.current?.replaceSelection(text);
+                  if (!replaced && workspace.activeChapter) {
+                    const escaped = text
+                      .replace(/&/g, "&amp;")
+                      .replace(/</g, "&lt;")
+                      .replace(/>/g, "&gt;");
+                    const blocks = escaped
+                      .split(/\n{2,}/)
+                      .map((p) => `<p>${p.replace(/\n/g, "<br />")}</p>`)
+                      .join("\n");
+                    handleChapterHtmlChange(`${activeHtml}\n${blocks}`);
+                  }
+                  showToast(appTLive("agentDrawer.insertedToast"), "success");
+                }}
+              />
+            )}
           </div>
         )}
 
@@ -1868,6 +2160,7 @@ export function App() {
             mcpStatus={mcpStatus}
             hasActiveProject={workspace.hasProject}
             initialCategory={settingsCategory}
+            categoryNavNonce={settingsNavNonce}
             showHeaderBack={false}
             onBackToEditor={() => setView(workspace.hasProject ? "editor" : "welcome")}
             onSetTheme={(theme) => {
@@ -1890,19 +2183,25 @@ export function App() {
               });
             }}
             onUpdateSettings={(next) => void handleUpdateSettings(next)}
+            onThemeStateChange={(next) => {
+              const pref = derivePreferenceFromTheme(next);
+              setThemeState(next);
+              setThemePref(pref);
+              applyDocumentTheme(next, pref);
+            }}
             onResetDefaults={() => {
               void api.resetAppSettings().then((next) => {
                 setThemeState(next);
                 setThemePref("reversi");
                 applyDocumentTheme(next, "reversi");
-                showToast("Settings reset to defaults", "info");
+                showToast(appTLive("toast.settingsReset"), "info");
               });
             }}
             onRescanWallpaper={() => {
               void api.rescanWallpaperColor().then((next) => {
                 setThemeState(next);
                 applyDocumentTheme(next, themePref);
-                showToast(`Extracted palette: ${next.wallpaperName}`, "success");
+                showToast(appTLive("toast.extractedPalette", { name: next.wallpaperName }), "success");
               });
             }}
             onToggleMcp={(enabled) => void handleToggleMcp(enabled)}
@@ -1928,6 +2227,7 @@ export function App() {
 
         {view === "plugins" && (
           <PluginsScreen
+            initialSearch={toolSelection.search}
             initialTab={pluginsTab}
             showHeaderBack={false}
             pinnedPluginIds={themeState.settings.pinnedPluginIds ?? []}
@@ -1950,6 +2250,7 @@ export function App() {
 
         {view === "skills" && (
           <SkillsScreen
+            initialSearch={toolSelection.search}
             initialTab={skillsTab}
             settings={themeState.settings}
             showHeaderBack={false}
@@ -1964,6 +2265,7 @@ export function App() {
 
         {view === "marketplace" && (
           <MarketplaceScreen
+            initialSearch={toolSelection.search}
             initialTab={marketplaceTab}
             settings={themeState.settings}
             showHeaderBack={false}
@@ -1976,17 +2278,48 @@ export function App() {
               setSkillsTab(tab);
               setView("skills");
             }}
-            onOpenSettingsFlags={() => {
-              setSettingsCategory("flags");
-              setView("settings");
-            }}
+            onOpenSettingsFlags={() => openSettingsCategory("flags")}
             onNotify={(msg, tone) => showToast(msg, tone ?? "info")}
             accountStatus={accountStatus}
           />
         )}
 
+        <SnapshotsModal
+          initialHash={toolSelection.hash}
+          open={view === "snapshots" || activeModal === "snapshots"}
+          fullScreen={view === "snapshots"}
+          onToggleFullScreen={() => {
+            setActiveModal(view === "snapshots" ? "snapshots" : "none");
+            setView(view === "snapshots" ? "editor" : "snapshots");
+          }}
+          onClose={() => {
+            if (view === "snapshots") setView("editor");
+            else setActiveModal("none");
+          }}
+          hasProject={workspace.hasProject}
+          autoSnapshotEnabled={themeState.settings.flagAutoSnapshotAutomation}
+          onOpenFlags={() => {
+            setActiveModal("none");
+            openSettingsCategory("flags");
+          }}
+          onFlush={flushPendingEdits}
+          onRestored={(ws) => {
+            applyWorkspace(ws, true);
+            setActiveModal("none");
+            showToast(appTLive("snapshots.restored"), "success");
+          }}
+          onSnapshotCreated={() => {
+            setSaveStatus("dirty");
+            setWorkspace((prev) => prev.metadata
+              ? { ...prev, metadata: { ...prev.metadata, dirty: true } }
+              : prev);
+            setSnapshotCount((c) => c + 1);
+          }}
+        />
+
         {view === "lore" && (
           <LoreScreen
+            initialTab={toolSelection.lore}
             hasProject={workspace.hasProject}
             projectTitle={workspace.metadata?.title}
             showHeaderBack={false}
@@ -2011,7 +2344,7 @@ export function App() {
         onToggleMcpServer={(enabled) => void handleToggleMcp(enabled)}
         onRevokeMcpGrant={(grantId) => void handleRevokeMcpGrant(grantId)}
         onReviewPendingApproval={(requestId) => setReviewingApprovalId(requestId)}
-        onOpenMcpSettings={() => setView("settings")}
+        onOpenMcpSettings={() => openSettingsCategory("mcp")}
         onOpenPlugins={() => {
           setPluginsTab("installed");
           setView("plugins");
@@ -2023,14 +2356,21 @@ export function App() {
         open={activeModal === "new-project-wizard"}
         onClose={() => setActiveModal("none")}
         autocompleteEnabled={themeState.settings.wranglingAutocompleteEnabled}
-        onCreate={async ({ metadata, firstChapterTitle }) => {
+        useEffExtension={themeState.settings.flagEffFormatPreview}
+        onCreate={async ({ metadata, firstChapterTitle, savePath }) => {
           await api.createNewProject();
           let ws = await api.updateProjectMetadata(metadata);
           if (firstChapterTitle && firstChapterTitle !== "Chapter 1") {
             ws = await api.renameChapter(0, firstChapterTitle);
           }
-          applyWorkspace(ws, true);
-          showToast(`Created ${metadata.title || "new project"}`, "success");
+          if (savePath) {
+            ws = await api.saveProject(savePath);
+            applyWorkspace(ws, true);
+            showToast(appTLive("toast.createdAndSaved", { title: metadata.title || "new project" }), "success");
+          } else {
+            applyWorkspace(ws, true);
+            showToast(appTLive("toast.createdProject", { title: metadata.title || "new project" }), "success");
+          }
         }}
       />
 
@@ -2039,27 +2379,19 @@ export function App() {
         onClose={() => setActiveModal("none")}
         metadata={workspace.metadata}
         autocompleteEnabled={themeState.settings.wranglingAutocompleteEnabled}
+        allowAo3UrlEdit={themeState.settings.flagAo3DirectUpload}
         onSave={async (updated: Partial<ProjectMetadataDto>) => {
           const ws = await api.updateProjectMetadata(updated);
           applyWorkspace(ws, false);
-          showToast("Updated project metadata", "success");
+          showToast(appTLive("toast.updatedMetadata"), "success");
         }}
       />
 
-      <SnapshotsModal
-        open={activeModal === "snapshots"}
+      <Ao3DirectUploadModal
+        open={activeModal === "ao3-upload"}
         onClose={() => setActiveModal("none")}
-        hasProject={workspace.hasProject}
-        autoSnapshotEnabled={themeState.settings.flagAutoSnapshotAutomation}
-        onOpenFlags={() => {
-          setActiveModal("none");
-          setSettingsCategory("flags");
-          setView("settings");
-        }}
-        onSnapshotCreated={() => {
-          setSnapshotCount((c) => c + 1);
-          showToast("Saved revision snapshot", "success");
-        }}
+        activeChapterIndex={workspace.activeChapterIndex}
+        onOpenSettings={() => openSettingsCategory("ao3-upload")}
       />
 
       <TaskManagerModal
@@ -2074,7 +2406,7 @@ export function App() {
         onInsertHtml={(imgTag) => {
           if (!workspace.activeChapter) return;
           handleChapterHtmlChange(`${activeHtml}\n<p>${imgTag}</p>`);
-          showToast("Inserted image embed into chapter", "success");
+          showToast(appTLive("toast.insertedImage"), "success");
         }}
       />
 
@@ -2087,11 +2419,11 @@ export function App() {
         onDiscardCurrentProject={handleDiscardCurrentProject}
         onApplyWorkSkinCss={(css) => {
           handleWorkSkinCssChange(css);
-          showToast("Applied Work Skin CSS to active project", "success");
+          showToast(appTLive("toast.appliedWorkSkin"), "success");
         }}
         onImported={(ws) => {
           applyWorkspace(ws, true);
-          showToast(`Imported "${ws.metadata?.title ?? "AO3 Work"}"`, "success");
+          showToast(appTLive("toast.imported", { title: ws.metadata?.title ?? "AO3 Work" }), "success");
         }}
       />
 
@@ -2111,13 +2443,21 @@ export function App() {
         onMoveSession={handleMovePluginSession}
         onResizeSession={handleResizePluginSession}
         onUpdateSessionWindow={handleUpdatePluginSessionWindow}
+        getSelectedText={() =>
+          pluginSelectionBridgeRef.current?.getSelectedText() ?? ""
+        }
             onExecutionResult={(res) => {
+              if (res.pendingSelectionReplacement) {
+                pluginSelectionBridgeRef.current?.replaceSelection(
+                  res.pendingSelectionReplacement,
+                );
+              }
               if (res.overlaysUpdated || res.diagnosticsUpdated) {
                 void refreshPluginEditorState();
               }
               if (res.browserSessionOpened) {
                 showToast(
-                  `Opened plugin browser session (${res.browserSessionOpened})`,
+                  appTLive("toast.pluginBrowserOpened", { id: res.browserSessionOpened }),
                   "info",
                 );
               }
@@ -2162,7 +2502,7 @@ export function App() {
 
       <UnsavedChangesModal
         open={pendingUnsavedAction !== null}
-        projectTitle={workspace.metadata?.title ?? "Untitled Work"}
+        projectTitle={workspace.metadata?.title ?? appT("common.untitledWork")}
         isNeverSaved={isNeverSavedProject}
         actionKind={pendingUnsavedAction?.kind ?? null}
         saving={unsavedActionBusy}
@@ -2186,7 +2526,7 @@ export function App() {
             .installStagedCommunitySkills(id, slugs, overwrite)
             .then((res) => {
               if (res.installedSlugs.length > 0) {
-                showToast(`Re-downloaded ${res.installedSlugs.join(", ")}.`, "success");
+                showToast(appTLive("toast.redownloadedSkills", { slugs: res.installedSlugs.join(", ") }), "success");
                 setSyncedSkillReview(null);
                 void api.accountRefreshSync().then(setAccountStatus).catch(() => {});
               } else if (res.skippedMessages.length > 0) {
@@ -2208,7 +2548,7 @@ export function App() {
         y={inputContextMenu.y}
         onClose={() => setInputContextMenu((prev) => ({ ...prev, open: false }))}
         restoreFocusTo={inputContextMenu.target}
-        ariaLabel="Text field actions"
+        ariaLabel={appT("ui.textFieldActions")}
         items={((): ContextMenuItem[] => {
           const el = inputContextMenu.target;
           if (!el) return [];
@@ -2229,7 +2569,7 @@ export function App() {
           return [
             {
               id: "input-cut",
-              label: "Cut",
+              label: appT("ui.cut"),
               icon: "content_cut",
               shortcut: "Ctrl+X",
               disabled: !hasSelection || isReadOnly,
@@ -2240,7 +2580,7 @@ export function App() {
             },
             {
               id: "input-copy",
-              label: "Copy",
+              label: appT("ui.copy"),
               icon: "content_copy",
               shortcut: "Ctrl+C",
               disabled: !hasSelection,
@@ -2250,7 +2590,7 @@ export function App() {
             },
             {
               id: "input-paste",
-              label: "Paste",
+              label: appT("ui.paste"),
               icon: "content_paste",
               shortcut: "Ctrl+V",
               disabled: isReadOnly,
@@ -2262,7 +2602,7 @@ export function App() {
             },
             {
               id: "input-delete",
-              label: "Delete",
+              label: appT("ui.delete"),
               icon: "backspace",
               disabled: !hasSelection || isReadOnly,
               onSelect: () => replaceInputRange(""),
@@ -2270,7 +2610,7 @@ export function App() {
             { type: "divider", id: "input-ctx-div-1" },
             {
               id: "input-select-all",
-              label: "Select All",
+              label: appT("ui.selectAll"),
               icon: "select_all",
               shortcut: "Ctrl+A",
               onSelect: () => {
@@ -2282,12 +2622,12 @@ export function App() {
             {
               type: "submenu",
               id: "input-menu-style",
-              label: "Menu Style",
+              label: appT("ui.menuStyle"),
               icon: "palette",
               children: [
                 {
                   id: "input-style-expressive",
-                  label: "Material 3 Expressive",
+                  label: appT("ui.menuStyleExpressive"),
                   icon: "auto_awesome_mosaic",
                   checked: activeMenuStyle === "material-expressive",
                   onSelect: () =>
@@ -2298,7 +2638,7 @@ export function App() {
                 },
                 {
                   id: "input-style-compact",
-                  label: "Material 3 Compact",
+                  label: appT("ui.menuStyleCompact"),
                   icon: "density_small",
                   checked: activeMenuStyle === "material-compact",
                   onSelect: () =>
@@ -2309,7 +2649,7 @@ export function App() {
                 },
                 {
                   id: "input-style-tonal",
-                  label: "Material 3 Tonal",
+                  label: appT("ui.menuStyleTonal"),
                   icon: "contrast",
                   checked: activeMenuStyle === "material-tonal",
                   onSelect: () =>
@@ -2324,5 +2664,6 @@ export function App() {
         })()}
       />
     </div>
+    </I18nProvider>
   );
 }

@@ -57,6 +57,12 @@ textarea:disabled,
   outline-offset: 2px;
 }
 
+/* Unified text selection highlight (9.74:1 Paper Light, 11.49:1 Reversi Dark) */
+::selection {
+  background-color: var(--color-accent-tonal-bg);
+  color: var(--color-accent-on-tonal);
+}
+
 /* Material Symbols Rounded baseline */
 .material-symbols-rounded {
   font-family: "Material Symbols Rounded";

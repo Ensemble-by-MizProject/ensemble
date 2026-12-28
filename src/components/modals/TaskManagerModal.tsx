@@ -1,253 +1,218 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "../../i18n";
 import { api } from "../../lib/tauri";
 import type { TaskManagerTelemetryDto } from "../../types/ipc";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
-import { M3ProgressBar } from "../ui/M3ProgressBar";
 import { ModalDialog } from "../ui/ModalDialog";
 import { EmptyStateCard, ErrorStateCard, LoadingStateCard } from "../ui/StateCards";
 import { SwitchControl } from "../ui/SwitchControl";
+import { formatBytes, formatCpuTime, processMetrics } from "./taskMetrics";
 
 export interface TaskManagerModalProps {
   open: boolean;
   onClose: () => void;
 }
 
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-  const scaled = bytes / Math.pow(1024, idx);
-  return `${scaled >= 10 || idx === 0 ? scaled.toFixed(0) : scaled.toFixed(1)} ${units[idx]}`;
-}
+type Snapshot = Omit<TaskManagerTelemetryDto, "processes"> & ReturnType<typeof processMetrics> & { updated: Date };
 
 export function TaskManagerModal({ open, onClose }: TaskManagerModalProps) {
-  const [telemetry, setTelemetry] = useState<TaskManagerTelemetryDto | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(true);
+  if (!open) return null;
+  return <TaskMonitor onClose={onClose} autoRefresh={autoRefresh} setAutoRefresh={setAutoRefresh} />;
+}
 
-  const fetchTelemetry = useCallback(async () => {
+function TaskMonitor({ onClose, autoRefresh, setAutoRefresh }: {
+  onClose: () => void;
+  autoRefresh: boolean;
+  setAutoRefresh: (enabled: boolean) => void;
+}) {
+  const { t, locale } = useI18n();
+  const [snapshot, setSnapshot] = useState<Snapshot | null>();
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const inFlight = useRef(false);
+  const preview = snapshot === null;
+
+  const refresh = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setLoading(true);
     try {
       const next = await api.getTaskManagerTelemetry();
-      setTelemetry(next);
-      setError("");
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : String(err || "Could not read system and process telemetry."),
-      );
+      const updated = new Date();
+      setSnapshot((last) => next && { ...next, ...processMetrics(next, last ?? undefined), updated });
+      setFailed(false);
+    } catch {
+      setFailed(true);
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   }, []);
 
+  useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
-    if (!open) return;
-    void fetchTelemetry();
-  }, [open, fetchTelemetry]);
-
-  useEffect(() => {
-    if (!open || !autoRefresh) return;
+    if (!autoRefresh || preview || failed) return;
     const timer = window.setInterval(() => {
-      void fetchTelemetry();
+      if (!document.hidden) void refresh();
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [open, autoRefresh, fetchTelemetry]);
-
-  const systemRamPercent =
-    telemetry && telemetry.totalMemoryBytes > 0
-      ? Math.min(100, Math.round((telemetry.usedMemoryBytes / telemetry.totalMemoryBytes) * 100))
-      : 0;
+  }, [autoRefresh, refresh, preview, failed]);
 
   return (
     <ModalDialog
-      open={open}
+      open
       onClose={onClose}
-      title="Task Manager & Telemetry"
-      subtitle="Live host CPU/memory telemetry, chapter offloading stats, and Ensemble processes"
+      title={t("tasks.modalTitle")}
+      subtitle={t("tasks.modalSubtitle")}
       icon="monitoring"
       size="lg"
+      className="task-monitor"
       headerActions={
-        <Button
-          variant="outlined"
-          size="sm"
-          icon="refresh"
-          onClick={() => void fetchTelemetry()}
-          disabled={loading}
-        >
-          Refresh
+        <Button variant="outlined" size="sm" icon="refresh" onClick={refresh} disabled={loading}>
+          {t("common.refresh")}
         </Button>
       }
       footer={
         <div className="task-mgr-footer">
-          <SwitchControl
-            label="Auto-refresh (2s)"
-            checked={autoRefresh}
-            onChange={setAutoRefresh}
-            className="task-mgr-footer__switch"
-          />
-          <Button variant="outlined" onClick={onClose}>
-            Close
-          </Button>
+          <SwitchControl label={t("tasks.autoRefresh")} checked={autoRefresh}
+            onChange={setAutoRefresh} disabled={preview} className="task-mgr-footer__switch" />
+          {snapshot && (
+            <span className="task-mgr-note">
+              {t("tasks.updated", { time: snapshot.updated.toLocaleTimeString(locale) })}
+            </span>
+          )}
+          <Button variant="outlined" onClick={onClose}>{t("common.close")}</Button>
         </div>
       }
     >
-      {loading && !telemetry ? (
-        <LoadingStateCard
-          title="Collecting system telemetry..."
-          detail="Reading host CPU, memory, and active project footprint."
-        />
-      ) : error && !telemetry ? (
-        <ErrorStateCard
-          title="Could not read telemetry"
-          cause={error}
-          onRetry={() => void fetchTelemetry()}
-        />
-      ) : telemetry ? (
+      {snapshot ? (
         <div className="task-mgr">
-          {error && (
-            <div className="modal-alert is-error" role="alert">
-              <Icon name="error" size={18} />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <section className="task-mgr-section" aria-label="System and runtime overview">
-            <h3 className="task-mgr-section__title">Host System & Runtime</h3>
-            <div className="telemetry-stat-grid">
-              <div className="telemetry-stat-card">
-                <span className="telemetry-stat-card__label">Operating System</span>
-                <strong className="telemetry-stat-card__value">{telemetry.osName}</strong>
-                <span className="telemetry-stat-card__hint">Ensemble v{telemetry.appVersion}</span>
-              </div>
-              <div className="telemetry-stat-card">
-                <span className="telemetry-stat-card__label">Logical CPUs</span>
-                <strong className="telemetry-stat-card__value">{telemetry.cpuCount} cores</strong>
-                <span className="telemetry-stat-card__hint">Host thread capacity</span>
-              </div>
-              <div className="telemetry-stat-card">
-                <span className="telemetry-stat-card__label">Ensemble Footprint</span>
-                <strong className="telemetry-stat-card__value">
-                  {formatBytes(telemetry.processMemoryBytes)}
-                </strong>
-                <span className="telemetry-stat-card__hint">
-                  {telemetry.processes.length} active{" "}
-                  {telemetry.processes.length === 1 ? "process" : "processes"}
-                </span>
-              </div>
-              <div className="telemetry-stat-card">
-                <span className="telemetry-stat-card__label">System RAM Used</span>
-                <strong className="telemetry-stat-card__value">
-                  {formatBytes(telemetry.usedMemoryBytes)} / {formatBytes(telemetry.totalMemoryBytes)}
-                </strong>
-                <div className="telemetry-stat-card__progress">
-                  <M3ProgressBar
-                    variant="linear"
-                    styleMode="flat"
-                    value={systemRamPercent}
-                    label="Host memory usage"
-                    showPercentage
-                  />
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="task-mgr-section" aria-label="Project memory breakdown">
-            <h3 className="task-mgr-section__title">Active Project Memory Breakdown</h3>
-            <div className="telemetry-kv-grid">
-              <div className="telemetry-kv">
-                <span className="telemetry-kv__label">Loaded Chapters</span>
-                <span className="telemetry-kv__value">{telemetry.loadedChapters}</span>
-              </div>
-              <div className="telemetry-kv">
-                <span className="telemetry-kv__label">Offloaded Chapters</span>
-                <span className="telemetry-kv__value">{telemetry.offloadedChapters}</span>
-              </div>
-              <div className="telemetry-kv">
-                <span className="telemetry-kv__label">Autosaved Dirty Chapters</span>
-                <span className="telemetry-kv__value">{telemetry.autosavedDirtyChapters}</span>
-              </div>
-              <div className="telemetry-kv">
-                <span className="telemetry-kv__label">Active Chapter RAM</span>
-                <span className="telemetry-kv__value">
-                  {formatBytes(telemetry.activeChapterRamBytes)}
-                </span>
-              </div>
-              <div className="telemetry-kv">
-                <span className="telemetry-kv__label">Offloaded Disk Cache</span>
-                <span className="telemetry-kv__value">
-                  {formatBytes(telemetry.offloadedDiskBytes)}
-                </span>
-              </div>
-              <div className="telemetry-kv">
-                <span className="telemetry-kv__label">Work Skin CSS</span>
-                <span className="telemetry-kv__value">
-                  {formatBytes(telemetry.workSkinCssBytes)}
-                </span>
-              </div>
-              <div className="telemetry-kv">
-                <span className="telemetry-kv__label">Metadata & Snapshots</span>
-                <span className="telemetry-kv__value">
-                  {formatBytes(telemetry.metadataAndSnapshotsBytes)}
-                </span>
-              </div>
-              <div className="telemetry-kv">
-                <span className="telemetry-kv__label">Lore & Agentic Data</span>
-                <span className="telemetry-kv__value">
-                  {formatBytes(telemetry.loreAndAgenticBytes)}
-                </span>
-              </div>
-            </div>
-          </section>
-
-          <section className="task-mgr-section" aria-label="Process table">
-            <h3 className="task-mgr-section__title">Processes</h3>
-            {telemetry.processes.length === 0 ? (
-              <EmptyStateCard
-                icon="memory"
-                title="No process entries reported"
-                description="The OS telemetry sampler did not return active child processes."
-                compact
-              />
-            ) : (
-              <div className="telemetry-table-wrap">
-                <table className="telemetry-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">PID</th>
-                      <th scope="col">Process</th>
-                      <th scope="col">Status</th>
-                      <th scope="col" className="is-numeric">
-                        CPU %
-                      </th>
-                      <th scope="col" className="is-numeric">
-                        Memory
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {telemetry.processes.map((proc) => (
-                      <tr key={proc.pid}>
-                        <td className="is-mono">{proc.pid}</td>
-                        <td>{proc.name}</td>
-                        <td>
-                          <span className="status-pill">{proc.status}</span>
-                        </td>
-                        <td className="is-numeric is-mono">{proc.cpuPercent.toFixed(1)}%</td>
-                        <td className="is-numeric is-mono">{formatBytes(proc.memoryBytes)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+          {failed && <div className="modal-alert is-error" role="alert">{t("tasks.stale")}</div>}
+          <Activity snapshot={snapshot} />
         </div>
-      ) : null}
+      ) : failed ? (
+        <ErrorStateCard title={t("tasks.errTitle")} cause={t("tasks.errRead")} onRetry={refresh} />
+      ) : preview ? (
+        <EmptyStateCard icon="monitoring" title={t("tasks.desktopTitle")} description={t("tasks.desktopDesc")} />
+      ) : (
+        <LoadingStateCard title={t("tasks.loadingTitle")} detail={t("tasks.loadingDetail")} />
+      )}
     </ModalDialog>
+  );
+}
+
+function Activity({ snapshot }: { snapshot: Snapshot }) {
+  const { t } = useI18n();
+  const { processes, cpuPercent, residentBytes, plugins, project } = snapshot;
+  const enabled = plugins?.filter((p) => p.enabled && !p.quarantined).length;
+  const cpu = (value: number | null) => value === null ? "–" : value.toFixed(1) + "%";
+
+  return (
+    <>
+      <dl className="task-mgr-stats">
+        <div><dt>{t("tasks.cpu")}</dt><dd>{cpu(cpuPercent)}</dd></div>
+        <div><dt>{t("tasks.resident")}</dt><dd>{processes.length ? formatBytes(residentBytes) : "–"}</dd></div>
+        <div><dt>{t("tasks.processes")}</dt><dd>{processes.length}</dd></div>
+        <div><dt>{t("tasks.enabledCount")}</dt><dd>{enabled ?? "–"}</dd></div>
+      </dl>
+      <section className="task-mgr-section" aria-labelledby="tasks-processes">
+        <h3 id="tasks-processes"><Icon name="memory" size={18} />{t("tasks.builtin")}</h3>
+        {processes.length ? (
+          <>
+            <div className="telemetry-table-wrap">
+              <table className="telemetry-table" aria-labelledby="tasks-processes">
+                <thead><tr>
+                  <th scope="col">{t("tasks.process")}</th>
+                  <th scope="col">{t("tasks.pid")}</th>
+                  <th scope="col">{t("tasks.cpuTime")}</th>
+                  <th scope="col">{t("tasks.cpu")}</th>
+                  <th scope="col">{t("tasks.resident")}</th>
+                </tr></thead>
+                <tbody>
+                  {processes.map((row) => (
+                    <tr key={row.pid + "-" + row.startId}>
+                      <th scope="row">{row.name}
+                        {row.pid === snapshot.mainPid && <small>{t("tasks.main")}</small>}
+                      </th>
+                      <td>{row.pid}</td>
+                      <td>{formatCpuTime(row.cpuTimeMs)}</td>
+                      <td>{cpu(row.cpuPercent)}</td>
+                      <td>{formatBytes(row.residentBytes)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="task-mgr-note">{t("tasks.cpuHint")} {t("tasks.memoryHint")}</p>
+          </>
+        ) : <p className="task-mgr-note">{t("tasks.emptyProcesses")}</p>}
+        <ul className="task-mgr-services">
+          <li>{snapshot.mcpRunning ? t("tasks.mcpClients", { count: snapshot.mcpClients }) : t("tasks.mcpOff")}</li>
+          <li>{snapshot.ao3BrowserOpen ? t("tasks.ao3Open") : t("tasks.ao3Closed")}</li>
+        </ul>
+      </section>
+
+      <section className="task-mgr-section" aria-labelledby="tasks-plugins">
+        <h3 id="tasks-plugins"><Icon name="extension" size={18} />{t("tasks.plugins")}</h3>
+        {plugins?.length ? (
+          <>
+            <div className="telemetry-table-wrap">
+              <table className="telemetry-table" aria-labelledby="tasks-plugins">
+                <thead><tr>
+                  <th scope="col">{t("tasks.plugin")}</th>
+                  <th scope="col">{t("tasks.state")}</th>
+                  <th scope="col">{t("tasks.runs")}</th>
+                  <th scope="col">{t("tasks.duration")}</th>
+                  <th scope="col">{t("tasks.peak")}</th>
+                </tr></thead>
+                <tbody>
+                  {plugins.map((plugin) => (
+                    <tr key={plugin.id}>
+                      <th scope="row">{plugin.name || plugin.id}</th>
+                      <td className="task-mgr-state">
+                        {plugin.quarantined ? t("tasks.quarantined") : plugin.enabled ? t("tasks.enabled") : t("tasks.disabled")}
+                        {plugin.hasError && !plugin.quarantined && <small>{t("tasks.error")}</small>}
+                      </td>
+                      <td>{plugin.successfulRuns}</td>
+                      <td>{!plugin.successfulRuns ? "–" : plugin.lastExecMs ? plugin.lastExecMs + " ms" : "<1 ms"}</td>
+                      <td>{plugin.successfulRuns ? formatBytes(plugin.peakMemoryBytes) : "–"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="task-mgr-note">{t("tasks.pluginHint")}</p>
+          </>
+        ) : <p className="task-mgr-note">{t(plugins ? "tasks.noPlugins" : "tasks.pluginsBusy")}</p>}
+        {(snapshot.pluginWindows > 0 || snapshot.pluginBrowsers > 0) && (
+          <ul className="task-mgr-services">
+            <li>{t("tasks.windows", { count: snapshot.pluginWindows })}</li>
+            <li>{t("tasks.browsers", { count: snapshot.pluginBrowsers })}</li>
+          </ul>
+        )}
+      </section>
+      {project && (
+        <details className="task-mgr-project">
+          <summary>{t("tasks.project")}</summary>
+          <dl>
+            <div><dt>{t("tasks.loaded")}</dt><dd>{project.loadedChapters}</dd></div>
+            <div><dt>{t("tasks.offloaded")}</dt><dd>{project.offloadedChapters}</dd></div>
+            <div><dt>{t("tasks.dirty")}</dt><dd>{project.dirtyChapters}</dd></div>
+            <div><dt>{t("tasks.buffers")}</dt><dd>{formatBytes(project.chapterBufferBytes)}</dd></div>
+            <div><dt>{t("tasks.disk")}</dt><dd>{formatBytes(project.offloadedDiskBytes)}</dd></div>
+            <div><dt>{t("tasks.workSkinCss")}</dt><dd>{formatBytes(project.workSkinCssBytes)}</dd></div>
+            <div><dt>{t("tasks.metaSnapshots")}</dt><dd>{formatBytes(project.metadataAndSnapshotsBytes)}</dd></div>
+            <div><dt>{t("tasks.lore")}</dt><dd>{formatBytes(project.loreAndAgenticBytes)}</dd></div>
+          </dl>
+        </details>
+      )}
+      {snapshot.totalMemoryBytes > 0 && (
+        <p className="task-mgr-note">{t("tasks.systemRam", {
+          used: formatBytes(snapshot.usedMemoryBytes), total: formatBytes(snapshot.totalMemoryBytes),
+        })}</p>
+      )}
+    </>
   );
 }

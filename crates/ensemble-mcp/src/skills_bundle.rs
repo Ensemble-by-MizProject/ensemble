@@ -39,6 +39,10 @@ pub struct InstalledSkillInfo {
     pub markdown_preview: String,
     #[serde(default)]
     pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subcategory: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -72,6 +76,10 @@ pub struct ResolvedSkillContent {
     pub markdown: String,
     #[serde(default)]
     pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subcategory: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -93,6 +101,8 @@ pub struct ParsedSkillMetadata {
     pub title: String,
     pub description: String,
     pub version: Option<String>,
+    pub category: Option<String>,
+    pub subcategory: Option<String>,
     pub tags: Vec<String>,
     pub fandom: Option<String>,
 }
@@ -268,7 +278,16 @@ pub const BUNDLED_SKILLS: &[BundledSkill] = &[
         markdown: include_str!(
             "../../../resources/agent-kit/skills/ensemble-reader-evaluation/SKILL.md"
         ),
-    }
+    },
+    BundledSkill {
+        slug: "ensemble-crossover-guide",
+        uri: "ensemble://guide/crossover-guide",
+        title: "Crossover Topology, Power-System Integration & Cast Friction Guide",
+        description: "Framework for multi-fandom crossovers: integration topology, power-system interaction rulings, cast friction, voice contrast, information asymmetry, offline author collaboration, and AO3 crossover hygiene.",
+        markdown: include_str!(
+            "../../../resources/agent-kit/skills/ensemble-crossover-guide/SKILL.md"
+        ),
+    },
 ];
 
 pub fn find_skill_by_uri(uri: &str) -> Option<&'static BundledSkill> {
@@ -349,6 +368,8 @@ pub fn parse_skill_metadata(raw: &str, fallback_slug: &str) -> ParsedSkillMetada
     let mut title = String::new();
     let mut description = String::new();
     let mut version: Option<String> = None;
+    let mut category: Option<String> = None;
+    let mut subcategory: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut fandom: Option<String> = None;
     let trimmed = raw.trim_start();
@@ -391,6 +412,16 @@ pub fn parse_skill_metadata(raw: &str, fallback_slug: &str) -> ParsedSkillMetada
                 let v = val.trim().trim_matches('"').trim_matches('\'');
                 if !v.is_empty() {
                     version = Some(v.to_string());
+                }
+            } else if let Some(val) = clean.strip_prefix("category:") {
+                let c = val.trim().trim_matches('"').trim_matches('\'').to_ascii_lowercase();
+                if !c.is_empty() {
+                    category = Some(c);
+                }
+            } else if let Some(val) = clean.strip_prefix("subcategory:") {
+                let s = val.trim().trim_matches('"').trim_matches('\'').to_ascii_lowercase();
+                if !s.is_empty() {
+                    subcategory = Some(s);
                 }
             } else if let Some(val) = clean.strip_prefix("fandom:") {
                 let f = val.trim().trim_matches('"').trim_matches('\'');
@@ -461,6 +492,8 @@ pub fn parse_skill_metadata(raw: &str, fallback_slug: &str) -> ParsedSkillMetada
         title,
         description,
         version,
+        category,
+        subcategory,
         tags,
         fandom,
     }
@@ -604,6 +637,12 @@ fn inspect_disk_skill_entry(
         version: meta
             .version
             .or_else(|| provenance.map(|p| p.version.clone())),
+        category: meta
+            .category
+            .or_else(|| provenance.and_then(|p| p.category.clone())),
+        subcategory: meta
+            .subcategory
+            .or_else(|| provenance.and_then(|p| p.subcategory.clone())),
         tags: meta.tags,
         fandom: meta.fandom,
         repo: provenance.map(|p| p.repo.clone()),
@@ -662,6 +701,8 @@ pub fn list_available_skills_with_revocations(
             security_findings_count: report.findings.len(),
             markdown_preview: bounded_preview(bundled.markdown),
             version: parsed.version.or_else(|| Some("1.0.0".to_string())),
+            category: parsed.category,
+            subcategory: parsed.subcategory,
             tags: parsed.tags,
             fandom: parsed.fandom,
             repo: None,
@@ -892,6 +933,8 @@ pub fn resolve_skill_for_mcp_with_revocations(
             sha256_hex: report.sha256_hex,
             markdown: bundled.markdown.to_string(),
             version: parsed.version.or_else(|| Some("1.0.0".to_string())),
+            category: parsed.category,
+            subcategory: parsed.subcategory,
             tags: parsed.tags,
             fandom: parsed.fandom,
             repo: None,
@@ -1012,6 +1055,12 @@ pub fn resolve_skill_for_mcp_with_revocations(
         version: parsed
             .version
             .or_else(|| provenance.map(|p| p.version.clone())),
+        category: parsed
+            .category
+            .or_else(|| provenance.and_then(|p| p.category.clone())),
+        subcategory: parsed
+            .subcategory
+            .or_else(|| provenance.and_then(|p| p.subcategory.clone())),
         tags: parsed.tags,
         fandom: parsed.fandom,
         repo: provenance.map(|p| p.repo.clone()),

@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { useI18n } from "../i18n";
 import { api, copyToClipboard } from "../lib/tauri";
 import type {
   AppSettingsDto,
@@ -39,6 +40,7 @@ type SkillSortMode = "title" | "author" | "size";
 export interface MarketplaceScreenProps {
   onBack?: () => void;
   showHeaderBack?: boolean;
+  initialSearch?: string;
   initialTab?: MarketplaceTab;
   settings: AppSettingsDto;
   onOpenPlugins: (tab?: PluginsScreenTab) => void;
@@ -53,30 +55,31 @@ function formatByteSize(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-function formatSourceLabel(source: string): string {
+function formatSourceLabel(source: string, t: ReturnType<typeof useI18n>["t"]): string {
   switch (source) {
     case "primary":
-      return "GitHub Raw";
+      return t("marketplace.source.primary");
     case "primary-304":
-      return "GitHub Raw (304 cached)";
+      return t("marketplace.source.primary304");
     case "fallback":
-      return "jsDelivr CDN fallback";
+      return t("marketplace.source.fallback");
     case "fallback-304":
-      return "jsDelivr CDN (304 cached)";
+      return t("marketplace.source.fallback304");
     case "local":
-      return "Local Dev Feed";
+      return t("marketplace.source.local");
     case "local-304":
-      return "Local Dev Feed (304 cached)";
+      return t("marketplace.source.local304");
     case "cache":
-      return "Offline cache (stale)";
+      return t("marketplace.source.cache");
     default:
-      return "Unavailable";
+      return t("marketplace.source.unavailable");
   }
 }
 
 export function MarketplaceScreen({
   onBack,
   showHeaderBack = true,
+  initialSearch = "",
   initialTab = "plugins",
   settings,
   onOpenPlugins,
@@ -85,6 +88,7 @@ export function MarketplaceScreen({
   onNotify,
   accountStatus,
 }: MarketplaceScreenProps) {
+  const { t } = useI18n();
   const tablistId = useId();
   const pluginSearchId = useId();
   const pluginCategoryId = useId();
@@ -93,6 +97,8 @@ export function MarketplaceScreen({
   const pluginSortId = useId();
 
   const searchInputId = useId();
+  const skillCategorySelectId = useId();
+  const skillSubcategorySelectId = useId();
   const fandomSelectId = useId();
   const skillAuthorSelectId = useId();
   const skillStatusSelectId = useId();
@@ -105,7 +111,7 @@ export function MarketplaceScreen({
   const [pluginsLoading, setPluginsLoading] = useState(false);
   const [pluginsLoadError, setPluginsLoadError] = useState<string | null>(null);
   const [pluginFiltersOpen, setPluginFiltersOpen] = useState(false);
-  const [pluginSearch, setPluginSearch] = useState("");
+  const [pluginSearch, setPluginSearch] = useState(initialTab === "plugins" ? initialSearch : "");
   const [pluginCategory, setPluginCategory] = useState("all");
   const [pluginAuthor, setPluginAuthor] = useState("all");
   const [pluginVerdict, setPluginVerdict] = useState("all");
@@ -123,7 +129,9 @@ export function MarketplaceScreen({
     | { kind: "pack"; repo: string }
     | null
   >(null);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialTab === "skills" ? initialSearch : "");
+  const [selectedSkillCategory, setSelectedSkillCategory] = useState("all");
+  const [selectedSkillSubcategory, setSelectedSkillSubcategory] = useState("all");
   const [selectedFandom, setSelectedFandom] = useState("all");
   const [selectedSkillAuthor, setSelectedSkillAuthor] = useState("all");
   const [selectedSkillStatus, setSelectedSkillStatus] = useState("all");
@@ -155,11 +163,11 @@ export function MarketplaceScreen({
       setPluginsCatalog(data);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setPluginsLoadError(message || "Failed loading plugins marketplace index.");
+      setPluginsLoadError(message || t("marketplace.err.pluginsIndex"));
     } finally {
       setPluginsLoading(false);
     }
-  }, []);
+  }, [t]);
 
   const loadCatalog = useCallback(async () => {
     if (!liveMarketplaceEnabled) return;
@@ -170,11 +178,11 @@ export function MarketplaceScreen({
       setCatalogData(data);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setCatalogLoadError(message || "Failed loading marketplace catalog.");
+      setCatalogLoadError(message || t("marketplace.err.skillsCatalog"));
     } finally {
       setCatalogLoading(false);
     }
-  }, [liveMarketplaceEnabled]);
+  }, [liveMarketplaceEnabled, t]);
 
   useEffect(() => {
     if (activeTab === "plugins") {
@@ -267,6 +275,25 @@ export function MarketplaceScreen({
   };
 
   // Skills adaptive filter facets derived strictly from fetched catalog data
+  const skillCategoryOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of catalogData?.skills ?? []) {
+      if (s.category) set.add(s.category);
+    }
+    return Array.from(set).sort();
+  }, [catalogData]);
+
+  const skillSubcategoryOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of catalogData?.skills ?? []) {
+      if (selectedSkillCategory !== "all" && (s.category ?? "") !== selectedSkillCategory) {
+        continue;
+      }
+      if (s.subcategory) set.add(s.subcategory);
+    }
+    return Array.from(set).sort();
+  }, [catalogData, selectedSkillCategory]);
+
   const fandomOptions = useMemo(() => {
     const set = new Set<string>();
     for (const s of catalogData?.skills ?? []) {
@@ -303,16 +330,28 @@ export function MarketplaceScreen({
 
   const activeSkillFilterCount = useMemo(() => {
     let count = 0;
+    if (selectedSkillCategory !== "all") count += 1;
+    if (selectedSkillSubcategory !== "all") count += 1;
     if (selectedFandom !== "all") count += 1;
     if (selectedSkillAuthor !== "all") count += 1;
     if (selectedSkillStatus !== "all") count += 1;
     if (selectedTag !== null) count += 1;
     if (selectedSkillSort !== "title") count += 1;
     return count;
-  }, [selectedFandom, selectedSkillAuthor, selectedSkillStatus, selectedTag, selectedSkillSort]);
+  }, [
+    selectedSkillCategory,
+    selectedSkillSubcategory,
+    selectedFandom,
+    selectedSkillAuthor,
+    selectedSkillStatus,
+    selectedTag,
+    selectedSkillSort,
+  ]);
 
   const clearSkillFilters = () => {
     setSearchQuery("");
+    setSelectedSkillCategory("all");
+    setSelectedSkillSubcategory("all");
     setSelectedFandom("all");
     setSelectedSkillAuthor("all");
     setSelectedSkillStatus("all");
@@ -354,13 +393,22 @@ export function MarketplaceScreen({
     const list = catalogData?.skills ?? [];
     const q = searchQuery.trim().toLowerCase();
     const filtered = list.filter((s) => {
+      if (selectedSkillCategory !== "all" && (s.category ?? "") !== selectedSkillCategory) {
+        return false;
+      }
+      if (
+        selectedSkillSubcategory !== "all" &&
+        (s.subcategory ?? "") !== selectedSkillSubcategory
+      ) {
+        return false;
+      }
       if (selectedFandom !== "all" && (s.fandom ?? "") !== selectedFandom) return false;
       if (selectedSkillAuthor !== "all" && s.author !== selectedSkillAuthor) return false;
       if (selectedSkillStatus === "installed" && !s.installed) return false;
       if (selectedSkillStatus === "available" && s.installed) return false;
       if (selectedTag && !s.tags.includes(selectedTag)) return false;
       if (!q) return true;
-      const hay = `${s.title} ${s.slug} ${s.author} ${s.repo} ${s.description} ${s.tags.join(" ")} ${s.fandom ?? ""}`.toLowerCase();
+      const hay = `${s.title} ${s.slug} ${s.author} ${s.repo} ${s.description} ${s.category ?? ""} ${s.subcategory ?? ""} ${s.tags.join(" ")} ${s.fandom ?? ""}`.toLowerCase();
       return hay.includes(q);
     });
     const sorted = [...filtered];
@@ -375,6 +423,8 @@ export function MarketplaceScreen({
   }, [
     catalogData,
     searchQuery,
+    selectedSkillCategory,
+    selectedSkillSubcategory,
     selectedFandom,
     selectedSkillAuthor,
     selectedSkillStatus,
@@ -440,7 +490,10 @@ export function MarketplaceScreen({
         allowOverwrite,
       );
       if (res.installedSlugs.length > 0) {
-        notify(`Installed ${res.installedSlugs.join(", ")} into Community Skills.`, "success");
+        notify(
+          t("marketplace.toast.installedRemote", { slugs: res.installedSlugs.join(", ") }),
+          "success",
+        );
         setRemoteInspection(null);
         void loadCatalog();
       } else if (res.skippedMessages.length > 0) {
@@ -455,8 +508,8 @@ export function MarketplaceScreen({
   };
 
   const tabs: { id: MarketplaceTab; label: string; icon: string }[] = [
-    { id: "plugins", label: "Plugins (.er)", icon: "extension" },
-    { id: "skills", label: "Skills (SKILL.md)", icon: "menu_book" },
+    { id: "plugins", label: t("marketplace.tab.plugins"), icon: "extension" },
+    { id: "skills", label: t("marketplace.tab.skills"), icon: "menu_book" },
   ];
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
@@ -478,26 +531,30 @@ export function MarketplaceScreen({
   const isAnyLoading = activeTab === "plugins" ? pluginsLoading : catalogLoading;
 
   return (
-    <section className="plugins-screen" aria-label="Marketplace">
+    <section className="plugins-screen" aria-label={t("marketplace.ariaLabel")}>
       <header className="plugins-header">
         <div className="plugins-header__top">
           <div className="plugins-header__title-row">
             {onBack && showHeaderBack && (
               <Button variant="text" size="sm" icon="arrow_back" onClick={onBack}>
-                Back
+                {t("marketplace.back")}
               </Button>
             )}
             <div className="plugins-header__heading-group">
-              <h1 className="plugins-header__title">Marketplace</h1>
+              <h1 className="plugins-header__title">{t("marketplace.title")}</h1>
               <p className="plugins-header__subtitle">
-                Download-only community directory for sandboxed .er plugins and offline SKILL.md guides
+                {t("marketplace.subtitle")}
               </p>
             </div>
           </div>
 
           <div className="plugins-header__actions">
             {isAnyLoading && (
-              <M3LoadingIndicator size="compact" contained={false} label="Syncing catalog..." />
+              <M3LoadingIndicator
+                size="compact"
+                contained={false}
+                label={t("marketplace.syncing")}
+              />
             )}
 
             <Button
@@ -506,7 +563,7 @@ export function MarketplaceScreen({
               icon="extension"
               onClick={() => onOpenPlugins("installed")}
             >
-              Manage Plugins
+              {t("marketplace.managePlugins")}
             </Button>
 
             <Button
@@ -515,36 +572,44 @@ export function MarketplaceScreen({
               icon="menu_book"
               onClick={() => onOpenSkills("bundled")}
             >
-              Manage Skills
+              {t("marketplace.manageSkills")}
             </Button>
 
             <ContextualPillPopover
               icon="verified_user"
-              label={activeTab === "plugins" ? "Sandbox Active" : "Skills Guard Active"}
+              label={
+                activeTab === "plugins"
+                  ? t("marketplace.popover.labelPlugins")
+                  : t("marketplace.popover.labelSkills")
+              }
               statusTone="success"
-              title={activeTab === "plugins" ? "Plugin AST Sandbox" : "Skill Import Firewall"}
+              title={
+                activeTab === "plugins"
+                  ? t("marketplace.popover.titlePlugins")
+                  : t("marketplace.popover.titleSkills")
+              }
               statusText={
                 activeTab === "plugins"
-                  ? "Marketplace downloads run inside #![forbid(unsafe_code)]"
-                  : "Every downloaded SKILL.md passes strict static security and revocation checks"
+                  ? t("marketplace.popover.textPlugins")
+                  : t("marketplace.popover.textSkills")
               }
-              statusSubtext="Browse and inspect with zero GitHub login required"
+              statusSubtext={t("marketplace.popover.subtext")}
               actions={[
                 {
                   id: "mkt-manage-plugins",
-                  label: "Open Installed Plugins",
+                  label: t("marketplace.popover.actionPlugins"),
                   icon: "extension",
                   onSelect: () => onOpenPlugins("installed"),
                 },
                 {
                   id: "mkt-manage-skills",
-                  label: "Open Bundled & Local Skills",
+                  label: t("marketplace.popover.actionSkills"),
                   icon: "menu_book",
                   onSelect: () => onOpenSkills("bundled"),
                 },
                 {
                   id: "mkt-open-flags",
-                  label: "Experimental Flags Settings",
+                  label: t("marketplace.popover.actionFlags"),
                   icon: "science",
                   onSelect: onOpenSettingsFlags,
                 },
@@ -554,7 +619,7 @@ export function MarketplaceScreen({
         </div>
 
         <div className="plugins-header__controls">
-          <div id={tablistId} className="plugins-tabs" role="tablist" aria-label="Marketplace categories">
+          <div id={tablistId} className="plugins-tabs" role="tablist" aria-label={t("marketplace.tabsAria")}>
             {tabs.map((tab, idx) => {
               const selected = activeTab === tab.id;
               return (
@@ -608,18 +673,23 @@ export function MarketplaceScreen({
                   aria-labelledby="marketplace-tab-plugins"
                   className="plugins-panel"
                 >
-                  <div className="plugins-security-banner" role="note" aria-label="Sandbox security notice">
+                  <div
+                    className="plugins-security-banner"
+                    role="note"
+                    aria-label={t("marketplace.plugins.bannerAria")}
+                  >
                     <div className="plugins-security-banner__icon">
                       <Icon name="shield" size={20} />
                     </div>
                     <div className="plugins-security-banner__body">
                       <div className="plugins-security-banner__title">
-                        Sandboxed .er Runtime Active
+                        {t("marketplace.plugins.bannerTitle")}
                       </div>
                       <p className="plugins-security-banner__text">
-                        Marketplace plugins are download-only <code>.er</code> scripts executed under{" "}
-                        <code>#![forbid(unsafe_code)]</code> with explicit HTTPS domain quarantine and a 64 MB memory limit.
-                        Bundled sample plugins live under Plugins &gt; Samples rather than the online Marketplace.
+                        {t("marketplace.plugins.bannerPrefix")} <code>.er</code>{" "}
+                        {t("marketplace.plugins.bannerMid")}{" "}
+                        <code>#![forbid(unsafe_code)]</code>{" "}
+                        {t("marketplace.plugins.bannerSuffix")}
                       </p>
                     </div>
                   </div>
@@ -628,14 +698,14 @@ export function MarketplaceScreen({
                     <div className="marketplace-toolbar__left">
                       <div className="plugins-search">
                         <label htmlFor={pluginSearchId} className="sr-only">
-                          Search plugins
+                          {t("marketplace.plugins.searchLabel")}
                         </label>
                         <Icon name="search" size={16} className="plugins-search__icon" />
                         <input
                           id={pluginSearchId}
                           type="search"
                           className="plugins-search__input"
-                          placeholder="Search plugins, authors, categories, or tags..."
+                          placeholder={t("marketplace.plugins.searchPlaceholder")}
                           value={pluginSearch}
                           onChange={(e) => setPluginSearch(e.target.value)}
                         />
@@ -648,7 +718,7 @@ export function MarketplaceScreen({
                         aria-expanded={pluginFiltersOpen}
                         onClick={() => setPluginFiltersOpen((prev) => !prev)}
                       >
-                        Filters
+                        {t("marketplace.filtersBtn")}
                         {activePluginFilterCount > 0 && (
                           <span className="marketplace-filter-badge">{activePluginFilterCount}</span>
                         )}
@@ -663,7 +733,7 @@ export function MarketplaceScreen({
                         disabled={pluginsLoading}
                         onClick={() => void loadPluginsCatalog()}
                       >
-                        Refresh
+                        {t("marketplace.refreshBtn")}
                       </Button>
                       <Button
                         variant="outlined"
@@ -671,7 +741,7 @@ export function MarketplaceScreen({
                         icon="open_in_new"
                         onClick={() => openPortalPath("/plugins/submit")}
                       >
-                        Submit Plugin
+                        {t("marketplace.submitPlugin")}
                       </Button>
                     </div>
                   </div>
@@ -679,22 +749,22 @@ export function MarketplaceScreen({
                   {pluginFiltersOpen && (
                     <section
                       className="marketplace-filters-panel"
-                      aria-label="Plugin marketplace filters"
+                      aria-label={t("marketplace.plugins.filtersAria")}
                     >
                       <div className="marketplace-filters-panel__head">
                         <span className="marketplace-filters-panel__title">
-                          Adaptive Plugin Filters
+                          {t("marketplace.plugins.filtersTitle")}
                         </span>
                         {activePluginFilterCount > 0 && (
                           <Button variant="text" size="sm" icon="close" onClick={clearPluginFilters}>
-                            Reset Filters
+                            {t("marketplace.resetFilters")}
                           </Button>
                         )}
                       </div>
 
                       {(pluginsCatalog?.plugins.length ?? 0) === 0 ? (
                         <p className="marketplace-filters-note">
-                          No filter facets available yet. Filters adapt automatically as plugins are published to the index.
+                          {t("marketplace.plugins.noFacets")}
                         </p>
                       ) : (
                         <>
@@ -702,11 +772,11 @@ export function MarketplaceScreen({
                             {pluginFacets.categories.length > 0 && (
                               <SelectField
                                 id={pluginCategoryId}
-                                label="Category"
+                                label={t("marketplace.filter.category")}
                                 value={pluginCategory}
                                 onChange={setPluginCategory}
                                 options={[
-                                  { value: "all", label: "All categories" },
+                                  { value: "all", label: t("marketplace.filter.allCategories") },
                                   ...pluginFacets.categories.map((c) => ({ value: c, label: c })),
                                 ]}
                               />
@@ -714,11 +784,11 @@ export function MarketplaceScreen({
                             {pluginFacets.authors.length > 0 && (
                               <SelectField
                                 id={pluginAuthorId}
-                                label="Author"
+                                label={t("marketplace.filter.author")}
                                 value={pluginAuthor}
                                 onChange={setPluginAuthor}
                                 options={[
-                                  { value: "all", label: "All authors" },
+                                  { value: "all", label: t("marketplace.filter.allAuthors") },
                                   ...pluginFacets.authors.map((a) => ({ value: a, label: a })),
                                 ]}
                               />
@@ -726,36 +796,40 @@ export function MarketplaceScreen({
                             {pluginFacets.verdicts.length > 0 && (
                               <SelectField
                                 id={pluginVerdictId}
-                                label="Audit Verdict"
+                                label={t("marketplace.filter.verdict")}
                                 value={pluginVerdict}
                                 onChange={setPluginVerdict}
                                 options={[
-                                  { value: "all", label: "All verdicts" },
+                                  { value: "all", label: t("marketplace.filter.allVerdicts") },
                                   ...pluginFacets.verdicts.map((v) => ({ value: v, label: v })),
                                 ]}
                               />
                             )}
                             <SelectField
                               id={pluginSortId}
-                              label="Sort"
+                              label={t("marketplace.filter.sort")}
                               value={pluginSort}
                               onChange={(v) => setPluginSort(v as PluginSortMode)}
                               options={[
-                                { value: "newest", label: "Newest" },
-                                { value: "repo", label: "Repository A-Z" },
-                                { value: "author", label: "Author A-Z" },
+                                { value: "newest", label: t("marketplace.sort.newest") },
+                                { value: "repo", label: t("marketplace.sort.repo") },
+                                { value: "author", label: t("marketplace.sort.author") },
                               ]}
                             />
                           </div>
 
                           {pluginFacets.tags.length > 0 && (
-                            <div className="marketplace-tag-row" role="group" aria-label="Filter plugins by tag">
+                            <div
+                              className="marketplace-tag-row"
+                              role="group"
+                              aria-label={t("marketplace.plugins.tagGroupAria")}
+                            >
                               <button
                                 type="button"
                                 className={`marketplace-tag-chip${pluginTag === null ? " is-active" : ""}`}
                                 onClick={() => setPluginTag(null)}
                               >
-                                All tags
+                                {t("marketplace.filter.allTags")}
                               </button>
                               {pluginFacets.tags.map((tag) => (
                                 <button
@@ -776,43 +850,43 @@ export function MarketplaceScreen({
 
                   {pluginsLoading && !pluginsCatalog ? (
                     <LoadingStateCard
-                      title="Loading Plugins Marketplace index..."
-                      detail="Fetching verified plugins.json metadata and revocation advisories."
+                      title={t("marketplace.plugins.loadingTitle")}
+                      detail={t("marketplace.plugins.loadingDetail")}
                     />
                   ) : pluginsLoadError && !pluginsCatalog ? (
                     <ErrorStateCard
-                      title="Could not load plugins index"
+                      title={t("marketplace.plugins.errorTitle")}
                       cause={pluginsLoadError}
-                      retryLabel="Retry"
+                      retryLabel={t("marketplace.retry")}
                       onRetry={() => void loadPluginsCatalog()}
                     />
                   ) : pluginsCatalog?.error && pluginsCatalog.plugins.length === 0 ? (
                     <ErrorStateCard
-                      title="Plugins index unavailable"
+                      title={t("marketplace.plugins.unavailableTitle")}
                       cause={pluginsCatalog.error}
-                      retryLabel="Retry"
+                      retryLabel={t("marketplace.retry")}
                       onRetry={() => void loadPluginsCatalog()}
                     />
                   ) : (pluginsCatalog?.plugins.length ?? 0) === 0 ? (
                     <EmptyStateCard
                       icon="storefront"
-                      title="No plugins available yet"
-                      description="There are no published .er plugins in the marketplace index yet. Browse bundled samples in Plugins > Samples, manage installed plugins, or submit a verified plugin repository."
-                      actionLabel="Submit Plugin"
+                      title={t("marketplace.plugins.emptyTitle")}
+                      description={t("marketplace.plugins.emptyDesc")}
+                      actionLabel={t("marketplace.submitPlugin")}
                       actionIcon="open_in_new"
                       onAction={() => openPortalPath("/plugins/submit")}
-                      secondaryLabel="Browse Bundled Samples"
+                      secondaryLabel={t("marketplace.plugins.browseSamples")}
                       onSecondary={() => onOpenPlugins("samples")}
                     />
                   ) : filteredPlugins.length === 0 ? (
                     <EmptyStateCard
                       icon="filter_alt_off"
-                      title="No plugins match your filters"
-                      description="Clear your search or filter selections to browse all published plugins, or submit a new plugin repository."
-                      actionLabel="Clear Filters"
+                      title={t("marketplace.plugins.filteredEmptyTitle")}
+                      description={t("marketplace.plugins.filteredEmptyDesc")}
+                      actionLabel={t("marketplace.clearFilters")}
                       actionIcon="close"
                       onAction={clearPluginFilters}
-                      secondaryLabel="Submit Plugin"
+                      secondaryLabel={t("marketplace.submitPlugin")}
                       onSecondary={() => openPortalPath("/plugins/submit")}
                     />
                   ) : (
@@ -839,7 +913,7 @@ export function MarketplaceScreen({
                                 {plugin.revoked ? (
                                   <span className="plugin-status-pill is-danger">
                                     <Icon name="gpp_bad" size={12} />
-                                    <span>Revoked</span>
+                                    <span>{t("marketplace.status.revoked")}</span>
                                   </span>
                                 ) : plugin.auditVerdict ? (
                                   <span className="plugin-status-pill is-success">
@@ -852,7 +926,7 @@ export function MarketplaceScreen({
                           </div>
 
                           <p className="plugin-card__description">
-                            {plugin.description || "Community-submitted Ensemble .er plugin repository."}
+                            {plugin.description || t("marketplace.plugins.cardDescFallback")}
                           </p>
 
                           <div className="plugin-card__scopes">
@@ -873,8 +947,8 @@ export function MarketplaceScreen({
                             <div className="plugins-inline-banner is-danger" role="alert">
                               <Icon name="gpp_bad" size={16} />
                               <span className="plugins-inline-banner__text">
-                                {plugin.revocationAdvisoryId ?? "Advisory"}:{" "}
-                                {plugin.revocationReason ?? "Blocked globally."}
+                                {plugin.revocationAdvisoryId ?? t("marketplace.advisoryFallback")}:{" "}
+                                {plugin.revocationReason ?? t("marketplace.blockedGlobally")}
                               </span>
                               {plugin.revocationAdvisoryId && (
                                 <Button
@@ -883,7 +957,7 @@ export function MarketplaceScreen({
                                   icon="open_in_new"
                                   onClick={() => openAdvisoryPage(plugin.revocationAdvisoryId!)}
                                 >
-                                  View Advisory
+                                  {t("marketplace.viewAdvisory")}
                                 </Button>
                               )}
                             </div>
@@ -891,7 +965,9 @@ export function MarketplaceScreen({
 
                           <div className="plugin-card__footer">
                             <span className="plugin-card__filename">
-                              {plugin.assets.length > 0 ? `${plugin.assets.length} release asset(s)` : ".er plugin"}
+                              {plugin.assets.length > 0
+                                ? t("marketplace.plugins.assetsCount", { count: plugin.assets.length })
+                                : t("marketplace.plugins.erPlugin")}
                             </span>
                             <div className="plugin-card__footer-actions">
                               <Button
@@ -903,11 +979,14 @@ export function MarketplaceScreen({
                                   void copyToClipboard(
                                     plugin.repoUrl || `https://github.com/${plugin.repo}`,
                                   ).then(() =>
-                                    notify(`Copied repository link for ${plugin.repo}.`, "success"),
+                                    notify(
+                                      t("marketplace.plugins.copiedRepo", { repo: plugin.repo }),
+                                      "success",
+                                    ),
                                   )
                                 }
                               >
-                                Copy Repo URL
+                                {t("marketplace.plugins.copyRepoUrl")}
                               </Button>
                               <Button
                                 variant="primary"
@@ -915,7 +994,7 @@ export function MarketplaceScreen({
                                 icon="open_in_new"
                                 onClick={() => openPortalPath("/plugins")}
                               >
-                                View on Portal
+                                {t("marketplace.plugins.viewPortal")}
                               </Button>
                             </div>
                           </div>
@@ -933,29 +1012,32 @@ export function MarketplaceScreen({
                   aria-labelledby="marketplace-tab-skills"
                   className="plugins-panel"
                 >
-                  <div className="plugins-security-banner" role="note" aria-label="Skill firewall notice">
+                  <div
+                    className="plugins-security-banner"
+                    role="note"
+                    aria-label={t("marketplace.skills.firewallAria")}
+                  >
                     <div className="plugins-security-banner__icon">
                       <Icon name="verified_user" size={20} />
                     </div>
                     <div className="plugins-security-banner__body">
                       <div className="plugins-security-banner__title">
-                        Strict .md Skill Security Active
+                        {t("marketplace.skills.firewallTitle")}
                       </div>
                       <p className="plugins-security-banner__text">
-                        All community skills pass Markdown-only enforcement, Unicode/emoji smuggling
-                        checks, zero-external-link rules, zero-CLI inspection, and revocation checks before install.
+                        {t("marketplace.skills.firewallBody")}
                       </p>
                     </div>
                   </div>
 
                   <EmptyStateCard
                     icon="science"
-                    title="Live Skills Marketplace is behind Experimental Flags"
-                    description="Enable Live Skills Marketplace Catalog inside Settings > Flags to browse catalog.json and revocations.json feeds. Bundled offline skills remain available right now."
-                    actionLabel="Open Settings > Flags"
+                    title={t("marketplace.skills.flagOffTitle")}
+                    description={t("marketplace.skills.flagOffDesc")}
+                    actionLabel={t("marketplace.skills.openFlags")}
                     actionIcon="science"
                     onAction={onOpenSettingsFlags}
-                    secondaryLabel="View Bundled Offline Skills"
+                    secondaryLabel={t("marketplace.skills.viewBundled")}
                     onSecondary={() => onOpenSkills("bundled")}
                   />
                 </div>
@@ -972,8 +1054,9 @@ export function MarketplaceScreen({
                     <div className="plugins-inline-banner is-warning" role="status">
                       <Icon name="developer_mode" size={16} />
                       <span className="plugins-inline-banner__text">
-                        Local Dev Feed active. Remote GitHub file scouring is paused while{" "}
-                        <code>ENSEMBLE_MARKETPLACE_*_URL</code> fixture overrides are set.
+                        {t("marketplace.skills.devFeedPrefix")}{" "}
+                        <code>ENSEMBLE_MARKETPLACE_*_URL</code>{" "}
+                        {t("marketplace.skills.devFeedSuffix")}
                       </span>
                     </div>
                   )}
@@ -982,8 +1065,9 @@ export function MarketplaceScreen({
                     <div className="plugins-inline-banner is-danger" role="status">
                       <Icon name="gpp_bad" size={16} />
                       <span className="plugins-inline-banner__text">
-                        {catalogData.advisories.length} active revocation advisory item(s) enforced.
-                        Matching skills and packs are blocked from installation.
+                        {t("marketplace.skills.advisoriesBanner", {
+                          count: catalogData.advisories.length,
+                        })}
                       </span>
                       <Button
                         variant="outlined"
@@ -991,14 +1075,18 @@ export function MarketplaceScreen({
                         icon="open_in_new"
                         onClick={() => openPortalPath("/advisories")}
                       >
-                        View Advisories
+                        {t("marketplace.skills.viewAdvisories")}
                       </Button>
                     </div>
                   )}
 
                   <div className="marketplace-toolbar">
                     <div className="marketplace-toolbar__left">
-                      <div className="plugins-tabs" role="tablist" aria-label="Catalog view mode">
+                      <div
+                        className="plugins-tabs"
+                        role="tablist"
+                        aria-label={t("marketplace.skills.viewModeAria")}
+                      >
                         <button
                           type="button"
                           role="tab"
@@ -1007,7 +1095,11 @@ export function MarketplaceScreen({
                           onClick={() => setCatalogViewMode("skills")}
                         >
                           <Icon name="menu_book" size={15} />
-                          <span>Skills ({catalogData?.skills.length ?? 0})</span>
+                          <span>
+                            {t("marketplace.skills.viewSkills", {
+                              count: catalogData?.skills.length ?? 0,
+                            })}
+                          </span>
                         </button>
                         <button
                           type="button"
@@ -1017,20 +1109,24 @@ export function MarketplaceScreen({
                           onClick={() => setCatalogViewMode("packs")}
                         >
                           <Icon name="folder_zip" size={15} />
-                          <span>Packs ({catalogData?.packs.length ?? 0})</span>
+                          <span>
+                            {t("marketplace.skills.viewPacks", {
+                              count: catalogData?.packs.length ?? 0,
+                            })}
+                          </span>
                         </button>
                       </div>
 
                       <div className="plugins-search">
                         <label htmlFor={searchInputId} className="sr-only">
-                          Search catalog
+                          {t("marketplace.skills.searchLabel")}
                         </label>
                         <Icon name="search" size={16} className="plugins-search__icon" />
                         <input
                           id={searchInputId}
                           type="search"
                           className="plugins-search__input"
-                          placeholder="Search skills, authors, tags, or repos..."
+                          placeholder={t("marketplace.skills.searchPlaceholder")}
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
                         />
@@ -1043,7 +1139,7 @@ export function MarketplaceScreen({
                         aria-expanded={skillFiltersOpen}
                         onClick={() => setSkillFiltersOpen((prev) => !prev)}
                       >
-                        Filters
+                        {t("marketplace.filtersBtn")}
                         {activeSkillFilterCount > 0 && (
                           <span className="marketplace-filter-badge">{activeSkillFilterCount}</span>
                         )}
@@ -1058,7 +1154,7 @@ export function MarketplaceScreen({
                         disabled={catalogLoading}
                         onClick={() => void loadCatalog()}
                       >
-                        Refresh
+                        {t("marketplace.refreshBtn")}
                       </Button>
                       <Button
                         variant="outlined"
@@ -1066,7 +1162,7 @@ export function MarketplaceScreen({
                         icon="open_in_new"
                         onClick={() => openPortalPath("/submit")}
                       >
-                        Submit Repo
+                        {t("marketplace.skills.submitRepo")}
                       </Button>
                     </div>
                   </div>
@@ -1074,34 +1170,61 @@ export function MarketplaceScreen({
                   {skillFiltersOpen && (
                     <section
                       className="marketplace-filters-panel"
-                      aria-label="Skills marketplace filters"
+                      aria-label={t("marketplace.skills.filtersAria")}
                     >
                       <div className="marketplace-filters-panel__head">
                         <span className="marketplace-filters-panel__title">
-                          Adaptive Skills Filters
+                          {t("marketplace.skills.filtersTitle")}
                         </span>
                         {activeSkillFilterCount > 0 && (
                           <Button variant="text" size="sm" icon="close" onClick={clearSkillFilters}>
-                            Reset Filters
+                            {t("marketplace.resetFilters")}
                           </Button>
                         )}
                       </div>
 
                       {(catalogData?.skills.length ?? 0) === 0 && (catalogData?.packs.length ?? 0) === 0 ? (
                         <p className="marketplace-filters-note">
-                          No filter facets available yet. Filters adapt automatically once community skills are published.
+                          {t("marketplace.skills.noFacets")}
                         </p>
                       ) : (
                         <>
                           <div className="marketplace-filters-grid">
+                            {catalogViewMode === "skills" && skillCategoryOptions.length > 0 && (
+                              <SelectField
+                                id={skillCategorySelectId}
+                                label={t("marketplace.filter.category")}
+                                value={selectedSkillCategory}
+                                onChange={(val) => {
+                                  setSelectedSkillCategory(val);
+                                  setSelectedSkillSubcategory("all");
+                                }}
+                                options={[
+                                  { value: "all", label: t("marketplace.filter.allCategories") },
+                                  ...skillCategoryOptions.map((cat) => ({ value: cat, label: cat })),
+                                ]}
+                              />
+                            )}
+                            {catalogViewMode === "skills" && skillSubcategoryOptions.length > 0 && (
+                              <SelectField
+                                id={skillSubcategorySelectId}
+                                label={t("marketplace.filter.subcategory")}
+                                value={selectedSkillSubcategory}
+                                onChange={setSelectedSkillSubcategory}
+                                options={[
+                                  { value: "all", label: t("marketplace.filter.allSubcategories") },
+                                  ...skillSubcategoryOptions.map((sub) => ({ value: sub, label: sub })),
+                                ]}
+                              />
+                            )}
                             {catalogViewMode === "skills" && fandomOptions.length > 0 && (
                               <SelectField
                                 id={fandomSelectId}
-                                label="Fandom"
+                                label={t("marketplace.filter.fandom")}
                                 value={selectedFandom}
                                 onChange={setSelectedFandom}
                                 options={[
-                                  { value: "all", label: "All fandoms" },
+                                  { value: "all", label: t("marketplace.filter.allFandoms") },
                                   ...fandomOptions.map((fandom) => ({ value: fandom, label: fandom })),
                                 ]}
                               />
@@ -1109,11 +1232,11 @@ export function MarketplaceScreen({
                             {skillAuthorOptions.length > 0 && (
                               <SelectField
                                 id={skillAuthorSelectId}
-                                label="Author"
+                                label={t("marketplace.filter.author")}
                                 value={selectedSkillAuthor}
                                 onChange={setSelectedSkillAuthor}
                                 options={[
-                                  { value: "all", label: "All authors" },
+                                  { value: "all", label: t("marketplace.filter.allAuthors") },
                                   ...skillAuthorOptions.map((a) => ({ value: a, label: a })),
                                 ]}
                               />
@@ -1121,39 +1244,43 @@ export function MarketplaceScreen({
                             {catalogViewMode === "skills" && hasInstalledSkill && (
                               <SelectField
                                 id={skillStatusSelectId}
-                                label="Status"
+                                label={t("marketplace.filter.status")}
                                 value={selectedSkillStatus}
                                 onChange={setSelectedSkillStatus}
                                 options={[
-                                  { value: "all", label: "All statuses" },
-                                  { value: "installed", label: "Installed" },
-                                  { value: "available", label: "Not installed" },
+                                  { value: "all", label: t("marketplace.filter.allStatuses") },
+                                  { value: "installed", label: t("marketplace.status.installed") },
+                                  { value: "available", label: t("marketplace.filter.notInstalled") },
                                 ]}
                               />
                             )}
                             {catalogViewMode === "skills" && (
                               <SelectField
                                 id={skillSortSelectId}
-                                label="Sort"
+                                label={t("marketplace.filter.sort")}
                                 value={selectedSkillSort}
                                 onChange={(v) => setSelectedSkillSort(v as SkillSortMode)}
                                 options={[
-                                  { value: "title", label: "Title A-Z" },
-                                  { value: "author", label: "Author A-Z" },
-                                  { value: "size", label: "Size (smallest first)" },
+                                  { value: "title", label: t("marketplace.sort.title") },
+                                  { value: "author", label: t("marketplace.sort.author") },
+                                  { value: "size", label: t("marketplace.sort.size") },
                                 ]}
                               />
                             )}
                           </div>
 
                           {catalogViewMode === "skills" && tagOptions.length > 0 && (
-                            <div className="marketplace-tag-row" role="group" aria-label="Filter by tag">
+                            <div
+                              className="marketplace-tag-row"
+                              role="group"
+                              aria-label={t("marketplace.skills.tagGroupAria")}
+                            >
                               <button
                                 type="button"
                                 className={`marketplace-tag-chip${selectedTag === null ? " is-active" : ""}`}
                                 onClick={() => setSelectedTag(null)}
                               >
-                                All tags
+                                {t("marketplace.filter.allTags")}
                               </button>
                               {tagOptions.map((tag) => (
                                 <button
@@ -1174,44 +1301,44 @@ export function MarketplaceScreen({
 
                   {catalogLoading && !catalogData ? (
                     <LoadingStateCard
-                      title="Loading Skills Marketplace catalog..."
-                      detail="Checking revocations.json first, then fetching catalog.json with conditional 304 caching."
+                      title={t("marketplace.skills.loadingTitle")}
+                      detail={t("marketplace.skills.loadingDetail")}
                     />
                   ) : catalogLoadError && !catalogData ? (
                     <ErrorStateCard
-                      title="Could not load marketplace catalog"
+                      title={t("marketplace.skills.errorTitle")}
                       cause={catalogLoadError}
-                      retryLabel="Retry"
+                      retryLabel={t("marketplace.retry")}
                       onRetry={() => void loadCatalog()}
                     />
                   ) : catalogData?.catalogError && catalogData.skills.length === 0 ? (
                     <ErrorStateCard
-                      title="Catalog feed unavailable"
+                      title={t("marketplace.skills.unavailableTitle")}
                       cause={catalogData.catalogError}
-                      retryLabel="Retry"
+                      retryLabel={t("marketplace.retry")}
                       onRetry={() => void loadCatalog()}
                     />
                   ) : catalogViewMode === "skills" ? (
                     (catalogData?.skills.length ?? 0) === 0 ? (
                       <EmptyStateCard
                         icon="menu_book"
-                        title="No skills available yet"
-                        description="There are no community skills published in the marketplace index yet. Browse bundled offline skills or submit a verified skill repository on the web portal."
-                        actionLabel="Submit Skill Repository"
+                        title={t("marketplace.skills.emptyTitle")}
+                        description={t("marketplace.skills.emptyDesc")}
+                        actionLabel={t("marketplace.skills.submitSkillRepo")}
                         actionIcon="open_in_new"
                         onAction={() => openPortalPath("/submit")}
-                        secondaryLabel="Browse Bundled Skills"
+                        secondaryLabel={t("marketplace.skills.browseBundled")}
                         onSecondary={() => onOpenSkills("bundled")}
                       />
                     ) : filteredSkills.length === 0 ? (
                       <EmptyStateCard
                         icon="filter_alt_off"
-                        title="No skills match your filters"
-                        description="Clear the search box, fandom, author, or tag filters to inspect all indexed entries."
-                        actionLabel="Clear Filters"
+                        title={t("marketplace.skills.filteredEmptyTitle")}
+                        description={t("marketplace.skills.filteredEmptyDesc")}
+                        actionLabel={t("marketplace.clearFilters")}
                         actionIcon="close"
                         onAction={clearSkillFilters}
-                        secondaryLabel="Submit Skill Repository"
+                        secondaryLabel={t("marketplace.skills.submitSkillRepo")}
                         onSecondary={() => openPortalPath("/submit")}
                       />
                     ) : (
@@ -1237,17 +1364,20 @@ export function MarketplaceScreen({
                                       ·
                                     </span>
                                     <span className="plugin-card__author">
-                                      {skill.author} (ID {skill.ownerId})
+                                      {t("marketplace.skills.authorId", {
+                                        author: skill.author,
+                                        id: skill.ownerId,
+                                      })}
                                     </span>
                                     {skill.revoked ? (
                                       <span className="plugin-status-pill is-danger">
                                         <Icon name="gpp_bad" size={12} />
-                                        <span>Revoked</span>
+                                        <span>{t("marketplace.status.revoked")}</span>
                                       </span>
                                     ) : skill.installed ? (
                                       <span className="plugin-status-pill is-success">
                                         <Icon name="check_circle" size={12} />
-                                        <span>Installed</span>
+                                        <span>{t("marketplace.status.installed")}</span>
                                       </span>
                                     ) : null}
                                   </div>
@@ -1269,6 +1399,16 @@ export function MarketplaceScreen({
                                   <Icon name="commit" size={13} />
                                   <span>{skill.commitSha.slice(0, 7)}</span>
                                 </span>
+                                {skill.category && (
+                                  <span className="plugin-scope-chip is-ui">
+                                    <Icon name="category" size={13} />
+                                    <span>
+                                      {skill.subcategory
+                                        ? `${skill.category}/${skill.subcategory}`
+                                        : skill.category}
+                                    </span>
+                                  </span>
+                                )}
                                 {skill.fandom && (
                                   <span className="plugin-scope-chip is-ui">
                                     <Icon name="auto_stories" size={13} />
@@ -1281,8 +1421,8 @@ export function MarketplaceScreen({
                                 <div className="plugins-inline-banner is-danger" role="alert">
                                   <Icon name="gpp_bad" size={16} />
                                   <span className="plugins-inline-banner__text">
-                                    {skill.revocationAdvisoryId ?? "Advisory"}:{" "}
-                                    {skill.revocationReason ?? "Blocked globally."}
+                                    {skill.revocationAdvisoryId ?? t("marketplace.advisoryFallback")}:{" "}
+                                    {skill.revocationReason ?? t("marketplace.blockedGlobally")}
                                   </span>
                                   {skill.revocationAdvisoryId && (
                                     <Button
@@ -1291,7 +1431,7 @@ export function MarketplaceScreen({
                                       icon="open_in_new"
                                       onClick={() => openAdvisoryPage(skill.revocationAdvisoryId!)}
                                     >
-                                      View Advisory
+                                      {t("marketplace.viewAdvisory")}
                                     </Button>
                                   )}
                                 </div>
@@ -1308,7 +1448,7 @@ export function MarketplaceScreen({
                                     icon="forum"
                                     onClick={() => setSelectedDetail({ kind: "skill", id: skill.id })}
                                   >
-                                    Details &amp; Comments
+                                    {t("marketplace.skills.detailsComments")}
                                   </Button>
                                   <Button
                                     variant="outlined"
@@ -1317,11 +1457,14 @@ export function MarketplaceScreen({
                                     disabled={skill.revoked}
                                     onClick={() =>
                                       void copyToClipboard(skill.installSpec).then(() =>
-                                        notify(`Copied install spec for ${skill.slug}.`, "success"),
+                                        notify(
+                                          t("marketplace.skills.copiedSpec", { slug: skill.slug }),
+                                          "success",
+                                        ),
                                       )
                                     }
                                   >
-                                    Copy Spec
+                                    {t("marketplace.skills.copySpec")}
                                   </Button>
                                   <Button
                                     variant="primary"
@@ -1334,16 +1477,16 @@ export function MarketplaceScreen({
                                     }
                                     title={
                                       catalogData?.skipRemoteScouring
-                                        ? "Skipped in local fixture mode"
+                                        ? t("marketplace.skills.skippedFixture")
                                         : undefined
                                     }
                                     onClick={() => void handleInspectSingleSkill(skill)}
                                   >
                                     {catalogData?.skipRemoteScouring
-                                      ? "Dummy Fixture"
+                                      ? t("marketplace.skills.dummyFixture")
                                       : isBusy
-                                        ? "Checking..."
-                                        : "Inspect & Install"}
+                                        ? t("marketplace.skills.checking")
+                                        : t("marketplace.skills.inspectInstall")}
                                   </Button>
                                 </div>
                               </div>
@@ -1355,23 +1498,23 @@ export function MarketplaceScreen({
                   ) : (catalogData?.packs.length ?? 0) === 0 ? (
                     <EmptyStateCard
                       icon="folder_zip"
-                      title="No skill packs available yet"
-                      description="There are no repository packs published in the marketplace index yet. Submit a verified skill repository to list a pack."
-                      actionLabel="Submit Skill Repository"
+                      title={t("marketplace.packs.emptyTitle")}
+                      description={t("marketplace.packs.emptyDesc")}
+                      actionLabel={t("marketplace.skills.submitSkillRepo")}
                       actionIcon="open_in_new"
                       onAction={() => openPortalPath("/submit")}
-                      secondaryLabel="Browse Bundled Skills"
+                      secondaryLabel={t("marketplace.skills.browseBundled")}
                       onSecondary={() => onOpenSkills("bundled")}
                     />
                   ) : filteredPacks.length === 0 ? (
                     <EmptyStateCard
                       icon="filter_alt_off"
-                      title="No packs match your filters"
-                      description="Clear the search or author filter to browse all indexed repository packs."
-                      actionLabel="Clear Filters"
+                      title={t("marketplace.packs.filteredEmptyTitle")}
+                      description={t("marketplace.packs.filteredEmptyDesc")}
+                      actionLabel={t("marketplace.clearFilters")}
                       actionIcon="close"
                       onAction={clearSkillFilters}
-                      secondaryLabel="Submit Skill Repository"
+                      secondaryLabel={t("marketplace.skills.submitSkillRepo")}
                       onSecondary={() => openPortalPath("/submit")}
                     />
                   ) : (
@@ -1397,12 +1540,15 @@ export function MarketplaceScreen({
                                     ·
                                   </span>
                                   <span className="plugin-card__author">
-                                    {pack.skillCount} skill(s) · ID {pack.ownerId}
+                                    {t("marketplace.packs.meta", {
+                                      count: pack.skillCount,
+                                      id: pack.ownerId,
+                                    })}
                                   </span>
                                   {pack.revoked && (
                                     <span className="plugin-status-pill is-danger">
                                       <Icon name="gpp_bad" size={12} />
-                                      <span>Revoked</span>
+                                      <span>{t("marketplace.status.revoked")}</span>
                                     </span>
                                   )}
                                 </div>
@@ -1413,8 +1559,8 @@ export function MarketplaceScreen({
                               <div className="plugins-inline-banner is-danger" role="alert">
                                 <Icon name="gpp_bad" size={16} />
                                 <span className="plugins-inline-banner__text">
-                                  {pack.revocationAdvisoryId ?? "Advisory"}:{" "}
-                                  {pack.revocationReason ?? "Pack blocked globally."}
+                                  {pack.revocationAdvisoryId ?? t("marketplace.advisoryFallback")}:{" "}
+                                  {pack.revocationReason ?? t("marketplace.packs.blockedGlobally")}
                                 </span>
                                 {pack.revocationAdvisoryId && (
                                   <Button
@@ -1423,7 +1569,7 @@ export function MarketplaceScreen({
                                     icon="open_in_new"
                                     onClick={() => openAdvisoryPage(pack.revocationAdvisoryId!)}
                                   >
-                                    View Advisory
+                                    {t("marketplace.viewAdvisory")}
                                   </Button>
                                 )}
                               </div>
@@ -1431,14 +1577,16 @@ export function MarketplaceScreen({
                               <div className="plugins-inline-banner is-warning" role="status">
                                 <Icon name="warning" size={16} />
                                 <span className="plugins-inline-banner__text">
-                                  {pack.blockedSkillCount} skill(s) inside this pack are revoked.
+                                  {t("marketplace.packs.blockedInside", {
+                                    count: pack.blockedSkillCount,
+                                  })}
                                 </span>
                               </div>
                             ) : null}
 
                             <div className="plugin-card__footer">
                               <span className="plugin-card__filename">
-                                Commit {pack.commitSha.slice(0, 7)}
+                                {t("marketplace.packs.commit", { sha: pack.commitSha.slice(0, 7) })}
                               </span>
                               <div className="plugin-card__footer-actions">
                                 <Button
@@ -1447,7 +1595,7 @@ export function MarketplaceScreen({
                                   icon="forum"
                                   onClick={() => setSelectedDetail({ kind: "pack", repo: pack.repo })}
                                 >
-                                  Details &amp; Comments
+                                  {t("marketplace.skills.detailsComments")}
                                 </Button>
                                 <Button
                                   variant="outlined"
@@ -1456,11 +1604,16 @@ export function MarketplaceScreen({
                                   disabled={pack.revoked}
                                   onClick={() =>
                                     void copyToClipboard(`https://github.com/${pack.repo}`).then(() =>
-                                      notify(`Copied https://github.com/${pack.repo}`, "success"),
+                                      notify(
+                                        t("marketplace.packs.copiedUrl", {
+                                          url: `https://github.com/${pack.repo}`,
+                                        }),
+                                        "success",
+                                      ),
                                     )
                                   }
                                 >
-                                  Copy Repo URL
+                                  {t("marketplace.plugins.copyRepoUrl")}
                                 </Button>
                                 <Button
                                   variant="primary"
@@ -1474,10 +1627,10 @@ export function MarketplaceScreen({
                                   onClick={() => void handleInspectPack(pack.repo, pack.ownerId)}
                                 >
                                   {catalogData?.skipRemoteScouring
-                                    ? "Dummy Fixture"
+                                    ? t("marketplace.skills.dummyFixture")
                                     : isBusy
-                                      ? "Scanning..."
-                                      : "Inspect Pack"}
+                                      ? t("marketplace.packs.scanning")
+                                      : t("marketplace.packs.inspectPack")}
                                 </Button>
                               </div>
                             </div>
@@ -1493,23 +1646,28 @@ export function MarketplaceScreen({
         </div>
       </div>
 
-      <footer className="plugins-telemetry-bar" aria-label="Marketplace status">
+      <footer className="plugins-telemetry-bar" aria-label={t("marketplace.footer.aria")}>
         <div className="plugins-telemetry-bar__left">
           <span className="plugins-telemetry-bar__metric">
             <Icon name="storefront" size={14} />
             <span>
               {activeTab === "plugins" && pluginsCatalog
-                ? `Plugins index: ${formatSourceLabel(pluginsCatalog.source)}`
+                ? t("marketplace.footer.pluginsIndex", {
+                    source: formatSourceLabel(pluginsCatalog.source, t),
+                  })
                 : activeTab === "skills" && liveMarketplaceEnabled && catalogData
-                  ? `Catalog: ${formatSourceLabel(catalogData.catalogSource)} · Revocations: ${formatSourceLabel(catalogData.revocationsSource)}`
-                  : "Marketplace · Zero GitHub login needed to browse or install"}
+                  ? t("marketplace.footer.skillsCatalog", {
+                      catalog: formatSourceLabel(catalogData.catalogSource, t),
+                      revocations: formatSourceLabel(catalogData.revocationsSource, t),
+                    })
+                  : t("marketplace.footer.default")}
             </span>
           </span>
         </div>
         <div className="plugins-telemetry-bar__right">
           <span className="plugins-telemetry-bar__ready">
             <Icon name="verified_user" size={14} />
-            <span>Local Sandbox &amp; Skills Firewall Active</span>
+            <span>{t("marketplace.footer.ready")}</span>
           </span>
         </div>
       </footer>

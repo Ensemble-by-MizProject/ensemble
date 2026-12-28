@@ -1,6 +1,9 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { useI18n, type TranslationKey, type UiLanguageCode } from "../i18n";
 import { api } from "../lib/tauri";
 import { LocalModelForm } from "../components/LocalModelForm";
+import { AppearanceCustomizerCard } from "../components/settings/AppearanceCustomizerCard";
+import { AntigravityIntegrationCard } from "../components/settings/AntigravityIntegrationCard";
 import { InsecureHttpWarningModal } from "../components/modals/InsecureHttpWarningModal";
 import { Button } from "../components/ui/Button";
 import { Icon } from "../components/ui/Icon";
@@ -9,6 +12,9 @@ import { SelectField, type SelectOption } from "../components/ui/SelectField";
 import { EmptyStateCard } from "../components/ui/StateCards";
 import { SwitchControl } from "../components/ui/SwitchControl";
 import type {
+  Ao3UploadMode,
+  Ao3UploadStage,
+  Ao3UploadStatusDto,
   AppSettingsDto,
   ContextMenuStyle,
   MarketplaceRuntimeInfoDto,
@@ -24,10 +30,12 @@ export interface SettingsScreenProps {
   mcpStatus: McpStatusDto;
   hasActiveProject: boolean;
   initialCategory?: SettingsCategoryId;
+  categoryNavNonce?: number;
   onBackToEditor: () => void;
   onSetTheme: (theme: string) => void;
   onSetSkinFlavor: (flavor: string) => void;
   onUpdateSettings: (settings: AppSettingsDto) => void;
+  onThemeStateChange?: (next: ThemeStateDto) => void;
   onResetDefaults: () => void;
   onRescanWallpaper: () => void;
   onToggleMcp: (enabled: boolean) => void;
@@ -48,6 +56,8 @@ export type SettingsCategoryId =
   | "preview"
   | "mcp"
   | "plugins"
+  | "browser"
+  | "ao3-upload"
   | "wrangling"
   | "shortcuts"
   | "flags";
@@ -59,12 +69,25 @@ interface CategoryMeta {
   keywords: string;
 }
 
-const CATEGORIES: CategoryMeta[] = [
+export const catLabelKey: Record<SettingsCategoryId, TranslationKey> = {
+  appearance: "settings.cat.appearance",
+  editor: "settings.cat.editor",
+  preview: "settings.cat.preview",
+  mcp: "settings.cat.mcp",
+  plugins: "settings.cat.plugins",
+  browser: "settings.cat.browser",
+  "ao3-upload": "settings.cat.ao3Upload",
+  wrangling: "settings.cat.wrangling",
+  shortcuts: "settings.cat.shortcuts",
+  flags: "settings.cat.flags",
+};
+
+export const CATEGORIES: CategoryMeta[] = [
   {
     id: "appearance",
     label: "Appearance & Theme",
     icon: "palette",
-    keywords: "theme surface reversi paper light oled darker follow system material you wallpaper accent context menu style",
+    keywords: "theme surface reversi paper light oled darker follow system material you wallpaper accent context menu style customizer color tint texture corners density button feel preview",
   },
   {
     id: "editor",
@@ -82,13 +105,25 @@ const CATEGORIES: CategoryMeta[] = [
     id: "mcp",
     label: "AI & MCP Server",
     icon: "hub",
-    keywords: "mcp ipc streamable http bearer 26303 ask write read-only approval revision reload client config revoke llama.cpp local model prompt",
+    keywords: "mcp ipc streamable http bearer 26303 ask write read-only approval revision reload client config revoke llama.cpp local model prompt antigravity agy agent quota orchestrator side question chromium",
   },
   {
     id: "plugins",
     label: "Plugins & Security",
     icon: "shield",
     keywords: "plugins sandbox er forbid unsafe code domain quarantine memory cap api access marketplace",
+  },
+  {
+    id: "browser",
+    label: "Browser",
+    icon: "public",
+    keywords: "browser webview gif animated image download size mb limit do not track dnt javascript privacy media",
+  },
+  {
+    id: "ao3-upload",
+    label: "AO3 Direct Upload",
+    icon: "cloud_upload",
+    keywords: "ao3 archive of our own direct upload beta cookie vault auth draft ask publish cloudflare",
   },
   {
     id: "wrangling",
@@ -112,8 +147,8 @@ const CATEGORIES: CategoryMeta[] = [
 
 interface ThemeCardOption {
   id: "system" | "paper-light" | "reversi" | "darker";
-  label: string;
-  description: string;
+  labelKey: TranslationKey;
+  descKey: TranslationKey;
   previewBg: string;
   previewSurface: string;
   previewAccent: string;
@@ -124,8 +159,8 @@ interface ThemeCardOption {
 const THEME_CARDS: ThemeCardOption[] = [
   {
     id: "system",
-    label: "Follow System",
-    description: "Matches your OS dark or light mode.",
+    labelKey: "settings.theme.system.label",
+    descKey: "settings.theme.system.desc",
     previewBg: "#1e1b1c",
     previewSurface: "#faf7f4",
     previewAccent: "#990000",
@@ -134,8 +169,8 @@ const THEME_CARDS: ThemeCardOption[] = [
   },
   {
     id: "paper-light",
-    label: "Paper Light",
-    description: "Warm editorial paper for daylight drafting.",
+    labelKey: "settings.theme.paperLight.label",
+    descKey: "settings.theme.paperLight.desc",
     previewBg: "#faf7f4",
     previewSurface: "#f1ebe5",
     previewAccent: "#990000",
@@ -143,8 +178,8 @@ const THEME_CARDS: ThemeCardOption[] = [
   },
   {
     id: "reversi",
-    label: "AO3 Reversi",
-    description: "Signature dark charcoal studio with lifted crimson.",
+    labelKey: "settings.theme.reversi.label",
+    descKey: "settings.theme.reversi.desc",
     previewBg: "#141213",
     previewSurface: "#1e1b1c",
     previewAccent: "#f07a7a",
@@ -152,8 +187,8 @@ const THEME_CARDS: ThemeCardOption[] = [
   },
   {
     id: "darker",
-    label: "OLED Darker",
-    description: "True black canvas for low-light focus.",
+    labelKey: "settings.theme.darker.label",
+    descKey: "settings.theme.darker.desc",
     previewBg: "#000000",
     previewSurface: "#0c0b0d",
     previewAccent: "#f07a7a",
@@ -161,51 +196,53 @@ const THEME_CARDS: ThemeCardOption[] = [
   },
 ];
 
-const MENU_STYLE_OPTIONS: SelectOption[] = [
-  { value: "material-expressive", label: "Material 3 Expressive (Default)" },
-  { value: "material-compact", label: "Material 3 Compact" },
-  { value: "material-tonal", label: "Material 3 Tonal" },
+const MENU_STYLE_KEYS: { value: ContextMenuStyle; labelKey: TranslationKey }[] = [
+  { value: "material-expressive", labelKey: "settings.menuStyle.expressive" },
+  { value: "material-compact", labelKey: "settings.menuStyle.compact" },
+  { value: "material-tonal", labelKey: "settings.menuStyle.tonal" },
 ];
 
-const PROSE_FONT_OPTIONS: SelectOption[] = [
-  { value: "Literata", label: "Literata", description: "Editorial serif tuned for long-form prose" },
-  { value: "Georgia", label: "Georgia", description: "Classic system reading serif" },
-  { value: "Plus Jakarta Sans", label: "Plus Jakarta Sans", description: "Clean geometric sans-serif" },
+const PROSE_FONT_KEYS: { value: string; label: string; descKey: TranslationKey }[] = [
+  { value: "Literata", label: "Literata", descKey: "settings.editor.font.literataDesc" },
+  { value: "Georgia", label: "Georgia", descKey: "settings.editor.font.georgiaDesc" },
+  { value: "Plus Jakarta Sans", label: "Plus Jakarta Sans", descKey: "settings.editor.font.jakartaDesc" },
 ];
 
-const CODE_FONT_OPTIONS: SelectOption[] = [
-  { value: "IBM Plex Mono", label: "IBM Plex Mono", description: "Crisp monospace for HTML tags and CSS" },
-  { value: "monospace", label: "System Monospace", description: "Default platform fixed-width font" },
+const CODE_FONT_KEYS: { value: string; labelKey?: TranslationKey; label?: string; descKey: TranslationKey }[] = [
+  { value: "IBM Plex Mono", label: "IBM Plex Mono", descKey: "settings.editor.font.ibmMonoDesc" },
+  { value: "monospace", labelKey: "settings.editor.font.sysMonoLabel", descKey: "settings.editor.font.sysMonoDesc" },
 ];
 
-const FONT_SIZE_OPTIONS: SelectOption[] = [
-  { value: "14", label: "14 px", description: "Compact manuscript measure" },
-  { value: "15", label: "15 px", description: "Slightly tighter reading size" },
-  { value: "16", label: "16 px", description: "Default editorial prose size" },
-  { value: "18", label: "18 px", description: "Comfortable large print" },
-  { value: "20", label: "20 px", description: "High-visibility drafting size" },
+const FONT_SIZE_KEYS: { value: string; label: string; descKey: TranslationKey }[] = [
+  { value: "14", label: "14 px", descKey: "settings.editor.fontSize.14Desc" },
+  { value: "15", label: "15 px", descKey: "settings.editor.fontSize.15Desc" },
+  { value: "16", label: "16 px", descKey: "settings.editor.fontSize.16Desc" },
+  { value: "18", label: "18 px", descKey: "settings.editor.fontSize.18Desc" },
+  { value: "20", label: "20 px", descKey: "settings.editor.fontSize.20Desc" },
 ];
 
 interface ShortcutEntry {
-  action: string;
-  scope: string;
+  actionKey: TranslationKey;
+  scopeKey: TranslationKey;
   keys: string;
 }
 
 const KEYBOARD_SHORTCUTS: ShortcutEntry[] = [
-  { action: "New Project", scope: "Global", keys: "Ctrl+N" },
-  { action: "Open Project", scope: "Global", keys: "Ctrl+O" },
-  { action: "Save Project", scope: "Editor", keys: "Ctrl+S" },
-  { action: "Save Project As", scope: "Editor", keys: "Ctrl+Shift+S" },
-  { action: "Toggle AO3 Live Preview", scope: "Editor", keys: "Ctrl+P" },
-  { action: "Find in Chapter", scope: "Editor", keys: "Ctrl+F" },
-  { action: "Find and Replace", scope: "Editor", keys: "Ctrl+R" },
-  { action: "Switch to Rich Text Mode", scope: "Editor", keys: "Ctrl+1" },
-  { action: "Switch to Raw HTML Mode", scope: "Editor", keys: "Ctrl+2" },
-  { action: "Switch to Work Skin CSS", scope: "Editor", keys: "Ctrl+3" },
-  { action: "Open Settings & Preferences", scope: "Global", keys: "Ctrl+," },
-  { action: "Open Help Guide", scope: "Global", keys: "F1" },
-  { action: "Close Active Menu or Dialog", scope: "Global", keys: "Esc" },
+  { actionKey: "settings.shortcuts.newProject", scopeKey: "settings.shortcuts.scopeGlobal", keys: "Ctrl+N" },
+  { actionKey: "settings.shortcuts.openProject", scopeKey: "settings.shortcuts.scopeGlobal", keys: "Ctrl+O" },
+  { actionKey: "settings.shortcuts.saveProject", scopeKey: "settings.shortcuts.scopeEditor", keys: "Ctrl+S" },
+  { actionKey: "settings.shortcuts.saveProjectAs", scopeKey: "settings.shortcuts.scopeEditor", keys: "Ctrl+Shift+S" },
+  { actionKey: "settings.shortcuts.togglePreview", scopeKey: "settings.shortcuts.scopeEditor", keys: "Ctrl+P" },
+  { actionKey: "settings.shortcuts.findInChapter", scopeKey: "settings.shortcuts.scopeEditor", keys: "Ctrl+F" },
+  { actionKey: "nav.search", scopeKey: "settings.shortcuts.scopeEditor", keys: "Ctrl+Shift+F" },
+  { actionKey: "projectSearch.replace", scopeKey: "settings.shortcuts.scopeEditor", keys: "Ctrl+Shift+H" },
+  { actionKey: "settings.shortcuts.findReplace", scopeKey: "settings.shortcuts.scopeEditor", keys: "Ctrl+R" },
+  { actionKey: "settings.shortcuts.modeRich", scopeKey: "settings.shortcuts.scopeEditor", keys: "Ctrl+1" },
+  { actionKey: "settings.shortcuts.modeHtml", scopeKey: "settings.shortcuts.scopeEditor", keys: "Ctrl+2" },
+  { actionKey: "settings.shortcuts.modeCss", scopeKey: "settings.shortcuts.scopeEditor", keys: "Ctrl+3" },
+  { actionKey: "settings.shortcuts.openSettings", scopeKey: "settings.shortcuts.scopeGlobal", keys: "Ctrl+," },
+  { actionKey: "settings.shortcuts.openHelp", scopeKey: "settings.shortcuts.scopeGlobal", keys: "F1" },
+  { actionKey: "settings.shortcuts.closeActive", scopeKey: "settings.shortcuts.scopeGlobal", keys: "Esc" },
 ];
 
 function resolveSelectedThemeCard(themeState: ThemeStateDto): ThemeCardOption["id"] {
@@ -233,26 +270,23 @@ type HttpOverrideFlagKey =
 
 const HTTP_OVERRIDE_FLAGS: {
   key: HttpOverrideFlagKey;
-  label: string;
-  description: string;
+  labelKey: TranslationKey;
+  descKey: TranslationKey;
 }[] = [
   {
     key: "flagAllowHttpBuiltinBrowser",
-    label: "Allow HTTP in Official Built-in Browser",
-    description:
-      "Allow unencrypted http:// pages inside Ensemble's official built-in browser window. Keep OFF unless testing a known local or legacy endpoint.",
+    labelKey: "settings.flags.httpBuiltinLabel",
+    descKey: "settings.flags.httpBuiltinDesc",
   },
   {
     key: "flagAllowHttpPluginBrowser",
-    label: "Allow HTTP in Plugin Browser Summons",
-    description:
-      "Allow .er plugins using browser.open() to summon unencrypted http:// pages on allowlisted domains (zero-redirect and homograph blocks still apply).",
+    labelKey: "settings.flags.httpPluginBrowserLabel",
+    descKey: "settings.flags.httpPluginBrowserDesc",
   },
   {
     key: "flagAllowHttpPlugins",
-    label: "Allow HTTP Requests in Ensemble Plugins",
-    description:
-      "Allow unencrypted requests to approved remote hosts. Leave this off for llama.cpp. Approved localhost and 127.0.0.1 requests already work.",
+    labelKey: "settings.flags.httpPluginsLabel",
+    descKey: "settings.flags.httpPluginsDesc",
   },
 ];
 
@@ -261,10 +295,12 @@ export function SettingsScreen({
   mcpStatus,
   hasActiveProject,
   initialCategory = "appearance",
+  categoryNavNonce = 0,
   onBackToEditor,
   onSetTheme,
   onSetSkinFlavor,
   onUpdateSettings,
+  onThemeStateChange,
   onResetDefaults,
   onRescanWallpaper,
   onToggleMcp,
@@ -280,6 +316,7 @@ export function SettingsScreen({
 }: SettingsScreenProps) {
   const searchInputId = useId();
   const flagsAckCheckboxId = useId();
+  const { t, locales } = useI18n();
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>(initialCategory);
   const [searchQuery, setSearchQuery] = useState("");
   const [flagsAckChecked, setFlagsAckChecked] = useState(false);
@@ -293,10 +330,31 @@ export function SettingsScreen({
   const [wranglingBusy, setWranglingBusy] = useState<"check" | "sync" | "clear" | null>(null);
   const [wranglingMsg, setWranglingMsg] = useState<{ tone: "info" | "success" | "error"; text: string } | null>(null);
   const [localModelOpen, setLocalModelOpen] = useState(false);
+  const [clearBrowserCache, setClearBrowserCache] = useState(true);
+  const [clearBrowserCookies, setClearBrowserCookies] = useState(true);
+  const [clearingBrowserData, setClearingBrowserData] = useState(false);
+  const [clearBrowserMsg, setClearBrowserMsg] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [ao3UploadStatus, setAo3UploadStatus] = useState<Ao3UploadStatusDto | null>(null);
+  const [ao3UploadLoading, setAo3UploadLoading] = useState(false);
+  const [ao3UploadStage, setAo3UploadStage] = useState<Ao3UploadStage>("idle");
+  const [ao3UploadBusy, setAo3UploadBusy] = useState<
+    "browser" | "capture" | "verify" | "clear" | "mode" | null
+  >(null);
+  const [ao3UploadMsg, setAo3UploadMsg] = useState<{
+    tone: "info" | "warning" | "success" | "error";
+    title?: string;
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     setActiveCategory(initialCategory);
-  }, [initialCategory]);
+    setSearchQuery("");
+    const contentEl = document.querySelector<HTMLElement>(".settings-content");
+    if (contentEl) contentEl.scrollTo({ top: 0 });
+  }, [initialCategory, categoryNavNonce]);
 
   useEffect(() => {
     if (activeCategory !== "flags" && !themeState.settings.experimentalFlagsAcknowledged) return;
@@ -344,17 +402,17 @@ export function SettingsScreen({
       if (status.updateAvailable && status.latestAvailableTag) {
         setWranglingMsg({
           tone: "info",
-          text: `Approved JSON release ${status.latestAvailableTag} is available.`,
+          text: t("settings.wrangling.msgUpdateAvailable", { tag: status.latestAvailableTag }),
         });
       } else if (status.latestAvailableTag) {
         setWranglingMsg({
           tone: "success",
-          text: `Up to date with approved release ${status.latestAvailableTag}.`,
+          text: t("settings.wrangling.msgUpToDate", { tag: status.latestAvailableTag }),
         });
       } else {
         setWranglingMsg({
           tone: "info",
-          text: "Checked wrangling repository. No public SemVer release tag has been published yet; continuing with the built-in starter dataset.",
+          text: t("settings.wrangling.msgNoRelease"),
         });
       }
     } catch (err) {
@@ -375,7 +433,10 @@ export function SettingsScreen({
       setWranglingStatus(status);
       setWranglingMsg({
         tone: "success",
-        text: `Cached verified JSON release ${status.installedTag ?? "latest"} (${status.shardCount} shards).`,
+        text: t("settings.wrangling.msgSynced", {
+          tag: status.installedTag ?? "latest",
+          count: status.shardCount,
+        }),
       });
     } catch (err) {
       setWranglingMsg({
@@ -395,7 +456,7 @@ export function SettingsScreen({
       setWranglingStatus(status);
       setWranglingMsg({
         tone: "info",
-        text: "Cleared local wrangling cache. Reverted to built-in starter index.",
+        text: t("settings.wrangling.msgCleared"),
       });
     } catch (err) {
       setWranglingMsg({
@@ -458,6 +519,8 @@ export function SettingsScreen({
       mcpAllowDiskReload: false,
       mcpRequireChapterRevision: false,
       mcpHttpEnabled: false,
+      mcpChapterReadLimit: 3,
+      mcpAllowFullChapterRead: false,
     });
     if (mcpStatus.activeGrants.length > 0) {
       onRevokeAllMcpGrants();
@@ -468,7 +531,7 @@ export function SettingsScreen({
   const showAppearanceTheme = isSearching
     ? matchesFilter(
         normalizedQuery,
-        "theme surface mode follow system paper light ao3 reversi oled darker appearance",
+        "theme surface mode follow system paper light ao3 reversi oled darker appearance language filipino taglish wika localization region customizer color accent tint texture corners density button feel preview",
       )
     : activeCategory === "appearance";
 
@@ -505,7 +568,7 @@ export function SettingsScreen({
   const showMcpServer = isSearching
     ? matchesFilter(
         normalizedQuery,
-        "ai embedded mcp server local ipc streamable http bearer 26303 ask write read-only approval revision reload install client config reset mcp defaults",
+        "ai embedded mcp server local ipc streamable http bearer 26303 ask write read-only approval revision reload install client config reset mcp defaults antigravity agy agent quota orchestrator side question chromium",
         mcpStatus.endpoint || mcpStatus.ipcPath,
       )
     : activeCategory === "mcp";
@@ -521,6 +584,82 @@ export function SettingsScreen({
       )
     : activeCategory === "plugins";
 
+  const showBrowser = isSearching
+    ? matchesFilter(
+        normalizedQuery,
+        "browser webview gif animated image download size mb limit do not track dnt javascript privacy media",
+      )
+    : activeCategory === "browser";
+
+  const showAo3Upload = isSearching
+    ? matchesFilter(
+        normalizedQuery,
+        "ao3 archive of our own direct upload beta cookie vault auth draft ask publish cloudflare",
+      )
+    : activeCategory === "ao3-upload";
+
+  const ao3UploadRelevant = showAo3Upload && themeState.settings.flagAo3DirectUpload;
+
+  useEffect(() => {
+    if (!ao3UploadRelevant) {
+      setAo3UploadStage("idle");
+      return;
+    }
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void api
+      .onAo3UploadStage((stage) => {
+        if (!disposed) setAo3UploadStage(stage);
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [ao3UploadRelevant]);
+
+  useEffect(() => {
+    if (!ao3UploadRelevant) return;
+    let cancelled = false;
+    setAo3UploadLoading(true);
+    void api
+      .ao3UploadGetStatus()
+      .then((status) => {
+        if (!cancelled) setAo3UploadStatus(status);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setAo3UploadLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ao3UploadRelevant]);
+
+  const ao3UploadActiveStageLabel =
+    ao3UploadStage === "decrypting"
+      ? t("settings.ao3Upload.stageDecrypting")
+      : ao3UploadStage === "encrypting"
+        ? t("settings.ao3Upload.stageEncrypting")
+        : ao3UploadStage === "verifying"
+          ? t("settings.ao3Upload.stageVerifying")
+          : ao3UploadBusy === "clear"
+            ? t("settings.ao3Upload.stageClearing")
+            : ao3UploadBusy === "capture"
+              ? t("settings.ao3Upload.stageEncrypting")
+              : ao3UploadBusy === "verify"
+                ? t("settings.ao3Upload.stageVerifying")
+                : ao3UploadLoading
+                  ? t("settings.ao3Upload.stageLoading")
+                  : null;
+
   const showWrangling = isSearching
     ? matchesFilter(
         normalizedQuery,
@@ -528,12 +667,53 @@ export function SettingsScreen({
       )
     : activeCategory === "wrangling";
 
+  const menuStyleOptions = useMemo<SelectOption[]>(
+    () => MENU_STYLE_KEYS.map((item) => ({ value: item.value, label: t(item.labelKey) })),
+    [t],
+  );
+
+  const proseFontOptions = useMemo<SelectOption[]>(
+    () =>
+      PROSE_FONT_KEYS.map((item) => ({
+        value: item.value,
+        label: item.label,
+        description: t(item.descKey),
+      })),
+    [t],
+  );
+
+  const codeFontOptions = useMemo<SelectOption[]>(
+    () =>
+      CODE_FONT_KEYS.map((item) => ({
+        value: item.value,
+        label: item.labelKey ? t(item.labelKey) : item.label ?? item.value,
+        description: t(item.descKey),
+      })),
+    [t],
+  );
+
+  const fontSizeOptions = useMemo<SelectOption[]>(
+    () =>
+      FONT_SIZE_KEYS.map((item) => ({
+        value: item.value,
+        label: item.label,
+        description: t(item.descKey),
+      })),
+    [t],
+  );
+
   const filteredShortcuts = useMemo(() => {
     if (!isSearching) return KEYBOARD_SHORTCUTS;
     return KEYBOARD_SHORTCUTS.filter((item) =>
-      matchesFilter(normalizedQuery, item.action, item.scope, item.keys, "keyboard shortcut"),
+      matchesFilter(
+        normalizedQuery,
+        t(item.actionKey),
+        t(item.scopeKey),
+        item.keys,
+        "keyboard shortcut",
+      ),
     );
-  }, [isSearching, normalizedQuery]);
+  }, [isSearching, normalizedQuery, t]);
 
   const showShortcuts = isSearching
     ? filteredShortcuts.length > 0
@@ -567,19 +747,20 @@ export function SettingsScreen({
     showMcpServer ||
     showLocalModel ||
     showPluginsSecurity ||
+    showBrowser ||
     showWrangling ||
     showShortcuts ||
     showFlags;
 
-  const proseFontValue = PROSE_FONT_OPTIONS.some((o) => o.value === themeState.settings.proseFont)
+  const proseFontValue = proseFontOptions.some((o) => o.value === themeState.settings.proseFont)
     ? themeState.settings.proseFont
     : "Literata";
 
-  const codeFontValue = CODE_FONT_OPTIONS.some((o) => o.value === themeState.settings.codeFont)
+  const codeFontValue = codeFontOptions.some((o) => o.value === themeState.settings.codeFont)
     ? themeState.settings.codeFont
     : "IBM Plex Mono";
 
-  const fontSizeValue = FONT_SIZE_OPTIONS.some(
+  const fontSizeValue = fontSizeOptions.some(
     (o) => o.value === String(themeState.settings.proseFontSize),
   )
     ? String(themeState.settings.proseFontSize)
@@ -591,18 +772,18 @@ export function SettingsScreen({
         <div className="settings-topbar__left">
           {showHeaderBack && (
             <Button variant="tonal" size="sm" icon="arrow_back" onClick={onBackToEditor}>
-              {hasActiveProject ? "Back to Editor" : "Back to Welcome"}
+              {hasActiveProject ? t("settings.backToEditor") : t("settings.backToWelcome")}
             </Button>
           )}
           <div className="settings-topbar__titles">
-            <h1 className="settings-topbar__heading">Settings & Preferences</h1>
+            <h1 className="settings-topbar__heading">{t("settings.heading")}</h1>
           </div>
         </div>
 
         <div className="settings-topbar__right">
           <div className="settings-search">
             <label htmlFor={searchInputId} className="settings-search__label">
-              Search settings
+              {t("settings.searchLabel")}
             </label>
             <div className="settings-search__box">
               <Icon name="search" size={16} className="settings-search__icon" />
@@ -610,7 +791,7 @@ export function SettingsScreen({
                 id={searchInputId}
                 type="search"
                 className="settings-search__input"
-                placeholder="Search settings..."
+                placeholder={t("settings.searchPlaceholder")}
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
               />
@@ -618,7 +799,7 @@ export function SettingsScreen({
                 <button
                   type="button"
                   className="settings-search__clear"
-                  aria-label="Clear settings search"
+                  aria-label={t("settings.searchClearAria")}
                   onClick={() => setSearchQuery("")}
                 >
                   <Icon name="close" size={14} />
@@ -627,13 +808,13 @@ export function SettingsScreen({
             </div>
           </div>
           <Button variant="outlined" size="sm" icon="restart_alt" onClick={onResetDefaults}>
-            Reset All Preferences
+            {t("settings.resetAll")}
           </Button>
         </div>
       </header>
 
       <div className="settings-layout">
-        <nav className="settings-rail" aria-label="Settings categories">
+        <nav className="settings-rail" aria-label={t("settings.categoriesAria")}>
           <ul className="settings-rail__list">
             {CATEGORIES.map((cat) => {
               const isActive = !isSearching && activeCategory === cat.id;
@@ -650,7 +831,7 @@ export function SettingsScreen({
                   >
                     {isActive && <span className="settings-rail__bar" aria-hidden="true" />}
                     <Icon name={cat.icon} size={18} filled={isActive} />
-                    <span className="settings-rail__label">{cat.label}</span>
+                    <span className="settings-rail__label">{t(catLabelKey[cat.id])}</span>
                   </button>
                 </li>
               );
@@ -658,15 +839,16 @@ export function SettingsScreen({
           </ul>
         </nav>
 
-        <main className="settings-content" aria-label="Settings panels">
+        <main className="settings-content" aria-label={t("settings.panelsAria")}>
           <div className="settings-content__inner">
             {isSearching && (
               <div className="settings-search-banner" role="status" aria-live="polite">
                 <span>
-                  Showing settings matching <strong>"{searchQuery.trim()}"</strong>
+                  {t("settings.searchShowingPrefix")}{" "}
+                  <strong>"{searchQuery.trim()}"</strong>
                 </span>
                 <Button variant="text" size="sm" onClick={() => setSearchQuery("")}>
-                  Clear filter
+                  {t("settings.searchClearFilter")}
                 </Button>
               </div>
             )}
@@ -674,11 +856,36 @@ export function SettingsScreen({
             {isSearching && !hasAnySearchMatch && (
               <EmptyStateCard
                 icon="search"
-                title={`No settings match "${searchQuery.trim()}"`}
-                description="Try searching for theme, font, Work Skin, MCP, sandbox, or shortcut keys."
-                actionLabel="Clear filter"
+                title={t("settings.searchEmptyTitle", { query: searchQuery.trim() })}
+                description={t("settings.searchEmptyDesc")}
+                actionLabel={t("settings.searchClearFilter")}
                 onAction={() => setSearchQuery("")}
               />
+            )}
+
+            {showAppearanceTheme && (
+              <section className="settings-card" aria-labelledby="settings-heading-language">
+                <div className="settings-card__header">
+                  <div>
+                    <h2 id="settings-heading-language" className="settings-card__title">
+                      {t("settings.languageHeading")}
+                    </h2>
+                    <p className="settings-card__subtitle">
+                      {t("settings.languageSubtitle")}
+                    </p>
+                  </div>
+                </div>
+                <SelectField
+                  label={t("settings.languageSelectLabel")}
+                  value={themeState.settings.uiLanguage ?? "en"}
+                  options={locales.map((loc) => ({
+                    value: loc.code,
+                    label: loc.label,
+                  }))}
+                  helperText={t("settings.languageHelper")}
+                  onChange={(val) => updateSetting("uiLanguage", val as UiLanguageCode)}
+                />
+              </section>
             )}
 
             {showAppearanceTheme && (
@@ -686,21 +893,21 @@ export function SettingsScreen({
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-theme" className="settings-card__title">
-                      Theme & Surface Mode
+                      {t("settings.themeHeading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Applies Editorial Material 3 tokens across the shell, toolbars, and manuscript canvas.
+                      {t("settings.themeSubtitle")}
                     </p>
                   </div>
                   <Button variant="outlined" size="sm" icon="restart_alt" onClick={handleResetTheme}>
-                    Reset Theme
+                    {t("settings.resetTheme")}
                   </Button>
                 </div>
 
                 <div
                   className="theme-preview-grid"
                   role="radiogroup"
-                  aria-label="Theme and surface mode"
+                  aria-label={t("settings.theme.groupAria")}
                 >
                   {THEME_CARDS.map((card) => {
                     const isSelected = activeThemeCard === card.id;
@@ -753,7 +960,7 @@ export function SettingsScreen({
 
                         <div className="theme-preview-card__meta">
                           <span className="theme-preview-card__title-row">
-                            <span className="theme-preview-card__title">{card.label}</span>
+                            <span className="theme-preview-card__title">{t(card.labelKey)}</span>
                             {isSelected && (
                               <Icon
                                 name="check_circle"
@@ -763,7 +970,7 @@ export function SettingsScreen({
                               />
                             )}
                           </span>
-                          <span className="theme-preview-card__desc">{card.description}</span>
+                          <span className="theme-preview-card__desc">{t(card.descKey)}</span>
                         </div>
                       </button>
                     );
@@ -777,22 +984,29 @@ export function SettingsScreen({
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-menustyle" className="settings-card__title">
-                      Context Menu & Popover Style
+                      {t("settings.menuStyleHeading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Replaces the native browser context menu (and disables Inspect Element) with an Editorial Material 3 menu across editors and inputs.
+                      {t("settings.menuStyleSubtitle")}
                     </p>
                   </div>
                 </div>
 
                 <SelectField
-                  label="Menu Density & Surface"
+                  label={t("settings.menuStyle.label")}
                   value={themeState.settings.contextMenuStyle || "material-expressive"}
-                  options={MENU_STYLE_OPTIONS}
-                  helperText="You can also switch menu styles directly from any right-click Menu Style submenu."
+                  options={menuStyleOptions}
+                  helperText={t("settings.menuStyle.helper")}
                   onChange={(val) => updateSetting("contextMenuStyle", val as ContextMenuStyle)}
                 />
               </section>
+            )}
+
+            {showAppearanceTheme && (
+              <AppearanceCustomizerCard
+                themeState={themeState}
+                onApply={(patch) => onUpdateSettings({ ...themeState.settings, ...patch })}
+              />
             )}
 
             {showMaterialYou && (
@@ -800,17 +1014,17 @@ export function SettingsScreen({
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-materialyou" className="settings-card__title">
-                      Material You Wallpaper Accent
+                      {t("settings.materialYou.heading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Extracts an adaptive accent color from your desktop wallpaper. Selecting Material You switches away from AO3 Reversi to neutral dark or light surfaces.
+                      {t("settings.materialYou.subtitle")}
                     </p>
                   </div>
                 </div>
 
                 <SwitchControl
-                  label="Use Material You Wallpaper Accent"
-                  description="Adapt tonal surface highlights from your active desktop background."
+                  label={t("settings.materialYou.toggleLabel")}
+                  description={t("settings.materialYou.toggleDesc")}
                   checked={themeState.isMaterialYou}
                   onChange={(checked) => onSetSkinFlavor(checked ? "materialyou" : "ensemble")}
                 />
@@ -824,10 +1038,10 @@ export function SettingsScreen({
                     />
                     <div className="settings-wallpaper-text">
                       <span className="settings-wallpaper-name">
-                        {themeState.wallpaperName || "Default Palette"}
+                        {themeState.wallpaperName || t("settings.materialYou.defaultPalette")}
                       </span>
                       <span className="settings-wallpaper-status">
-                        {themeState.wallpaperStatus || "AO3 Reversi editorial defaults"}
+                        {themeState.wallpaperStatus || t("settings.materialYou.defaultStatus")}
                       </span>
                     </div>
                   </div>
@@ -837,7 +1051,7 @@ export function SettingsScreen({
                     icon="refresh"
                     onClick={onRescanWallpaper}
                   >
-                    Rescan Wallpaper
+                    {t("settings.materialYou.rescan")}
                   </Button>
                 </div>
               </section>
@@ -848,10 +1062,10 @@ export function SettingsScreen({
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-typography" className="settings-card__title">
-                      Manuscript Typography
+                      {t("settings.editor.typographyHeading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Controls fonts and scale for the Rich Text canvas and Raw HTML / Work Skin CSS panes.
+                      {t("settings.editor.typographySubtitle")}
                     </p>
                   </div>
                   <Button
@@ -860,31 +1074,31 @@ export function SettingsScreen({
                     icon="restart_alt"
                     onClick={handleResetTypography}
                   >
-                    Reset Typography
+                    {t("settings.editor.resetTypography")}
                   </Button>
                 </div>
 
                 <div className="settings-fields-grid">
                   <SelectField
-                    label="Manuscript Prose Font"
+                    label={t("settings.editor.proseFontLabel")}
                     value={proseFontValue}
-                    options={PROSE_FONT_OPTIONS}
+                    options={proseFontOptions}
                     onChange={(val) => updateSetting("proseFont", val)}
-                    helperText="Used in Rich Text drafting and chapter headings."
+                    helperText={t("settings.editor.proseFontHelper")}
                   />
                   <SelectField
-                    label="HTML / CSS Code Font"
+                    label={t("settings.editor.codeFontLabel")}
                     value={codeFontValue}
-                    options={CODE_FONT_OPTIONS}
+                    options={codeFontOptions}
                     onChange={(val) => updateSetting("codeFont", val)}
-                    helperText="Used in Raw HTML and Work Skin CSS tabs."
+                    helperText={t("settings.editor.codeFontHelper")}
                   />
                   <SelectField
-                    label="Prose Font Size"
+                    label={t("settings.editor.fontSizeLabel")}
                     value={fontSizeValue}
-                    options={FONT_SIZE_OPTIONS}
+                    options={fontSizeOptions}
                     onChange={(val) => updateSetting("proseFontSize", Number(val))}
-                    helperText="Applies to manuscript body copy in Rich Text."
+                    helperText={t("settings.editor.fontSizeHelper")}
                   />
                 </div>
               </section>
@@ -895,36 +1109,36 @@ export function SettingsScreen({
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-editor-behavior" className="settings-card__title">
-                      HTML Formatting & Linting
+                      {t("settings.editor.behaviorHeading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Keep markup compliant with AO3 tag rules and preserve drafting context between mode switches.
+                      {t("settings.editor.behaviorSubtitle")}
                     </p>
                   </div>
                 </div>
 
                 <div className="settings-switch-list">
                   <SwitchControl
-                    label="Auto-Format AO3 HTML on Save"
-                    description="Normalize indentation and paragraph breaks before writing .ao3proj archives."
+                    label={t("settings.editor.autoFormatLabel")}
+                    description={t("settings.editor.autoFormatDesc")}
                     checked={themeState.settings.autoFormatHtml}
                     onChange={(checked) => updateSetting("autoFormatHtml", checked)}
                   />
                   <SwitchControl
-                    label="Highlight AO3 Tag Errors Inline"
-                    description="Underline disallowed attributes, inline styles, and unclosed tags in Raw HTML."
+                    label={t("settings.editor.highlightErrorsLabel")}
+                    description={t("settings.editor.highlightErrorsDesc")}
                     checked={themeState.settings.highlightErrors}
                     onChange={(checked) => updateSetting("highlightErrors", checked)}
                   />
                   <SwitchControl
-                    label="Show Hover Element Info"
-                    description="Display AO3 tag allowance and Work Skin class details on hover."
+                    label={t("settings.editor.hoverInfoLabel")}
+                    description={t("settings.editor.hoverInfoDesc")}
                     checked={themeState.settings.hoverElementInfo}
                     onChange={(checked) => updateSetting("hoverElementInfo", checked)}
                   />
                   <SwitchControl
-                    label="Preserve Scroll & Cursor Across Mode Tabs"
-                    description="Retain scroll position, selection, and undo history when switching between Rich Text, Raw HTML, and Work Skin CSS."
+                    label={t("settings.editor.preserveTabLabel")}
+                    description={t("settings.editor.preserveTabDesc")}
                     checked={themeState.settings.preserveTabState}
                     onChange={(checked) => updateSetting("preserveTabState", checked)}
                   />
@@ -937,24 +1151,24 @@ export function SettingsScreen({
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-preview" className="settings-card__title">
-                      AO3 Preview & Rendering
+                      {t("settings.preview.heading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Configure how the live #workskin preview mirrors Archive of Our Own stylesheets.
+                      {t("settings.preview.subtitle")}
                     </p>
                   </div>
                 </div>
 
                 <div className="settings-switch-list">
                   <SwitchControl
-                    label="Mimic AO3 #workskin Body"
-                    description="Scope live preview rules to AO3's userstuff and #workskin container defaults."
+                    label={t("settings.preview.mimicBodyLabel")}
+                    description={t("settings.preview.mimicBodyDesc")}
                     checked={themeState.settings.mimicAo3Body}
                     onChange={(checked) => updateSetting("mimicAo3Body", checked)}
                   />
                   <SwitchControl
-                    label="GPU Hardware Acceleration"
-                    description="Use WebView hardware compositing for smoother scrolling in long multi-chapter works."
+                    label={t("settings.preview.gpuLabel")}
+                    description={t("settings.preview.gpuDesc")}
                     checked={themeState.settings.gpuAcceleration}
                     onChange={(checked) => updateSetting("gpuAcceleration", checked)}
                   />
@@ -967,10 +1181,10 @@ export function SettingsScreen({
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-mcp" className="settings-card__title">
-                      AI &amp; Embedded MCP Server
+                      {t("settings.mcp.heading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Expose live project chapters, AO3 lint checks, and Lore Graph tools over a private Local OS IPC socket or opt-in Streamable HTTP.
+                      {t("settings.mcp.subtitle")}
                     </p>
                   </div>
                 </div>
@@ -993,23 +1207,25 @@ export function SettingsScreen({
                       />
                       <span>
                         {mcpStatus.running && themeState.settings.allowMcpAccess
-                          ? `Active via Local OS IPC (${mcpStatus.connectedClients} ${mcpStatus.connectedClients === 1 ? "session" : "sessions"})`
+                          ? mcpStatus.connectedClients === 1
+                            ? t("settings.mcp.statusActiveOne", { count: mcpStatus.connectedClients })
+                            : t("settings.mcp.statusActiveMany", { count: mcpStatus.connectedClients })
                           : mcpStatus.running
-                            ? "MCP access is turned off"
-                            : "Embedded MCP server is stopped"}
+                            ? t("settings.mcp.statusOff")
+                            : t("settings.mcp.statusStopped")}
                       </span>
                     </span>
                     <code className="settings-mcp-endpoint-box__code">
-                      {mcpStatus.ipcPath || "Local OS IPC"}
+                      {mcpStatus.ipcPath || t("settings.mcp.ipcFallback")}
                     </code>
                     {mcpStatus.httpEnabled && mcpStatus.endpoint && (
                       <span className="settings-mcp-endpoint-box__discovery">
-                        Streamable HTTP (Bearer auth): <code>{mcpStatus.endpoint}</code>
+                        {t("settings.mcp.httpLabel")} <code>{mcpStatus.endpoint}</code>
                       </span>
                     )}
                     {mcpStatus.discoveryFilePath && (
                       <span className="settings-mcp-endpoint-box__discovery">
-                        Discovery file: <code>{mcpStatus.discoveryFilePath}</code>
+                        {t("settings.mcp.discoveryLabel")} <code>{mcpStatus.discoveryFilePath}</code>
                       </span>
                     )}
                   </div>
@@ -1019,14 +1235,18 @@ export function SettingsScreen({
                     icon={copiedEndpoint ? "check" : "content_copy"}
                     onClick={handleCopyEndpoint}
                   >
-                    {copiedEndpoint ? "Copied" : mcpStatus.httpEnabled ? "Copy Endpoint" : "Copy IPC Path"}
+                    {copiedEndpoint
+                      ? t("settings.mcp.copied")
+                      : mcpStatus.httpEnabled
+                        ? t("settings.mcp.copyEndpoint")
+                        : t("settings.mcp.copyIpcPath")}
                   </Button>
                 </div>
 
                 <div className="settings-switch-list">
                   <SwitchControl
-                    label="Allow MCP access"
-                    description="Master gate for all external AI assistants. When turned off, tool calls, resources, and local HTTP access fail immediately."
+                    label={t("settings.mcp.allowAccessLabel")}
+                    description={t("settings.mcp.allowAccessDesc")}
                     checked={themeState.settings.allowMcpAccess}
                     onChange={(checked) => onToggleMcp(checked)}
                   />
@@ -1035,26 +1255,26 @@ export function SettingsScreen({
                 <fieldset
                   className="settings-radio-group"
                   role="radiogroup"
-                  aria-label="MCP Agent Access Mode"
+                  aria-label={t("settings.mcp.accessModeAria")}
                   disabled={!themeState.settings.allowMcpAccess}
                 >
-                  <legend className="settings-radio-group__legend">Agent Access Mode</legend>
+                  <legend className="settings-radio-group__legend">{t("settings.mcp.accessModeLegend")}</legend>
                   {(
                     [
                       {
                         value: "ask-before-write",
-                        title: "Ask before write (Recommended)",
-                        desc: "Read tools and resources run immediately. Write and delete tools pause for your decision.",
+                        title: t("settings.mcp.mode.askTitle"),
+                        desc: t("settings.mcp.mode.askDesc"),
                       },
                       {
                         value: "always-allow",
-                        title: "Always allow",
-                        desc: "Permit both reads and writes without prompts during trusted local sessions.",
+                        title: t("settings.mcp.mode.allowTitle"),
+                        desc: t("settings.mcp.mode.allowDesc"),
                       },
                       {
                         value: "read-only",
-                        title: "Read-only",
-                        desc: "Allow reading project chapters and resources while blocking every write or delete call.",
+                        title: t("settings.mcp.mode.readOnlyTitle"),
+                        desc: t("settings.mcp.mode.readOnlyDesc"),
                       },
                     ] as const
                   ).map((opt) => {
@@ -1084,22 +1304,66 @@ export function SettingsScreen({
 
                 <div className="settings-switch-list">
                   <SwitchControl
-                    label="Allow agent-triggered disk reloads"
-                    description="Conditional flag (default OFF): enables reload_project with fromDisk: true when external workflows alter your .ao3proj file."
+                    label={t("settings.mcp.diskReloadLabel")}
+                    description={t("settings.mcp.diskReloadDesc")}
                     checked={themeState.settings.mcpAllowDiskReload}
                     disabled={!themeState.settings.allowMcpAccess}
                     onChange={(checked) => updateSetting("mcpAllowDiskReload", checked)}
                   />
                   <SwitchControl
-                    label="Require optimistic chapter revision checks"
-                    description="Conditional flag (default OFF): requires expectedRevision from get_chapter on chapter writes. Provided revisions are always verified."
+                    label={t("settings.mcp.revisionCheckLabel")}
+                    description={t("settings.mcp.revisionCheckDesc")}
                     checked={themeState.settings.mcpRequireChapterRevision}
                     disabled={!themeState.settings.allowMcpAccess}
                     onChange={(checked) => updateSetting("mcpRequireChapterRevision", checked)}
                   />
                   <SwitchControl
-                    label="Enable local Streamable HTTP endpoint"
-                    description="Conditional flag (default OFF): starts the loopback Bearer-authenticated /mcp HTTP server alongside Local OS IPC."
+                    label={t("settings.mcp.fullChapterReadLabel")}
+                    description={t("settings.mcp.fullChapterReadDesc")}
+                    checked={Boolean(themeState.settings.mcpAllowFullChapterRead)}
+                    disabled={!themeState.settings.allowMcpAccess}
+                    onChange={(checked) => updateSetting("mcpAllowFullChapterRead", checked)}
+                  />
+                  <div
+                    className="settings-size-row"
+                    style={{
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      padding: "6px 2px",
+                    }}
+                  >
+                    <div>
+                      <div className="form-field__label" style={{ margin: 0 }}>
+                        {t("settings.mcp.chapterReadLimitLabel")}
+                      </div>
+                      <p className="form-field__helper" style={{ margin: "2px 0 0" }}>
+                        {t("settings.mcp.chapterReadLimitDesc")}
+                      </p>
+                    </div>
+                    <select
+                      className="form-input"
+                      style={{ width: "auto", minWidth: 112 }}
+                      aria-label={t("settings.mcp.chapterReadLimitLabel")}
+                      disabled={
+                        !themeState.settings.allowMcpAccess ||
+                        Boolean(themeState.settings.mcpAllowFullChapterRead) ||
+                        themeState.settings.mcpAccessMode === "always-allow"
+                      }
+                      value={themeState.settings.mcpChapterReadLimit ?? 3}
+                      onChange={(e) =>
+                        updateSetting("mcpChapterReadLimit", Number(e.target.value))
+                      }
+                    >
+                      <option value={1}>1 chapter</option>
+                      <option value={3}>3 chapters</option>
+                      <option value={5}>5 chapters</option>
+                      <option value={10}>10 chapters</option>
+                    </select>
+                  </div>
+                  <SwitchControl
+                    label={t("settings.mcp.httpEnabledLabel")}
+                    description={t("settings.mcp.httpEnabledDesc")}
                     checked={themeState.settings.mcpHttpEnabled}
                     disabled={!themeState.settings.allowMcpAccess}
                     onChange={(checked) => updateSetting("mcpHttpEnabled", checked)}
@@ -1112,18 +1376,24 @@ export function SettingsScreen({
                     role="status"
                   >
                     <div>
-                      <strong>{mcpTestError ? "Connection probe failed" : mcpTestResult?.statusMessage}</strong>
+                      <strong>{mcpTestError ? t("settings.mcp.testFailed") : mcpTestResult?.statusMessage}</strong>
                       {mcpTestError && <span>: {mcpTestError}</span>}
                     </div>
                     {mcpTestResult && (
                       <div className="settings-mcp-test-result__meta">
-                        IPC: {mcpTestResult.ipcReachable ? "reachable" : "offline"} | HTTP:{" "}
+                        {t("settings.mcp.metaIpc")}:{" "}
+                        {mcpTestResult.ipcReachable
+                          ? t("settings.mcp.metaReachable")
+                          : t("settings.mcp.metaOffline")}{" "}
+                        | {t("settings.mcp.metaHttp")}:{" "}
                         {mcpTestResult.httpEnabled
                           ? mcpTestResult.loopbackReachable
-                            ? `active (${mcpTestResult.httpAuthEnforced ? "Bearer + Origin enforced" : "open"})`
-                            : "unreachable"
-                          : "disabled"}{" "}
-                        | Latency: {mcpTestResult.latencyMs}ms
+                            ? mcpTestResult.httpAuthEnforced
+                              ? t("settings.mcp.metaHttpActiveAuth")
+                              : t("settings.mcp.metaHttpActiveOpen")
+                            : t("settings.mcp.metaHttpUnreachable")
+                          : t("settings.mcp.metaHttpDisabled")}{" "}
+                        | {t("settings.mcp.metaLatency", { ms: mcpTestResult.latencyMs })}
                       </div>
                     )}
                   </div>
@@ -1136,28 +1406,28 @@ export function SettingsScreen({
                     disabled={testingMcp}
                     onClick={() => void handleRunMcpTest()}
                   >
-                    {testingMcp ? "Testing..." : "Test Connection"}
+                    {testingMcp ? t("settings.mcp.testing") : t("settings.mcp.testConnection")}
                   </Button>
                   <Button variant="tonal" icon="hub" onClick={onInstallMcpConfigs}>
-                    Install MCP Client Config
+                    {t("settings.mcp.installConfigs")}
                   </Button>
                   {onOpenSkills && (
                     <Button variant="outlined" icon="menu_book" onClick={onOpenSkills}>
-                      Manage Agent Skills
+                      {t("settings.mcp.manageSkills")}
                     </Button>
                   )}
                   {mcpStatus.activeGrants.length > 0 && (
                     <Button variant="outlined" icon="block" onClick={onRevokeAllMcpGrants}>
-                      Revoke grants ({mcpStatus.activeGrants.length})
+                      {t("settings.mcp.revokeGrants", { count: mcpStatus.activeGrants.length })}
                     </Button>
                   )}
                   {mcpStatus.httpEnabled && onRotateMcpToken && (
                     <Button variant="outlined" icon="key" onClick={onRotateMcpToken}>
-                      Rotate Token &amp; Revoke Grants
+                      {t("settings.mcp.rotateToken")}
                     </Button>
                   )}
                   <Button variant="outlined" icon="restart_alt" onClick={handleResetMcpDefaults}>
-                    Reset MCP Defaults
+                    {t("settings.mcp.resetDefaults")}
                   </Button>
                 </div>
 
@@ -1165,19 +1435,40 @@ export function SettingsScreen({
                   <Icon name="menu_book" size={18} className="settings-security-well__icon" />
                   <div className="settings-security-well__body">
                     <div className="settings-security-well__title">
-                      Connect other MCP clients
+                      {t("settings.mcp.otherClientsTitle")}
                     </div>
                     <p className="settings-security-well__desc">
-                      In any MCP client that supports stdio, set the command to the path of the
-                      Ensemble executable and add <code>--mcp-bridge</code> as its argument.
-                      Install MCP Client Config also installs the bundled writing skills locally.
+                      {t("settings.mcp.otherClientsDescBefore")}{" "}
+                      <code>--mcp-bridge</code>{" "}
+                      {t("settings.mcp.otherClientsDescAfter")}
                     </p>
                   </div>
                 </div>
               </section>
             )}
 
-            {showLocalModel && (
+            {showMcpServer && !themeState.settings.allowMcpAccess && (
+              <div className="settings-note-banner" role="note">
+                <Icon name="visibility_off" size={16} />
+                <span>{t("settings.mcp.puristHiddenNote")}</span>
+              </div>
+            )}
+
+            {showMcpServer && (
+              <AntigravityIntegrationCard
+                themeState={themeState}
+                onUpdateSettings={onUpdateSettings}
+                onThemeStateChange={(next) => {
+                  if (onThemeStateChange) {
+                    onThemeStateChange(next);
+                  } else {
+                    onUpdateSettings(next.settings);
+                  }
+                }}
+              />
+            )}
+
+            {showLocalModel && themeState.settings.allowMcpAccess && (
               <details
                 className="local-model-options"
                 onToggle={({ currentTarget }) => {
@@ -1186,7 +1477,7 @@ export function SettingsScreen({
                 }}
               >
                 <summary>
-                  Local model options
+                  {t("settings.mcp.localModelSummary")}
                   <Icon name="expand_more" size={20} />
                 </summary>
                 <LocalModelForm
@@ -1201,10 +1492,10 @@ export function SettingsScreen({
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-plugins" className="settings-card__title">
-                      Plugins & Security Sandbox
+                      {t("settings.plugins.heading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Each .er plugin needs permission to contact a host. HTTPS is the default for remote requests.
+                      {t("settings.plugins.subtitle")}
                     </p>
                   </div>
                 </div>
@@ -1213,21 +1504,18 @@ export function SettingsScreen({
                   <Icon name="shield" size={18} className="settings-security-well__icon" />
                   <div className="settings-security-well__body">
                     <div className="settings-security-well__title">
-                      Check local services before granting access
+                      {t("settings.plugins.localWarningTitle")}
                     </div>
                     <p className="settings-security-well__desc">
-                      Approving localhost or 127.0.0.1 lets a plugin use HTTP on any port of that host. A local
-                      program can act as a proxy and forward your writing elsewhere. Check which
-                      program listens on the port. If you distrust either the program or the plugin,
-                      leave network access off.
+                      {t("settings.plugins.localWarningDesc")}
                     </p>
                   </div>
                 </div>
 
                 <div className="settings-switch-list">
                   <SwitchControl
-                    label="Allow Plugin API Access"
-                    description="Allow enabled .er plugins to read active chapter HTML and register toolbar actions."
+                    label={t("settings.plugins.apiAccessLabel")}
+                    description={t("settings.plugins.apiAccessDesc")}
                     checked={themeState.settings.allowApiAccess}
                     onChange={(checked) => updateSetting("allowApiAccess", checked)}
                   />
@@ -1237,12 +1525,12 @@ export function SettingsScreen({
                   <div className="settings-actions-row">
                     {onOpenPlugins && (
                       <Button variant="tonal" icon="extension" onClick={onOpenPlugins}>
-                        Manage Installed Plugins
+                        {t("settings.plugins.manageInstalled")}
                       </Button>
                     )}
                     {onOpenMarketplace && (
                       <Button variant="outlined" icon="storefront" onClick={onOpenMarketplace}>
-                        Open Marketplace
+                        {t("settings.plugins.openMarketplace")}
                       </Button>
                     )}
                   </div>
@@ -1250,15 +1538,556 @@ export function SettingsScreen({
               </section>
             )}
 
+            {showBrowser && (
+              <>
+                <section className="settings-card" aria-labelledby="settings-heading-browser-privacy">
+                  <div className="settings-card__header">
+                    <div>
+                      <h2 id="settings-heading-browser-privacy" className="settings-card__title">
+                        {t("settings.browser.privacyHeading")}
+                      </h2>
+                      <p className="settings-card__subtitle">
+                        {t("settings.browser.privacySubtitle")}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="settings-switch-list">
+                    <SwitchControl
+                      checked={Boolean(themeState.settings.browserDisableJavascript)}
+                      onChange={(checked) => updateSetting("browserDisableJavascript", checked)}
+                      label={t("settings.browser.disableJsLabel")}
+                      description={t("settings.browser.disableJsDesc")}
+                    />
+                    <SwitchControl
+                      checked={themeState.settings.browserSendDoNotTrack ?? true}
+                      onChange={(checked) => updateSetting("browserSendDoNotTrack", checked)}
+                      label={t("settings.browser.dntLabel")}
+                      description={t("settings.browser.dntDesc")}
+                    />
+                  </div>
+                </section>
+
+                <section className="settings-card" aria-labelledby="settings-heading-browser-media">
+                  <div className="settings-card__header">
+                    <div>
+                      <h2 id="settings-heading-browser-media" className="settings-card__title">
+                        {t("settings.browser.mediaHeading")}
+                      </h2>
+                      <p className="settings-card__subtitle">
+                        {t("settings.browser.mediaSubtitle")}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="settings-switch-list">
+                    <SwitchControl
+                      checked={Boolean(themeState.settings.browserDisableGifRender)}
+                      onChange={(checked) => updateSetting("browserDisableGifRender", checked)}
+                      label={t("settings.browser.disableGifLabel")}
+                      description={t("settings.browser.disableGifDesc")}
+                    />
+                    <SwitchControl
+                      checked={themeState.settings.browserRejectOversizedImages ?? true}
+                      onChange={(checked) => updateSetting("browserRejectOversizedImages", checked)}
+                      label={t("settings.browser.rejectOversizedLabel")}
+                      description={t("settings.browser.rejectOversizedDesc")}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="browser-max-image-mb" className="form-field__label">
+                      {t("settings.browser.maxImageLabel")}
+                    </label>
+                    <div className="settings-size-row">
+                      <input
+                        id="browser-max-image-mb"
+                        type="number"
+                        min={1}
+                        max={100}
+                        step={1}
+                        className="form-input settings-size-input"
+                        disabled={!(themeState.settings.browserRejectOversizedImages ?? true)}
+                        value={themeState.settings.browserMaxImageDownloadMb ?? 5}
+                        onChange={(event) => {
+                          const parsed = Number.parseInt(event.target.value, 10);
+                          const clamped = Number.isFinite(parsed)
+                            ? Math.min(100, Math.max(1, parsed))
+                            : 5;
+                          updateSetting("browserMaxImageDownloadMb", clamped);
+                        }}
+                      />
+                      {[2, 5, 10, 25].map((preset) => {
+                        const isSelected =
+                          (themeState.settings.browserMaxImageDownloadMb ?? 5) === preset;
+                        return (
+                          <Button
+                            key={preset}
+                            variant={isSelected ? "tonal" : "outlined"}
+                            size="sm"
+                            disabled={!(themeState.settings.browserRejectOversizedImages ?? true)}
+                            onClick={() => updateSetting("browserMaxImageDownloadMb", preset)}
+                          >
+                            {t("settings.browser.presetBtn", { size: preset })}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                    <p className="form-field__helper">{t("settings.browser.maxImageHelper")}</p>
+                  </div>
+                  <div className="settings-note-banner" role="note">
+                    <Icon name="info" size={16} />
+                    <span>{t("settings.browser.scopeNote")}</span>
+                  </div>
+                </section>
+
+                <section className="settings-card" aria-labelledby="settings-heading-browser-data">
+                  <div className="settings-card__header">
+                    <div>
+                      <h2 id="settings-heading-browser-data" className="settings-card__title">
+                        {t("settings.browser.dataHeading")}
+                      </h2>
+                      <p className="settings-card__subtitle">
+                        {t("settings.browser.dataSubtitle")}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="settings-switch-list">
+                    <SwitchControl
+                      checked={clearBrowserCache}
+                      onChange={setClearBrowserCache}
+                      label={t("settings.browser.clearCacheLabel")}
+                      description={t("settings.browser.clearCacheDesc")}
+                    />
+                    <SwitchControl
+                      checked={clearBrowserCookies}
+                      onChange={setClearBrowserCookies}
+                      label={t("settings.browser.clearCookiesLabel")}
+                      description={t("settings.browser.clearCookiesDesc")}
+                    />
+                  </div>
+                  <div className="settings-actions-row">
+                    <Button
+                      variant="tonal"
+                      icon="delete_sweep"
+                      disabled={clearingBrowserData || (!clearBrowserCache && !clearBrowserCookies)}
+                      onClick={() => {
+                        if (!clearBrowserCache && !clearBrowserCookies) {
+                          setClearBrowserMsg({
+                            tone: "error",
+                            text: t("settings.browser.clearDataSelectOne"),
+                          });
+                          return;
+                        }
+                        setClearingBrowserData(true);
+                        setClearBrowserMsg(null);
+                        void api
+                          .browserClearBrowsingData(clearBrowserCache, clearBrowserCookies)
+                          .then((res) => {
+                            setClearBrowserMsg({ tone: "success", text: res.message });
+                          })
+                          .catch((err) => {
+                            setClearBrowserMsg({
+                              tone: "error",
+                              text: err instanceof Error ? err.message : String(err),
+                            });
+                          })
+                          .finally(() => {
+                            setClearingBrowserData(false);
+                          });
+                      }}
+                    >
+                      {clearingBrowserData
+                        ? t("settings.browser.clearingDataBtn")
+                        : t("settings.browser.clearDataBtn")}
+                    </Button>
+                  </div>
+                  {clearBrowserMsg && (
+                    <div
+                      className={
+                        clearBrowserMsg.tone === "error"
+                          ? "flags-danger-banner"
+                          : "settings-note-banner"
+                      }
+                      role={clearBrowserMsg.tone === "error" ? "alert" : "status"}
+                    >
+                      <Icon
+                        name={clearBrowserMsg.tone === "error" ? "error" : "check_circle"}
+                        size={16}
+                      />
+                      <span>{clearBrowserMsg.text}</span>
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+
+            {showAo3Upload && (
+              <>
+                {!themeState.settings.flagAo3DirectUpload ? (
+                  <section className="settings-card" aria-labelledby="settings-heading-ao3-upload-off">
+                    <div className="settings-card__header">
+                      <div>
+                        <h2 id="settings-heading-ao3-upload-off" className="settings-card__title">
+                          {t("settings.ao3Upload.disabledHeading")}
+                        </h2>
+                        <p className="settings-card__subtitle">
+                          {t("settings.ao3Upload.disabledDesc")}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="settings-actions-row">
+                      <Button
+                        variant="tonal"
+                        icon="science"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setActiveCategory("flags");
+                        }}
+                      >
+                        {t("settings.ao3Upload.openFlagsBtn")}
+                      </Button>
+                    </div>
+                  </section>
+                ) : (
+                  <>
+                    <section className="settings-card" aria-labelledby="settings-heading-ao3-upload-auth">
+                      <div className="settings-card__header">
+                        <div>
+                          <h2 id="settings-heading-ao3-upload-auth" className="settings-card__title">
+                            {t("settings.ao3Upload.authHeading")}
+                          </h2>
+                          <p className="settings-card__subtitle">
+                            {t("settings.ao3Upload.authSubtitle")}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="modal-meta-strip">
+                        <span className="modal-meta-chip">
+                          <Icon
+                            name={
+                              ao3UploadStage === "decrypting"
+                                ? "lock_open"
+                                : ao3UploadStatus?.vault.authenticated
+                                  ? "verified_user"
+                                  : "person_off"
+                            }
+                            size={14}
+                          />
+                          <span>
+                            {ao3UploadStage === "decrypting"
+                              ? t("settings.ao3Upload.statusDecrypting")
+                              : ao3UploadStatus?.vault.authenticated
+                                ? t("settings.ao3Upload.statusSignedIn", {
+                                    user: ao3UploadStatus.vault.username || "AO3 User",
+                                  })
+                                : t("settings.ao3Upload.statusSignedOut")}
+                          </span>
+                        </span>
+                        <span className="modal-meta-chip">
+                          <Icon name="lock" size={14} />
+                          <span>{t("settings.ao3Upload.vaultEncrypted")}</span>
+                        </span>
+                        <span className="modal-meta-chip">
+                          <Icon name="cookie" size={14} />
+                          <span>
+                            {t("settings.ao3Upload.cookieCount", {
+                              count: ao3UploadStatus?.vault.cookieCount ?? 0,
+                            })}
+                          </span>
+                        </span>
+                        {ao3UploadStatus?.vault.hasCfClearance && (
+                          <span className="modal-meta-chip">
+                            <Icon name="shield" size={14} />
+                            <span>{t("settings.ao3Upload.cfClearanceActive")}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {ao3UploadActiveStageLabel && (
+                        <div className="settings-note-banner" role="status" aria-live="polite">
+                          <M3LoadingIndicator
+                            size="md"
+                            contained
+                            label={ao3UploadActiveStageLabel}
+                            layout="row"
+                          />
+                        </div>
+                      )}
+
+                      {ao3UploadStatus?.vault.lastVerifiedAt && (
+                        <p className="form-field__hint" style={{ marginTop: "0.35rem" }}>
+                          {t("settings.ao3Upload.lastVerified", {
+                            when: new Date(ao3UploadStatus.vault.lastVerifiedAt).toLocaleString(),
+                          })}
+                        </p>
+                      )}
+
+                      <div
+                        className="settings-actions-row"
+                        style={{ flexWrap: "wrap", justifyContent: "flex-start", gap: "0.5rem" }}
+                      >
+                        <Button
+                          variant="primary"
+                          icon="open_in_browser"
+                          disabled={ao3UploadBusy !== null || ao3UploadLoading}
+                          onClick={() => {
+                            setAo3UploadBusy("browser");
+                            setAo3UploadMsg(null);
+                            void api
+                              .ao3UploadOpenAuthBrowser()
+                              .then((st) => {
+                                setAo3UploadStatus(st);
+                              })
+                              .catch((err) => {
+                                setAo3UploadMsg({
+                                  tone: "error",
+                                  text: err instanceof Error ? err.message : String(err),
+                                });
+                              })
+                              .finally(() => setAo3UploadBusy(null));
+                          }}
+                        >
+                          {t("settings.ao3Upload.openBrowserBtn")}
+                        </Button>
+                        <Button
+                          variant="tonal"
+                          icon="key"
+                          disabled={ao3UploadBusy !== null || ao3UploadLoading}
+                          onClick={() => {
+                            setAo3UploadBusy("capture");
+                            setAo3UploadMsg(null);
+                            void api
+                              .ao3UploadCaptureBrowserAuth()
+                              .then((res) => {
+                                setAo3UploadStatus((prev) =>
+                                  prev ? { ...prev, vault: res.vault } : prev,
+                                );
+                                if (res.ok) {
+                                  setAo3UploadMsg({ tone: "success", text: res.message });
+                                } else if (
+                                  res.errorKind === "cloudflare_challenge" ||
+                                  res.errorKind === "cloudflare_blocked"
+                                ) {
+                                  setAo3UploadMsg({
+                                    tone: "warning",
+                                    title: t("settings.ao3Upload.cfBannerTitle"),
+                                    text: res.message,
+                                  });
+                                } else {
+                                  setAo3UploadMsg({ tone: "error", text: res.message });
+                                }
+                              })
+                              .catch((err) => {
+                                setAo3UploadMsg({
+                                  tone: "error",
+                                  text: err instanceof Error ? err.message : String(err),
+                                });
+                              })
+                              .finally(() => setAo3UploadBusy(null));
+                          }}
+                        >
+                          {t("settings.ao3Upload.captureBtn")}
+                        </Button>
+                        <Button
+                          variant="outlined"
+                          icon="refresh"
+                          disabled={
+                            ao3UploadBusy !== null ||
+                            ao3UploadLoading ||
+                            !ao3UploadStatus?.vault.authenticated
+                          }
+                          onClick={() => {
+                            setAo3UploadBusy("verify");
+                            setAo3UploadMsg(null);
+                            void api
+                              .ao3UploadVerifySession()
+                              .then((res) => {
+                                setAo3UploadStatus((prev) =>
+                                  prev ? { ...prev, vault: res.vault } : prev,
+                                );
+                                if (res.ok) {
+                                  setAo3UploadMsg({ tone: "success", text: res.message });
+                                } else if (
+                                  res.errorKind === "cloudflare_challenge" ||
+                                  res.errorKind === "cloudflare_blocked"
+                                ) {
+                                  setAo3UploadMsg({
+                                    tone: "warning",
+                                    title: t("settings.ao3Upload.cfBannerTitle"),
+                                    text: res.message,
+                                  });
+                                } else {
+                                  setAo3UploadMsg({ tone: "error", text: res.message });
+                                }
+                              })
+                              .catch((err) => {
+                                setAo3UploadMsg({
+                                  tone: "error",
+                                  text: err instanceof Error ? err.message : String(err),
+                                });
+                              })
+                              .finally(() => setAo3UploadBusy(null));
+                          }}
+                        >
+                          {t("settings.ao3Upload.verifyBtn")}
+                        </Button>
+                        <Button
+                          variant="text"
+                          icon="delete_sweep"
+                          disabled={ao3UploadBusy !== null || ao3UploadLoading}
+                          onClick={() => {
+                            setAo3UploadBusy("clear");
+                            setAo3UploadMsg(null);
+                            void api
+                              .ao3UploadClearAuth()
+                              .then((st) => {
+                                setAo3UploadStatus(st);
+                                setAo3UploadMsg({
+                                  tone: "info",
+                                  text: t("settings.ao3Upload.clearedMsg"),
+                                });
+                              })
+                              .catch((err) => {
+                                setAo3UploadMsg({
+                                  tone: "error",
+                                  text: err instanceof Error ? err.message : String(err),
+                                });
+                              })
+                              .finally(() => setAo3UploadBusy(null));
+                          }}
+                        >
+                          {t("settings.ao3Upload.clearBtn")}
+                        </Button>
+                      </div>
+
+                      {ao3UploadMsg && (
+                        <div
+                          className={
+                            ao3UploadMsg.tone === "error"
+                              ? "flags-danger-banner"
+                              : ao3UploadMsg.tone === "warning"
+                                ? "flags-warning-banner"
+                                : "settings-note-banner"
+                          }
+                          role={ao3UploadMsg.tone === "error" || ao3UploadMsg.tone === "warning" ? "alert" : "status"}
+                        >
+                          <Icon
+                            name={
+                              ao3UploadMsg.tone === "error"
+                                ? "error"
+                                : ao3UploadMsg.tone === "warning"
+                                  ? "verified_user"
+                                  : ao3UploadMsg.tone === "success"
+                                    ? "check_circle"
+                                    : "info"
+                            }
+                            size={16}
+                          />
+                          <div>
+                            {ao3UploadMsg.title && (
+                              <strong style={{ display: "block" }}>{ao3UploadMsg.title}</strong>
+                            )}
+                            <span>{ao3UploadMsg.text}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="settings-note-banner" role="note">
+                        <Icon name="info" size={16} />
+                        <span>{t("settings.ao3Upload.existingOnlyNote")}</span>
+                      </div>
+                    </section>
+
+                    <section className="settings-card" aria-labelledby="settings-heading-ao3-upload-mode">
+                      <div className="settings-card__header">
+                        <div>
+                          <h2 id="settings-heading-ao3-upload-mode" className="settings-card__title">
+                            {t("settings.ao3Upload.modeHeading")}
+                          </h2>
+                          <p className="settings-card__subtitle">
+                            {t("settings.ao3Upload.modeSubtitle")}
+                          </p>
+                        </div>
+                      </div>
+
+                      <fieldset
+                        className="settings-radio-group"
+                        role="radiogroup"
+                        aria-label={t("settings.ao3Upload.modeHeading")}
+                        disabled={ao3UploadBusy !== null}
+                      >
+                        {(
+                          [
+                            {
+                              value: "draft" as Ao3UploadMode,
+                              titleKey: "settings.ao3Upload.modeDraftTitle" as TranslationKey,
+                              descKey: "settings.ao3Upload.modeDraftDesc" as TranslationKey,
+                            },
+                            {
+                              value: "ask" as Ao3UploadMode,
+                              titleKey: "settings.ao3Upload.modeAskTitle" as TranslationKey,
+                              descKey: "settings.ao3Upload.modeAskDesc" as TranslationKey,
+                            },
+                            {
+                              value: "publish" as Ao3UploadMode,
+                              titleKey: "settings.ao3Upload.modePublishTitle" as TranslationKey,
+                              descKey: "settings.ao3Upload.modePublishDesc" as TranslationKey,
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const selected = (ao3UploadStatus?.vault.uploadMode ?? "draft") === opt.value;
+                          const disabled = ao3UploadBusy !== null;
+                          return (
+                            <label
+                              key={opt.value}
+                              className={`settings-radio-option${selected ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}
+                            >
+                              <input
+                                type="radio"
+                                name="ao3-upload-mode"
+                                value={opt.value}
+                                checked={selected}
+                                disabled={disabled}
+                                onChange={() => {
+                                  setAo3UploadBusy("mode");
+                                  void api
+                                    .ao3UploadSetMode(opt.value)
+                                    .then((vault) => {
+                                      setAo3UploadStatus((prev) =>
+                                        prev ? { ...prev, vault } : prev,
+                                      );
+                                    })
+                                    .catch((err) => {
+                                      setAo3UploadMsg({
+                                        tone: "error",
+                                        text: err instanceof Error ? err.message : String(err),
+                                      });
+                                    })
+                                    .finally(() => setAo3UploadBusy(null));
+                                }}
+                              />
+                              <span className="settings-radio-option__text">
+                                <span className="settings-radio-option__title">{t(opt.titleKey)}</span>
+                                <span className="settings-radio-option__desc">{t(opt.descKey)}</span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </fieldset>
+                    </section>
+                  </>
+                )}
+              </>
+            )}
+
             {showShortcuts && (
               <section className="settings-card" aria-labelledby="settings-heading-shortcuts">
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-shortcuts" className="settings-card__title">
-                      Keyboard Shortcuts
+                      {t("settings.shortcuts.heading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Core navigation and drafting bindings across the Tauri desktop shell.
+                      {t("settings.shortcuts.subtitle")}
                     </p>
                   </div>
                 </div>
@@ -1267,19 +2096,19 @@ export function SettingsScreen({
                   <table className="settings-shortcuts-table">
                     <thead>
                       <tr>
-                        <th scope="col">Action</th>
-                        <th scope="col">Scope</th>
+                        <th scope="col">{t("settings.shortcuts.colAction")}</th>
+                        <th scope="col">{t("settings.shortcuts.colScope")}</th>
                         <th scope="col" className="is-right">
-                          Shortcut
+                          {t("settings.shortcuts.colShortcut")}
                         </th>
                       </tr>
                     </thead>
                     <tbody>
                       {filteredShortcuts.map((item) => (
-                        <tr key={item.action}>
-                          <td>{item.action}</td>
+                        <tr key={item.actionKey}>
+                          <td>{t(item.actionKey)}</td>
                           <td>
-                            <span className="settings-shortcut-scope">{item.scope}</span>
+                            <span className="settings-shortcut-scope">{t(item.scopeKey)}</span>
                           </td>
                           <td className="is-right">
                             <kbd className="settings-shortcut-kbd">{item.keys}</kbd>
@@ -1297,19 +2126,18 @@ export function SettingsScreen({
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-wrangling" className="settings-card__title">
-                      Wrangling &amp; Tag Autocomplete
+                      {t("settings.wrangling.heading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Manage the local JSON-only wrangling cache used for AO3-style fandom, character,
-                      relationship, and tag suggestions.
+                      {t("settings.wrangling.subtitle")}
                     </p>
                   </div>
                 </div>
 
                 <div className="settings-switch-list">
                   <SwitchControl
-                    label="Enable AO3-Style Tag Autocomplete"
-                    description="Suggest canonical fandoms, characters, relationships, and additional tags while typing in Project Properties and the New Project Wizard."
+                    label={t("settings.wrangling.enableLabel")}
+                    description={t("settings.wrangling.enableDesc")}
                     checked={themeState.settings.wranglingAutocompleteEnabled}
                     onChange={(checked) => updateSetting("wranglingAutocompleteEnabled", checked)}
                   />
@@ -1319,74 +2147,76 @@ export function SettingsScreen({
                   <Icon name="verified_user" size={18} className="settings-security-well__icon" />
                   <div className="settings-security-well__body">
                     <div className="settings-security-well__title">
-                      Strict JSON-Only Tag-Based Release Policy
+                      {t("settings.wrangling.policyTitle")}
                     </div>
                     <p className="settings-security-well__desc">
-                      Updates are fetched exclusively from approved SemVer GitHub Releases (never
-                      mutable branches). Every shard must be valid UTF-8 <code>.json</code> verified
-                      by SHA-256; all other file types are blocked.
+                      {t("settings.wrangling.policyDescBefore")}{" "}
+                      <code>.json</code>{" "}
+                      {t("settings.wrangling.policyDescAfter")}
                     </p>
                   </div>
                 </div>
 
                 {wranglingStatus && (
-                  <div className="security-summary-stats" aria-label="Cached wrangling entry counts">
+                  <div className="security-summary-stats" aria-label={t("settings.wrangling.statsAria")}>
                     <div className="security-summary-stat">
                       <span className="security-summary-stat__value">
                         {wranglingStatus.totals.fandoms}
                       </span>
-                      <span className="security-summary-stat__label">Fandoms</span>
+                      <span className="security-summary-stat__label">{t("settings.wrangling.countFandoms")}</span>
                     </div>
                     <div className="security-summary-stat">
                       <span className="security-summary-stat__value">
                         {wranglingStatus.totals.characters}
                       </span>
-                      <span className="security-summary-stat__label">Characters</span>
+                      <span className="security-summary-stat__label">{t("settings.wrangling.countCharacters")}</span>
                     </div>
                     <div className="security-summary-stat">
                       <span className="security-summary-stat__value">
                         {wranglingStatus.totals.relationships}
                       </span>
-                      <span className="security-summary-stat__label">Ships</span>
+                      <span className="security-summary-stat__label">{t("settings.wrangling.countShips")}</span>
                     </div>
                     <div className="security-summary-stat">
                       <span className="security-summary-stat__value">
                         {wranglingStatus.totals.freeforms}
                       </span>
-                      <span className="security-summary-stat__label">Tags</span>
+                      <span className="security-summary-stat__label">{t("settings.wrangling.countTags")}</span>
                     </div>
                   </div>
                 )}
 
                 {wranglingStatus && (
                   <p className="settings-card__subtitle">
-                    Active source:{" "}
+                    {t("settings.wrangling.activeSource")}{" "}
                     <strong>
                       {wranglingStatus.source === "release-cache"
-                        ? `Release Cache (${wranglingStatus.installedTag ?? "unknown"})`
-                        : "Built-in Starter Index"}
+                        ? t("settings.wrangling.sourceReleaseCache", {
+                            tag: wranglingStatus.installedTag ?? t("settings.wrangling.unknownTag"),
+                          })
+                        : t("settings.wrangling.sourceStarter")}
                     </strong>
                     {wranglingStatus.latestAvailableTag
-                      ? ` · Latest release: ${wranglingStatus.latestAvailableTag}`
+                      ? ` · ${t("settings.wrangling.latestRelease", { tag: wranglingStatus.latestAvailableTag })}`
                       : ""}
                     {wranglingStatus.cacheBytes > 0
-                      ? ` · Cache size: ${(wranglingStatus.cacheBytes / 1024).toFixed(1)} KB`
+                      ? ` · ${t("settings.wrangling.cacheSize", { kb: (wranglingStatus.cacheBytes / 1024).toFixed(1) })}`
                       : ""}
                     {wranglingStatus.lastCheckedAt
-                      ? ` · Checked ${new Date(wranglingStatus.lastCheckedAt).toLocaleString()}`
+                      ? ` · ${t("settings.wrangling.checkedAt", { date: new Date(wranglingStatus.lastCheckedAt).toLocaleString() })}`
                       : ""}
                   </p>
                 )}
 
                 {wranglingBusy && (
                   <div className="settings-inline-loading" role="status">
-                    <M3LoadingIndicator size="compact" label="Updating wrangling index" />
+                    <M3LoadingIndicator size="compact" label={t("settings.wrangling.updatingLabel")} />
                     <span>
                       {wranglingBusy === "check"
-                        ? "Checking SemVer GitHub Releases..."
+                        ? t("settings.wrangling.busyCheck")
                         : wranglingBusy === "sync"
-                          ? "Downloading and verifying JSON shards..."
-                          : "Clearing local wrangling cache..."}
+                          ? t("settings.wrangling.busySync")
+                          : t("settings.wrangling.busyClear")}
                     </span>
                   </div>
                 )}
@@ -1417,7 +2247,7 @@ export function SettingsScreen({
                     disabled={wranglingBusy !== null}
                     onClick={() => void handleWranglingCheck()}
                   >
-                    Check for Updates
+                    {t("settings.wrangling.btnCheck")}
                   </Button>
                   <Button
                     variant="primary"
@@ -1425,7 +2255,7 @@ export function SettingsScreen({
                     disabled={wranglingBusy !== null}
                     onClick={() => void handleWranglingSync()}
                   >
-                    Download / Update Cache
+                    {t("settings.wrangling.btnSync")}
                   </Button>
                   <Button
                     variant="text"
@@ -1435,7 +2265,7 @@ export function SettingsScreen({
                     }
                     onClick={() => void handleWranglingClear()}
                   >
-                    Clear Local Cache
+                    {t("settings.wrangling.btnClear")}
                   </Button>
                 </div>
 
@@ -1450,7 +2280,7 @@ export function SettingsScreen({
                       )
                     }
                   >
-                    Request Fandom or Character on GitHub
+                    {t("settings.wrangling.btnRequestGithub")}
                   </Button>
                 </div>
               </section>
@@ -1461,10 +2291,10 @@ export function SettingsScreen({
                 <div className="settings-card__header">
                   <div>
                     <h2 id="settings-heading-flags" className="settings-card__title">
-                      Experimental Flags
+                      {t("settings.flags.heading")}
                     </h2>
                     <p className="settings-card__subtitle">
-                      Toggle in-development marketplace, GitHub skills, and portal integration features.
+                      {t("settings.flags.subtitle")}
                     </p>
                   </div>
                 </div>
@@ -1474,14 +2304,13 @@ export function SettingsScreen({
                     <div className="flags-warning-gate__header">
                       <Icon name="warning" size={22} filled />
                       <h3 className="flags-warning-gate__title">
-                        Proceed with caution: experimental features can break Ensemble
+                        {t("settings.flags.gateTitle")}
                       </h3>
                     </div>
                     <p className="flags-warning-gate__desc">
-                      These flags turn on unfinished features that may cause crashes, failed
-                      network requests, broken layouts, or unexpected changes to local caches.
-                      Keep them off for regular drafting sessions, and back up your{" "}
-                      <code>.ao3proj</code> files before testing.
+                      {t("settings.flags.gateDescBefore")}{" "}
+                      <code>.ao3proj</code>{" "}
+                      {t("settings.flags.gateDescAfter")}
                     </p>
                     <label htmlFor={flagsAckCheckboxId} className="flags-ack-row">
                       <input
@@ -1490,9 +2319,7 @@ export function SettingsScreen({
                         checked={flagsAckChecked}
                         onChange={(e) => setFlagsAckChecked(e.target.checked)}
                       />
-                      <span>
-                        I understand that experimental flags can break Ensemble and want to unlock this tab.
-                      </span>
+                      <span>{t("settings.flags.gateAck")}</span>
                     </label>
                     <div className="settings-actions-row">
                       <Button
@@ -1501,7 +2328,7 @@ export function SettingsScreen({
                         disabled={!flagsAckChecked}
                         onClick={() => updateSetting("experimentalFlagsAcknowledged", true)}
                       >
-                        Unlock Experimental Flags
+                        {t("settings.flags.gateUnlock")}
                       </Button>
                     </div>
                   </div>
@@ -1509,9 +2336,7 @@ export function SettingsScreen({
                   <>
                     <div className="flags-warning-banner" role="note">
                       <Icon name="warning" size={18} />
-                      <span>
-                        Experimental features may break Ensemble. Disable any flag below if you encounter instability.
-                      </span>
+                      <span>{t("settings.flags.activeBanner")}</span>
                     </div>
 
                     {runtimeInfo?.devOverrideActive && (
@@ -1519,16 +2344,16 @@ export function SettingsScreen({
                         <Icon name="developer_mode" size={18} className="settings-security-well__icon" />
                         <div className="settings-security-well__body">
                           <div className="settings-security-well__title">
-                            Localhost Dev Feed Override Active
+                            {t("settings.flags.devOverrideTitle")}
                           </div>
                           <p className="settings-security-well__desc">
-                            Catalog: <code>{runtimeInfo.catalogPrimaryUrl}</code>
+                            {t("settings.flags.devCatalog")} <code>{runtimeInfo.catalogPrimaryUrl}</code>
                             <br />
-                            Revocations: <code>{runtimeInfo.revocationsPrimaryUrl}</code>
+                            {t("settings.flags.devRevocations")} <code>{runtimeInfo.revocationsPrimaryUrl}</code>
                             <br />
-                            Portal: <code>{runtimeInfo.webPortalUrl}</code>
+                            {t("settings.flags.devPortal")} <code>{runtimeInfo.webPortalUrl}</code>
                             {runtimeInfo.skipRemoteScouring
-                              ? " | Remote GitHub skill scouring is paused while local fixture env overrides are set."
+                              ? ` | ${t("settings.flags.devScourPaused")}`
                               : ""}
                           </p>
                         </div>
@@ -1537,93 +2362,84 @@ export function SettingsScreen({
 
                     <div className="settings-switch-list">
                       <SwitchControl
-                        label="Live Skills Marketplace Catalog"
-                        description="Fetch catalog.json and revocations.json using conditional 304 requests (or localhost fixture overrides in debug builds)."
+                        label={t("settings.flags.marketplaceLiveLabel")}
+                        description={t("settings.flags.marketplaceLiveDesc")}
                         checked={themeState.settings.flagSkillsMarketplaceLive}
                         onChange={(checked) => updateSetting("flagSkillsMarketplaceLive", checked)}
                       />
                       <SwitchControl
-                        label="Community GitHub Skills Import & Updates"
-                        description="Allow pasting GitHub repository URLs or install specs in Skills with in-memory security inspection and manual update checks."
+                        label={t("settings.flags.githubSkillsLabel")}
+                        description={t("settings.flags.githubSkillsDesc")}
                         checked={themeState.settings.flagCommunityGithubSkills}
                         onChange={(checked) => updateSetting("flagCommunityGithubSkills", checked)}
                       />
                       <SwitchControl
-                        label="Web Portal Health Handshake"
-                        description="Check mizproject-web /api/health when loading the Marketplace so web advisory and submit links display live reachability."
+                        label={t("settings.flags.portalHandshakeLabel")}
+                        description={t("settings.flags.portalHandshakeDesc")}
                         checked={themeState.settings.flagMarketplacePortalHandshake}
                         onChange={(checked) =>
                           updateSetting("flagMarketplacePortalHandshake", checked)
                         }
                       />
                       <SwitchControl
-                        label="Deep Link Skill Install Handler"
-                        description="Accept ensemble://install-skill links to open the in-memory security review modal (never auto-installs)."
+                        label={t("settings.flags.deepLinkLabel")}
+                        description={t("settings.flags.deepLinkDesc")}
                         checked={themeState.settings.flagDeepLinkSkillInstall}
                         onChange={(checked) => updateSetting("flagDeepLinkSkillInstall", checked)}
                       />
                       <SwitchControl
-                        label="Automatic Snapshots on Plugin & MCP Edits"
-                        description="Automatically record baseline and post-change revision snapshots whenever a plugin or MCP agent modifies chapters, Work Skin CSS, metadata, or Lore."
+                        label={t("settings.flags.autoSnapshotLabel")}
+                        description={t("settings.flags.autoSnapshotDesc")}
                         checked={themeState.settings.flagAutoSnapshotAutomation}
                         onChange={(checked) => updateSetting("flagAutoSnapshotAutomation", checked)}
                       />
                       <SwitchControl
-                        label="CLI Plugin & Skill Installer"
-                        description="Allow running 'ensemble plugin install/uninstall' (including '--local' directory paths and GitHub skill bundles) from your terminal."
+                        label={t("settings.flags.cliInstallerLabel")}
+                        description={t("settings.flags.cliInstallerDesc")}
                         checked={themeState.settings.flagCliPluginInstaller}
                         onChange={(checked) => updateSetting("flagCliPluginInstaller", checked)}
                       />
                       <SwitchControl
-                        label="Guided New Project Wizard"
-                        description="Use a step-by-step Material 3 Expressive setup wizard (rating, warnings, fandoms, characters, relationships, and tags) when creating a new project."
-                        checked={themeState.settings.flagGuidedNewProjectWizard}
-                        onChange={(checked) => updateSetting("flagGuidedNewProjectWizard", checked)}
+                        label={t("settings.flags.ao3DirectUploadLabel")}
+                        description={t("settings.flags.ao3DirectUploadDesc")}
+                        checked={themeState.settings.flagAo3DirectUpload}
+                        onChange={(checked) => updateSetting("flagAo3DirectUpload", checked)}
                       />
                     </div>
 
                     <div className="flags-http-section" role="region" aria-labelledby="flags-formats-heading">
                       <div className="flags-http-header">
                         <h3 id="flags-formats-heading" className="flags-http-header__title">
-                          Project Formats &amp; Upcoming Features
+                          {t("settings.flags.formatsHeading")}
                         </h3>
                         <p className="flags-http-header__desc">
-                          Opt-in archive formats, deprecated legacy loaders, and locked previews under active testing.
+                          {t("settings.flags.formatsDesc")}
                         </p>
                       </div>
 
                       <div className="flags-warning-banner" role="note">
                         <Icon name="inventory_2" size={18} />
-                        <span>
-                          Native ZSTD compression is newly implemented in 1.3.x (earlier Qt builds did not ship working ZSTD). Keep backups of non-compressed .ao3proj files while testing.
-                        </span>
+                        <span>{t("settings.flags.zstdBanner")}</span>
                       </div>
 
                       <div className="settings-switch-list">
                         <SwitchControl
-                          label="Native ZSTD Archive Compression (Beta)"
-                          description="Save .ao3proj and .eff projects with native Rust Zstandard compression instead of standard PKZIP. Planned to become the default in 1.5.x or earlier."
+                          label={t("settings.flags.zstdLabel")}
+                          description={t("settings.flags.zstdDesc")}
                           checked={themeState.settings.flagZstdProjectCompression}
                           onChange={(checked) => updateSetting("flagZstdProjectCompression", checked)}
                         />
                         <SwitchControl
-                          label="Legacy JSON .ao3proj Support (Legacy)"
-                          description="Disabled by default. Allows opening older v1 JSON-formatted .ao3proj and .json files so you can migrate them. Planned to be phased out in 1.5.x."
+                          label={t("settings.flags.legacyJsonLabel")}
+                          description={t("settings.flags.legacyJsonDesc")}
                           checked={themeState.settings.flagLegacyJsonAo3proj}
                           onChange={(checked) => updateSetting("flagLegacyJsonAo3proj", checked)}
                         />
                         <SwitchControl
-                          label="Ensemble Fanfic File (.eff) Format & MIME Scheme (Beta Preview)"
-                          description="Preview the 3-letter .eff container (MIME: application/vnd.ensemble.takoluka+eff, magic header EFF\\x01TAKO03) to avoid long-extension Windows constraints and pivot away from AO3 branding."
+                          label={t("settings.flags.effLabel")}
+                          description={t("settings.flags.effDesc")}
                           checked={themeState.settings.flagEffFormatPreview}
                           onChange={(checked) => updateSetting("flagEffFormatPreview", checked)}
-                        />
-                        <SwitchControl
-                          label="User-Generated Themes for Ensemble (Internal Testing)"
-                          description="Allows changing Ensemble's UI appearance and behavior with custom themes. Currently greyed out and locked for internal testing."
-                          checked={false}
-                          disabled={true}
-                          onChange={() => {}}
                         />
                       </div>
                     </div>
@@ -1631,26 +2447,24 @@ export function SettingsScreen({
                     <div className="flags-http-section" role="region" aria-labelledby="flags-http-heading">
                       <div className="flags-http-header">
                         <h3 id="flags-http-heading" className="flags-http-header__title">
-                          Unsafe Network Overrides (HTTP)
+                          {t("settings.flags.httpHeading")}
                         </h3>
                         <p className="flags-http-header__desc">
-                          Each toggle independently relaxes HTTPS-only enforcement. Leave all three OFF for normal drafting and browsing.
+                          {t("settings.flags.httpDesc")}
                         </p>
                       </div>
 
                       <div className="flags-danger-banner" role="alert">
                         <Icon name="gpp_bad" size={18} />
-                        <span>
-                          Plain HTTP traffic is not encrypted and can expose requests, sessions, and page contents to anyone on the network path.
-                        </span>
+                        <span>{t("settings.flags.httpBanner")}</span>
                       </div>
 
                       <div className="settings-switch-list">
                         {HTTP_OVERRIDE_FLAGS.map((flag) => (
                           <SwitchControl
                             key={flag.key}
-                            label={flag.label}
-                            description={flag.description}
+                            label={t(flag.labelKey)}
+                            description={t(flag.descKey)}
                             checked={themeState.settings[flag.key]}
                             onChange={(checked) => handleToggleHttpOverride(flag.key, checked)}
                           />
@@ -1678,11 +2492,11 @@ export function SettingsScreen({
                             flagZstdProjectCompression: false,
                             flagLegacyJsonAo3proj: false,
                             flagEffFormatPreview: false,
-                            flagUserGeneratedThemes: false,
+                            flagAo3DirectUpload: false,
                           })
                         }
                       >
-                        Reset All Flags
+                        {t("settings.flags.resetAll")}
                       </Button>
                       <Button
                         variant="text"
@@ -1706,11 +2520,11 @@ export function SettingsScreen({
                             flagZstdProjectCompression: false,
                             flagLegacyJsonAo3proj: false,
                             flagEffFormatPreview: false,
-                            flagUserGeneratedThemes: false,
+                            flagAo3DirectUpload: false,
                           });
                         }}
                       >
-                        Re-lock Flags Warning
+                        {t("settings.flags.relockWarning")}
                       </Button>
                     </div>
                   </>
@@ -1723,8 +2537,8 @@ export function SettingsScreen({
 
       <InsecureHttpWarningModal
         open={activePendingHttpMeta !== null}
-        flagLabel={activePendingHttpMeta?.label ?? ""}
-        flagScopeDescription={activePendingHttpMeta?.description ?? ""}
+        flagLabel={activePendingHttpMeta ? t(activePendingHttpMeta.labelKey) : ""}
+        flagScopeDescription={activePendingHttpMeta ? t(activePendingHttpMeta.descKey) : ""}
         onCancel={() => setPendingHttpFlag(null)}
         onConfirm={() => {
           if (pendingHttpFlag) {

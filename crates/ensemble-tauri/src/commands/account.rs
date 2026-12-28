@@ -5,7 +5,8 @@ use crate::error::{AppError, AppResult};
 use crate::state::{AppState, StagedRemoteSkillInspection};
 use ensemble_account::{
     clear_account_session, count_missing_synced_skills, generate_pkce_bundle,
-    load_account_session, save_account_session, AccountError, LoopbackOAuthListener,
+    load_account_session, save_account_session, unconfirmed_revocation, AccountError,
+    ConnectedDeviceSessionDto, DeviceLoginCheckResult, LoopbackOAuthListener,
     MizProjectAccountClient, MizProjectUserDto, SkillSyncMode, StoredAccountSession,
     SyncedSkillRecordDto,
 };
@@ -36,6 +37,16 @@ pub struct MizProjectAccountStatusDto {
     pub synced_skills: Vec<SyncedSkillRecordDto>,
     pub missing_skills_count: usize,
     pub offline_warning: Option<String>,
+    #[serde(default)]
+    pub revocation_confirmed: Option<bool>,
+    #[serde(default)]
+    pub revocation_warning: Option<String>,
+    #[serde(default)]
+    pub remote_sign_out_notice: Option<String>,
+    #[serde(default)]
+    pub current_family_id: Option<String>,
+    #[serde(default)]
+    pub last_device_check_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,6 +84,11 @@ fn signed_out_status(cfg: &MarketplaceEndpointsConfig) -> MizProjectAccountStatu
         synced_skills: Vec::new(),
         missing_skills_count: 0,
         offline_warning: None,
+        revocation_confirmed: None,
+        revocation_warning: None,
+        remote_sign_out_notice: None,
+        current_family_id: None,
+        last_device_check_at: None,
     }
 }
 
@@ -93,6 +109,11 @@ fn status_from_session(
         synced_skills: session.cached_skills.clone(),
         missing_skills_count,
         offline_warning,
+        revocation_confirmed: None,
+        revocation_warning: None,
+        remote_sign_out_notice: None,
+        current_family_id: session.family_id.clone(),
+        last_device_check_at: None,
     }
 }
 
@@ -150,10 +171,18 @@ pub async fn account_get_status() -> AppResult<MizProjectAccountStatusDto> {
     };
 
     match refresh_session_and_skills(&cfg, &stored).await {
-        Ok(fresh) => Ok(status_from_session(&cfg, &fresh, None)),
+        Ok(fresh) => {
+            let mut status = status_from_session(&cfg, &fresh, None);
+            status.last_device_check_at = Some(chrono::Utc::now().to_rfc3339());
+            Ok(status)
+        }
         Err(AccountError::Unauthorized(_)) => {
             let _ = clear_account_session(dev_flag);
-            Ok(signed_out_status(&cfg))
+            let mut status = signed_out_status(&cfg);
+            status.remote_sign_out_notice = Some(
+                "This device was signed out remotely. Sign in again to reconnect.".to_string(),
+            );
+            Ok(status)
         }
         Err(err) => Ok(status_from_session(&cfg, &stored, Some(err.to_string()))),
     }
@@ -210,16 +239,166 @@ pub async fn account_sign_out(app: AppHandle) -> AppResult<MizProjectAccountStat
     let cfg = MarketplaceEndpointsConfig::from_env();
     let dev_flag = session_override_flag(&cfg);
 
-    if let Some(stored) = load_account_session(dev_flag) {
+    let outcome = if let Some(stored) = load_account_session(dev_flag) {
         if let Ok(client) = MizProjectAccountClient::new(&cfg.web_portal_url, dev_flag) {
-            let _ = client.revoke_session(&stored).await;
+            client.revoke_session(&stored).await
+        } else {
+            unconfirmed_revocation(None)
         }
-    }
+    } else {
+        ensemble_account::RevocationOutcome {
+            confirmed: true,
+            status_code: Some(200),
+            warning: None,
+        }
+    };
 
+    // Always clear local credentials even if server revocation could not be confirmed.
     clear_account_session(dev_flag).map_err(map_account_error)?;
-    let status = signed_out_status(&cfg);
+
+    let mut status = signed_out_status(&cfg);
+    status.revocation_confirmed = Some(outcome.confirmed);
+    status.revocation_warning = outcome.warning;
     emit_status_changed(&app, &status);
     Ok(status)
+}
+
+#[tauri::command]
+pub async fn account_sign_out_all_devices(
+    app: AppHandle,
+) -> AppResult<MizProjectAccountStatusDto> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let dev_flag = session_override_flag(&cfg);
+
+    let outcome = if let Some(stored) = load_account_session(dev_flag) {
+        if let Ok(client) = MizProjectAccountClient::new(&cfg.web_portal_url, dev_flag) {
+            let access_token = match client.ensure_valid_session(&stored, dev_flag).await {
+                Ok(valid) => valid.access_token,
+                Err(_) => stored.access_token.clone(),
+            };
+            client.revoke_all_devices(&access_token).await
+        } else {
+            unconfirmed_revocation(None)
+        }
+    } else {
+        ensemble_account::RevocationOutcome {
+            confirmed: true,
+            status_code: Some(200),
+            warning: None,
+        }
+    };
+
+    // Always clear local credentials even if server revocation could not be confirmed.
+    clear_account_session(dev_flag).map_err(map_account_error)?;
+
+    let mut status = signed_out_status(&cfg);
+    status.revocation_confirmed = Some(outcome.confirmed);
+    status.revocation_warning = outcome.warning;
+    emit_status_changed(&app, &status);
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn account_list_device_sessions() -> AppResult<Vec<ConnectedDeviceSessionDto>> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let dev_flag = session_override_flag(&cfg);
+    let stored = load_account_session(dev_flag)
+        .ok_or_else(|| AppError::Auth("Sign in to your MizProject Account first.".to_string()))?;
+
+    let client = MizProjectAccountClient::new(&cfg.web_portal_url, dev_flag)
+        .map_err(map_account_error)?;
+    let active = client
+        .ensure_valid_session(&stored, dev_flag)
+        .await
+        .map_err(map_account_error)?;
+
+    match client.list_device_sessions(&active.access_token).await {
+        Ok(list) => Ok(list),
+        Err(AccountError::Unauthorized(_)) => {
+            let refreshed = client
+                .refresh_session(&active)
+                .await
+                .map_err(map_account_error)?;
+            save_account_session(dev_flag, &refreshed).map_err(map_account_error)?;
+            client
+                .list_device_sessions(&refreshed.access_token)
+                .await
+                .map_err(map_account_error)
+        }
+        Err(err) => Err(map_account_error(err)),
+    }
+}
+
+#[tauri::command]
+pub async fn account_revoke_device_session(
+    family_id: String,
+    app: AppHandle,
+) -> AppResult<Vec<ConnectedDeviceSessionDto>> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let dev_flag = session_override_flag(&cfg);
+    let stored = load_account_session(dev_flag)
+        .ok_or_else(|| AppError::Auth("Sign in to your MizProject Account first.".to_string()))?;
+
+    let client = MizProjectAccountClient::new(&cfg.web_portal_url, dev_flag)
+        .map_err(map_account_error)?;
+    let active = client
+        .ensure_valid_session(&stored, dev_flag)
+        .await
+        .map_err(map_account_error)?;
+
+    let clean_family = family_id.trim().to_string();
+    let sessions = client
+        .revoke_device_session(&active.access_token, &clean_family)
+        .await
+        .map_err(map_account_error)?;
+
+    if active.family_id.as_deref() == Some(clean_family.as_str()) {
+        let _ = clear_account_session(dev_flag);
+        let mut status = signed_out_status(&cfg);
+        status.revocation_confirmed = Some(true);
+        emit_status_changed(&app, &status);
+    }
+
+    Ok(sessions)
+}
+
+#[tauri::command]
+pub async fn account_check_device_session(
+    app: AppHandle,
+) -> AppResult<MizProjectAccountStatusDto> {
+    let cfg = MarketplaceEndpointsConfig::from_env();
+    let dev_flag = session_override_flag(&cfg);
+    let Some(stored) = load_account_session(dev_flag) else {
+        return Ok(signed_out_status(&cfg));
+    };
+
+    let client = MizProjectAccountClient::new(&cfg.web_portal_url, dev_flag)
+        .map_err(map_account_error)?;
+    let checked_at = chrono::Utc::now().to_rfc3339();
+
+    match client.check_device_session(&stored, dev_flag).await {
+        DeviceLoginCheckResult::Active { session, .. } => {
+            let mut status = status_from_session(&cfg, &session, None);
+            status.last_device_check_at = Some(checked_at);
+            emit_status_changed(&app, &status);
+            Ok(status)
+        }
+        DeviceLoginCheckResult::RevokedRemotely(_) => {
+            let _ = clear_account_session(dev_flag);
+            let mut status = signed_out_status(&cfg);
+            status.remote_sign_out_notice = Some(
+                "This device was signed out remotely. Sign in again to reconnect.".to_string(),
+            );
+            status.last_device_check_at = Some(checked_at);
+            emit_status_changed(&app, &status);
+            Ok(status)
+        }
+        DeviceLoginCheckResult::Unreachable(msg) => {
+            let mut status = status_from_session(&cfg, &stored, Some(msg));
+            status.last_device_check_at = Some(checked_at);
+            Ok(status)
+        }
+    }
 }
 
 #[tauri::command]

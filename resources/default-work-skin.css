@@ -1,22 +1,10 @@
-/* Default work skin — readable typography baseline */
+/* Default work skin: readable AO3 typography baseline */
 #chapter-content {
   max-width: 45em;
 }
 
 #chapter-content p {
   margin: 0 0 1em 0;
-  text-indent: 1.5em;
-}
-
-#chapter-content p:first-child,
-#chapter-content h1 + p,
-#chapter-content h2 + p,
-#chapter-content h3 + p,
-#chapter-content h4 + p,
-#chapter-content h5 + p,
-#chapter-content h6 + p,
-#chapter-content blockquote + p,
-#chapter-content hr + p {
   text-indent: 0;
 }
 

@@ -1,6 +1,8 @@
 ---
 name: ensemble-reader-evaluation
 version: 1.0.0
+category: utility
+subcategory: beta-and-proofing
 description: Reader-perspective beta evaluation, comprehension audit, and AO3 rating/warning alignment analysis in Ensemble. Use when reviewing chapters or completed drafts for readability, clarity, pacing, tag/rating accuracy, and genre-appropriate execution—including crackfics, chatfics, parodies, and experimental works.
 ---
 

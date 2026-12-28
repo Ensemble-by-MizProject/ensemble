@@ -1,3 +1,4 @@
+import type { SearchHit } from "../../lib/projectSearch";
 import {
   forwardRef,
   useEffect,
@@ -21,6 +22,7 @@ import {
   replaceNext,
   setSearchQuery,
 } from "@codemirror/search";
+import { useI18n } from "../../i18n";
 import type { DiagnosticItemDto } from "../../types/ipc";
 import type { EditorSyncAnchor } from "./Ao3LivePreview";
 import type { SearchResultSummary } from "./RichTextEditor";
@@ -28,6 +30,7 @@ import type { SearchResultSummary } from "./RichTextEditor";
 export interface CodeEditorPaneHandle {
   jumpToLine: (line: number, col?: number) => void;
   scrollToLine: (line?: number, ratio?: number) => void;
+  selectSearchHit: (hit: SearchHit) => boolean;
   findMatches: (query: string, matchCase: boolean) => SearchResultSummary;
   findNext: (query: string, matchCase: boolean) => SearchResultSummary;
   findPrev: (query: string, matchCase: boolean) => SearchResultSummary;
@@ -206,6 +209,7 @@ function countSearchMatches(
 function mapDiagnosticsToCodeMirror(
   state: EditorState,
   items: DiagnosticItemDto[],
+  formatHint: (message: string, hint: string) => string,
 ): Diagnostic[] {
   const docLen = state.doc.length;
   return items.map((item) => {
@@ -224,9 +228,7 @@ function mapDiagnosticsToCodeMirror(
       from: safeFrom,
       to: safeTo,
       severity: item.severity === "error" ? "error" : "warning",
-      message: item.fixHint
-        ? `${item.message} Hint: ${item.fixHint}`
-        : item.message,
+      message: item.fixHint ? formatHint(item.message, item.fixHint) : item.message,
     };
   });
 }
@@ -263,6 +265,12 @@ export const CodeEditorPane = forwardRef<
   },
   ref,
 ) {
+  const { t } = useI18n();
+  const effectiveAriaLabel =
+    ariaLabel ??
+    (language === "html"
+      ? t("editor.code.htmlAriaLabel")
+      : t("editor.code.cssAriaLabel"));
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const languageCompartmentRef = useRef(new Compartment());
@@ -296,9 +304,7 @@ export const CodeEditorPane = forwardRef<
         EditorView.lineWrapping,
         editorialCodeTheme,
         EditorView.contentAttributes.of({
-          "aria-label":
-            ariaLabel ??
-            (language === "html" ? "Raw HTML editor" : "Work Skin CSS editor"),
+          "aria-label": effectiveAriaLabel,
         }),
         keymap.of([
           {
@@ -458,9 +464,19 @@ export const CodeEditorPane = forwardRef<
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const mapped = mapDiagnosticsToCodeMirror(view.state, diagnostics);
+    view.contentDOM.setAttribute("aria-label", effectiveAriaLabel);
+  }, [effectiveAriaLabel]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const mapped = mapDiagnosticsToCodeMirror(
+      view.state,
+      diagnostics,
+      (message, hint) => t("editor.code.hintPrefix", { message, hint }),
+    );
     view.dispatch(setDiagnostics(view.state, mapped));
-  }, [diagnostics, value, documentKey]);
+  }, [diagnostics, value, documentKey, t]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -472,6 +488,21 @@ export const CodeEditorPane = forwardRef<
   useImperativeHandle(
     ref,
     () => ({
+      selectSearchHit(hit: SearchHit) {
+        const view = viewRef.current;
+        if (!view || hit.line > view.state.doc.lines) return false;
+        const line = view.state.doc.line(hit.line);
+        const from = line.from + hit.column - 1;
+        const to = from + hit.match.length;
+        if (to > line.to || view.state.doc.sliceString(from, to) !== hit.match) return false;
+        view.dispatch({
+          selection: { anchor: from, head: to },
+          effects: EditorView.scrollIntoView(from, { y: "center" }),
+        });
+        view.focus();
+        return true;
+      },
+
       jumpToLine(line: number, col = 1) {
         const view = viewRef.current;
         if (!view) return;

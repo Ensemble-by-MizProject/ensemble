@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 
@@ -24,11 +25,12 @@ export function UndoToast({
   message,
   icon,
   tone = "info",
-  undoLabel = "Undo",
+  undoLabel,
   onUndo,
   onDismiss,
   className = "",
 }: UndoToastProps) {
+  const { t } = useI18n();
   if (!visible) return null;
 
   return (
@@ -46,14 +48,14 @@ export function UndoToast({
       <div className="undo-toast__actions">
         {onUndo && (
           <Button variant="tonal" size="sm" onClick={onUndo}>
-            {undoLabel}
+            {undoLabel ?? t("ui.undo")}
           </Button>
         )}
         <Button
           variant="icon"
           size="sm"
           icon="close"
-          aria-label="Dismiss notification"
+          aria-label={t("ui.dismissNotification")}
           onClick={onDismiss}
         />
       </div>

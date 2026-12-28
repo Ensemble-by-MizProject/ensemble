@@ -91,6 +91,8 @@ pub struct EnrichedCatalogSkillDto {
     pub title: String,
     pub description: String,
     pub version: String,
+    pub category: Option<String>,
+    pub subcategory: Option<String>,
     pub tags: Vec<String>,
     pub fandom: Option<String>,
     pub byte_size: usize,
@@ -141,6 +143,8 @@ pub struct RemoteSkillCandidateDto {
     pub title: String,
     pub description: String,
     pub version: Option<String>,
+    pub category: Option<String>,
+    pub subcategory: Option<String>,
     pub tags: Vec<String>,
     pub fandom: Option<String>,
     pub byte_size: usize,
@@ -415,6 +419,8 @@ pub(crate) fn evaluate_skill_candidate(
             version,
             install_mode: install_mode.to_string(),
             markdown: markdown.to_string(),
+            category: parsed.category.clone(),
+            subcategory: parsed.subcategory.clone(),
         })
     } else {
         None
@@ -430,6 +436,8 @@ pub(crate) fn evaluate_skill_candidate(
         } else {
             Some(raw_version)
         }),
+        category: parsed.category,
+        subcategory: parsed.subcategory,
         tags: parsed.tags,
         fandom: parsed.fandom,
         byte_size,
@@ -647,6 +655,8 @@ pub async fn fetch_skills_marketplace_catalog(
                     title: s.title,
                     description: s.description,
                     version: s.version,
+                    category: s.category,
+                    subcategory: s.subcategory,
                     tags: s.tags,
                     fandom: s.fandom,
                     byte_size: s.byte_size,

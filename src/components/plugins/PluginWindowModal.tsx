@@ -7,6 +7,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useI18n } from "../../i18n";
 import { api } from "../../lib/tauri";
 import type {
   PluginExecutionResultDto,
@@ -43,6 +44,7 @@ export interface PluginWindowsLayerProps {
     pluginId: string,
     nextWindow: PluginWindowDescriptorDto,
   ) => void;
+  getSelectedText?: () => string;
   onExecutionResult?: (result: PluginExecutionResultDto) => void;
   onNotify?: (
     message: string,
@@ -118,6 +120,7 @@ interface FloatingPluginCardProps {
     pluginId: string,
     nextWindow: PluginWindowDescriptorDto,
   ) => void;
+  getSelectedText?: () => string;
   onExecutionResult?: (result: PluginExecutionResultDto) => void;
   onNotify?: (
     message: string,
@@ -135,9 +138,11 @@ function FloatingPluginCard({
   onMove,
   onResize,
   onUpdateWindow,
+  getSelectedText,
   onExecutionResult,
   onNotify,
 }: FloatingPluginCardProps) {
+  const { t } = useI18n();
   const formIdPrefix = useId();
   const effectiveWindow = session.window;
   const pluginId = effectiveWindow.pluginId;
@@ -187,10 +192,7 @@ function FloatingPluginCard({
   }, [vfsOpen, hasFilePickerWidget, refreshVfs]);
 
   useEffect(() => {
-    setValues((prev) => ({
-      ...prev,
-      ...buildInitialValues(effectiveWindow.widgets),
-    }));
+    setValues(buildInitialValues(effectiveWindow.widgets));
   }, [effectiveWindow.widgets]);
 
   useEffect(() => {
@@ -201,12 +203,31 @@ function FloatingPluginCard({
   }, []);
 
   const widgets = effectiveWindow.widgets ?? [];
-  const buttonWidgets = useMemo(
-    () => widgets.filter((w) => w.kind === "button"),
-    [widgets],
-  );
-  const fieldWidgets = useMemo(
-    () => widgets.filter((w) => w.kind !== "button"),
+  const widgetGroups = useMemo(() => {
+    const groups: Array<
+      | { kind: "single"; widget: PluginWidgetDescriptorDto }
+      | { kind: "buttons"; key: string; isChips: boolean; widgets: PluginWidgetDescriptorDto[] }
+    > = [];
+    for (const widget of widgets) {
+      if (widget.kind === "button") {
+        const isChip = widget.variant === "chip";
+        const last = groups[groups.length - 1];
+        if (last && last.kind === "buttons" && last.isChips === isChip) {
+          last.widgets.push(widget);
+        } else {
+          groups.push({ kind: "buttons", key: `grp-${widget.id}`, isChips: isChip, widgets: [widget] });
+        }
+      } else {
+        groups.push({ kind: "single", widget });
+      }
+    }
+    return groups;
+  }, [widgets]);
+  const primaryButtonWidget = useMemo(
+    () =>
+      widgets.find(
+        (w) => w.kind === "button" && Boolean(w.callback) && (w.variant ?? "primary") === "primary",
+      ) ?? null,
     [widgets],
   );
 
@@ -287,17 +308,21 @@ function FloatingPluginCard({
     window.addEventListener("pointerup", cleanup);
   };
 
-  const handleButtonClick = async (widget: PluginWidgetDescriptorDto) => {
-    if (!widget.callback || busyWidgetId) return;
-    setBusyWidgetId(widget.id);
+  const invokeCallback = async (
+    widgetId: string,
+    callbackName: string,
+  ) => {
+    if (!callbackName || busyWidgetId) return;
+    setBusyWidgetId(widgetId);
     setFeedback(null);
 
     try {
       const result = await api.triggerPluginWidgetCallback(
         pluginId,
-        widget.id,
-        widget.callback,
+        widgetId,
+        callbackName,
         values,
+        getSelectedText?.() || undefined,
       );
 
       onExecutionResult?.(result);
@@ -308,7 +333,11 @@ function FloatingPluginCard({
 
       if (result.quarantines.length > 0) {
         const q = result.quarantines[0];
-        const msg = `${q.pluginName} quarantined: ${q.reason} (${q.targetUrl})`;
+        const msg = t("pluginModal.win.quarantined", {
+          name: q.pluginName,
+          reason: q.reason,
+          url: q.targetUrl,
+        });
         setFeedback({ tone: "danger", text: msg });
         onNotify?.(msg, "danger");
       } else if (result.errors.length > 0) {
@@ -329,10 +358,7 @@ function FloatingPluginCard({
             onClose(pluginId);
           }
         } else {
-          setValues((prev) => ({
-            ...prev,
-            ...buildInitialValues(result.openWindow?.widgets ?? []),
-          }));
+          setValues(buildInitialValues(result.openWindow.widgets ?? []));
           onUpdateWindow(pluginId, result.openWindow);
         }
       }
@@ -348,6 +374,11 @@ function FloatingPluginCard({
     }
   };
 
+  const handleButtonClick = async (widget: PluginWidgetDescriptorDto) => {
+    if (!widget.callback) return;
+    await invokeCallback(widget.id, widget.callback);
+  };
+
   const applyExecutionPayload = (result: PluginExecutionResultDto) => {
     onExecutionResult?.(result);
     if (result.logs.length > 0) {
@@ -355,7 +386,11 @@ function FloatingPluginCard({
     }
     if (result.quarantines.length > 0) {
       const q = result.quarantines[0];
-      const msg = `${q.pluginName} quarantined: ${q.reason} (${q.targetUrl})`;
+      const msg = t("pluginModal.win.quarantined", {
+        name: q.pluginName,
+        reason: q.reason,
+        url: q.targetUrl,
+      });
       setFeedback({ tone: "danger", text: msg });
       onNotify?.(msg, "danger");
     } else if (result.errors.length > 0) {
@@ -409,7 +444,7 @@ function FloatingPluginCard({
       if (picked.execution) {
         applyExecutionPayload(picked.execution);
       } else {
-        const msg = `Copied file into sandbox as ${picked.entry.virtualPath}. Real host folders remain hidden.`;
+        const msg = t("pluginModal.win.copiedSandbox", { path: picked.entry.virtualPath });
         setFeedback({ tone: "success", text: msg });
         onNotify?.(msg, "success");
       }
@@ -438,8 +473,8 @@ function FloatingPluginCard({
       );
       const msg =
         destination === "project"
-          ? `Saved ${copied.virtualPath} inside the active project archive.`
-          : `Copied to persistent plugin storage at ${copied.virtualPath}.`;
+          ? t("pluginModal.win.savedProject", { path: copied.virtualPath })
+          : t("pluginModal.win.copiedStorage", { path: copied.virtualPath });
       setFeedback({ tone: "success", text: msg });
       onNotify?.(msg, "success");
       if (destination === "project") {
@@ -471,7 +506,7 @@ function FloatingPluginCard({
     setVfsError(null);
     try {
       await api.deletePluginVfsFile(pluginId, entry.virtualPath);
-      const msg = `Removed ${entry.virtualPath} from plugin sandbox.`;
+      const msg = t("pluginModal.win.removedVfs", { path: entry.virtualPath });
       setFeedback({ tone: "info", text: msg });
       onNotify?.(msg, "info");
       if (entry.mount === "project") {
@@ -503,7 +538,7 @@ function FloatingPluginCard({
       className={`plugin-floating-window${isTopmost ? " is-focused" : ""}${session.minimized ? " is-minimized" : ""}`}
       role="dialog"
       aria-modal="false"
-      aria-label={effectiveWindow.title || "Sandboxed Plugin"}
+      aria-label={effectiveWindow.title || t("pluginModal.win.defaultTitle")}
       style={{
         left: `${session.x}px`,
         top: `${session.y}px`,
@@ -526,7 +561,7 @@ function FloatingPluginCard({
           <Icon name="extension" size={16} />
           <div className="plugin-floating-titlebar__titles">
             <h3 className="plugin-floating-titlebar__title">
-              {effectiveWindow.title || "Sandboxed Plugin"}
+              {effectiveWindow.title || t("pluginModal.win.defaultTitle")}
             </h3>
             <span className="plugin-floating-titlebar__sub">{pluginId}</span>
           </div>
@@ -538,14 +573,14 @@ function FloatingPluginCard({
             className={`plugin-floating-win-btn${session.pinned ? " is-pinned" : ""}`}
             aria-label={
               session.pinned
-                ? `Unpin ${effectiveWindow.title}`
-                : `Pin ${effectiveWindow.title} to keep open`
+                ? t("pluginModal.win.unpinAria", { title: effectiveWindow.title })
+                : t("pluginModal.win.pinAria", { title: effectiveWindow.title })
             }
             aria-pressed={session.pinned}
             title={
               session.pinned
-                ? "Unpin window (allow closing)"
-                : "Pin window (prevent accidental close)"
+                ? t("pluginModal.win.unpinTitle")
+                : t("pluginModal.win.pinTitle")
             }
             onClick={() => onTogglePin(pluginId, !session.pinned)}
           >
@@ -556,11 +591,11 @@ function FloatingPluginCard({
             className="plugin-floating-win-btn"
             aria-label={
               session.minimized
-                ? `Expand ${effectiveWindow.title}`
-                : `Collapse ${effectiveWindow.title} to titlebar`
+                ? t("pluginModal.win.expandAria", { title: effectiveWindow.title })
+                : t("pluginModal.win.collapseAria", { title: effectiveWindow.title })
             }
             aria-expanded={!session.minimized}
-            title={session.minimized ? "Expand window" : "Collapse to titlebar"}
+            title={session.minimized ? t("pluginModal.win.expandTitle") : t("pluginModal.win.collapseTitle")}
             onClick={() => onMinimize(pluginId, !session.minimized)}
           >
             <Icon name={session.minimized ? "expand_more" : "remove"} size={15} />
@@ -568,11 +603,11 @@ function FloatingPluginCard({
           <button
             type="button"
             className="plugin-floating-win-btn is-close"
-            aria-label={`Close ${effectiveWindow.title}`}
+            aria-label={t("pluginModal.win.closeAria", { title: effectiveWindow.title })}
             title={
               session.pinned
-                ? "Unpin window before closing"
-                : "Close plugin window"
+                ? t("pluginModal.win.closeTitlePinned")
+                : t("pluginModal.win.closeTitle")
             }
             disabled={session.pinned}
             onClick={() => onClose(pluginId)}
@@ -606,13 +641,70 @@ function FloatingPluginCard({
           </div>
         )}
 
-        {fieldWidgets.length === 0 && buttonWidgets.length === 0 ? (
+        {busyWidgetId !== null && (
+          <div className="plugin-window-modal__busy" role="status">
+            <M3LoadingIndicator
+              size="compact"
+              contained={false}
+              label={t("pluginModal.win.running")}
+            />
+          </div>
+        )}
+
+        {widgets.length === 0 ? (
           <p className="plugin-window-modal__empty">
-            This plugin window currently has no active controls.
+            {t("pluginModal.win.noControls")}
           </p>
         ) : (
           <div className="plugin-window-modal__widgets">
-            {fieldWidgets.map((widget) => {
+            {widgetGroups.map((group) => {
+              if (group.kind === "buttons") {
+                if (group.isChips) {
+                  return (
+                    <div key={group.key} className="plugin-window-modal__chips">
+                      {group.widgets.map((btn) => (
+                        <button
+                          key={btn.id}
+                          type="button"
+                          className="plugin-window-modal__chip"
+                          disabled={busyWidgetId !== null || !btn.callback}
+                          onClick={() => void handleButtonClick(btn)}
+                        >
+                          {btn.text || formatWidgetFallbackLabel(btn.id)}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                }
+                return (
+                  <div key={group.key} className="plugin-window-modal__actions">
+                    {group.widgets.map((btn) => {
+                      const variant =
+                        btn.variant === "tonal" ||
+                        btn.variant === "outlined" ||
+                        btn.variant === "text"
+                          ? btn.variant
+                          : "primary";
+                      return (
+                        <Button
+                          key={btn.id}
+                          variant={variant}
+                          size="sm"
+                          icon={variant === "primary" ? "play_arrow" : undefined}
+                          disabled={busyWidgetId !== null || !btn.callback}
+                          onClick={() => void handleButtonClick(btn)}
+                        >
+                          {busyWidgetId === btn.id
+                            ? t("pluginModal.win.running")
+                            : btn.text || formatWidgetFallbackLabel(btn.id)}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                );
+              }
+
+              const widget = group.widget;
               const fieldId = `${formIdPrefix}-${widget.id}`;
               if (widget.kind === "label") {
                 return (
@@ -626,6 +718,12 @@ function FloatingPluginCard({
               }
 
               if (widget.kind === "input") {
+                const submitCallback =
+                  widget.callback || primaryButtonWidget?.callback || null;
+                const submitWidgetId =
+                  widget.callback
+                    ? widget.id
+                    : (primaryButtonWidget?.id ?? widget.id);
                 return (
                   <div key={widget.id} className="plugin-window-modal__field">
                     <label
@@ -642,6 +740,12 @@ function FloatingPluginCard({
                       onChange={(e) =>
                         handleFieldChange(widget.id, e.target.value)
                       }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && submitCallback) {
+                          e.preventDefault();
+                          void invokeCallback(submitWidgetId, submitCallback);
+                        }
+                      }}
                       disabled={busyWidgetId !== null}
                     />
                   </div>
@@ -649,6 +753,7 @@ function FloatingPluginCard({
               }
 
               if (widget.kind === "textarea") {
+                const isReadOnly = Boolean(widget.readOnly);
                 return (
                   <div key={widget.id} className="plugin-window-modal__field">
                     <label
@@ -659,13 +764,14 @@ function FloatingPluginCard({
                     </label>
                     <textarea
                       id={fieldId}
-                      rows={4}
-                      className="plugin-window-modal__textarea"
+                      rows={isReadOnly ? 8 : 4}
+                      readOnly={isReadOnly}
+                      className={`plugin-window-modal__textarea${isReadOnly ? " is-readonly" : ""}`}
                       value={values[widget.id] ?? ""}
                       onChange={(e) =>
                         handleFieldChange(widget.id, e.target.value)
                       }
-                      disabled={busyWidgetId !== null}
+                      disabled={busyWidgetId !== null && !isReadOnly}
                     />
                   </div>
                 );
@@ -690,20 +796,20 @@ function FloatingPluginCard({
                         onClick={() => void handlePickSandboxFile(widget, "picked")}
                       >
                         {busyWidgetId === widget.id
-                          ? "Copying..."
+                          ? t("pluginModal.win.copying")
                           : checkingSandbox
-                            ? "Checking sandbox..."
-                            : "Choose File into Sandbox..."}
+                            ? t("pluginModal.win.checkingSandbox")
+                            : t("pluginModal.win.chooseFile")}
                       </Button>
                       {attachedPath ? (
                         <code className="plugin-vfs-path-chip">{attachedPath}</code>
                       ) : (
                         <span className="plugin-vfs-picker-row__hint">
                           {checkingSandbox
-                            ? "Checking sandbox permissions..."
+                            ? t("pluginModal.win.checkingPerms")
                             : externalAllowed
-                              ? "Host folder paths stay hidden."
-                              : "Enable external files in Plugins > Permissions."}
+                              ? t("pluginModal.win.hostPathsHidden")
+                              : t("pluginModal.win.enableExternalHint")}
                         </span>
                       )}
                     </div>
@@ -713,29 +819,10 @@ function FloatingPluginCard({
 
               return null;
             })}
-
-            {buttonWidgets.length > 0 && (
-              <div className="plugin-window-modal__actions">
-                {buttonWidgets.map((btn) => (
-                  <Button
-                    key={btn.id}
-                    variant="primary"
-                    size="sm"
-                    icon="play_arrow"
-                    disabled={busyWidgetId !== null || !btn.callback}
-                    onClick={() => void handleButtonClick(btn)}
-                  >
-                    {busyWidgetId === btn.id
-                      ? "Running..."
-                      : btn.text || formatWidgetFallbackLabel(btn.id)}
-                  </Button>
-                ))}
-              </div>
-            )}
           </div>
         )}
 
-        <section className="plugin-vfs-drawer" aria-label="Sandboxed virtual files">
+        <section className="plugin-vfs-drawer" aria-label={t("pluginModal.win.vfsAria")}>
           <button
             type="button"
             className="plugin-vfs-drawer__toggle"
@@ -745,7 +832,7 @@ function FloatingPluginCard({
             <span className="plugin-vfs-drawer__toggle-left">
               <Icon name="folder_managed" size={15} />
               <span>
-                Sandboxed Files (Pseudo-FS)
+                {t("pluginModal.win.vfsTitle")}
                 {vfsState ? ` (${vfsState.entries.length})` : ""}
               </span>
             </span>
@@ -758,7 +845,7 @@ function FloatingPluginCard({
                 <span className="plugin-vfs-drawer__meta">
                   <Icon name="shield_lock" size={13} />
                   <span>
-                    Host folders hidden
+                    {t("pluginModal.win.hostFoldersHidden")}
                     {vfsState
                       ? ` · ${formatVfsBytes(vfsState.totalDiskBytes)} / ${formatVfsBytes(vfsState.maxDiskBytes)}`
                       : ""}
@@ -773,7 +860,7 @@ function FloatingPluginCard({
                     disabled={vfsLoading}
                     onClick={() => void refreshVfs()}
                   >
-                    Refresh
+                    {t("pluginModal.win.refresh")}
                   </Button>
                   <Button
                     type="button"
@@ -785,28 +872,32 @@ function FloatingPluginCard({
                     }
                     title={
                       vfsState?.allowExternalFiles
-                        ? "Copy a file from your computer into /picked/"
-                        : "Enable 'Allow grabbing files outside Ensemble's boundary' in Plugins > Permissions first"
+                        ? t("pluginModal.win.attachTitleOn")
+                        : t("pluginModal.win.attachTitleOff")
                     }
                     onClick={() => void handlePickSandboxFile(undefined, "picked")}
                   >
-                    Attach File
+                    {t("pluginModal.win.attachFile")}
                   </Button>
                 </div>
               </div>
 
               {vfsState && !vfsState.allowExternalFiles && (
                 <p className="plugin-vfs-drawer__hint" role="note">
-                  External file picking is off by default. Enable{" "}
-                  <strong>Allow grabbing files outside Ensemble&apos;s boundary</strong> in{" "}
-                  Plugins &gt; Permissions to attach files into <code>/picked/</code>.
+                  {t("pluginModal.win.vfsOffPrefix")}{" "}
+                  <strong>{t("pluginModal.win.vfsOffStrong")}</strong>{" "}
+                  {t("pluginModal.win.vfsOffSuffix")} <code>/picked/</code>.
                 </p>
               )}
 
               {vfsLoading ? (
                 <div className="plugin-vfs-drawer__state" role="status">
-                  <M3LoadingIndicator size="compact" contained={false} label="Loading files..." />
-                  <span>Reading isolated virtual mounts...</span>
+                  <M3LoadingIndicator
+                    size="compact"
+                    contained={false}
+                    label={t("pluginModal.win.loadingFiles")}
+                  />
+                  <span>{t("pluginModal.win.readingMounts")}</span>
                 </div>
               ) : vfsError ? (
                 <div className="plugin-vfs-drawer__state is-error" role="alert">
@@ -818,14 +909,14 @@ function FloatingPluginCard({
                     size="sm"
                     onClick={() => void refreshVfs()}
                   >
-                    Retry
+                    {t("pluginModal.win.retry")}
                   </Button>
                 </div>
               ) : !vfsState || vfsState.entries.length === 0 ? (
                 <p className="plugin-vfs-drawer__empty">
-                  No files in this plugin&apos;s pseudo-FS yet. Files you attach appear under{" "}
-                  <code>/picked/</code>, plugin data under <code>/storage/</code>, and project
-                  assets under <code>/project/</code>.
+                  {t("pluginModal.win.vfsEmptyPrefix")} <code>/picked/</code>
+                  {t("pluginModal.win.vfsEmptyMid")} <code>/storage/</code>
+                  {t("pluginModal.win.vfsEmptyAnd")} <code>/project/</code>.
                 </p>
               ) : (
                 <ul className="plugin-vfs-list">
@@ -848,7 +939,7 @@ function FloatingPluginCard({
                               disabled={rowBusy}
                               onClick={() => void handleCopyVfsEntry(entry, "storage")}
                             >
-                              Save Local
+                              {t("pluginModal.win.saveLocal")}
                             </Button>
                           )}
                           {entry.mount !== "project" && vfsState.hasActiveProject && (
@@ -859,7 +950,7 @@ function FloatingPluginCard({
                               disabled={rowBusy}
                               onClick={() => void handleCopyVfsEntry(entry, "project")}
                             >
-                              Save to Project
+                              {t("pluginModal.win.saveProject")}
                             </Button>
                           )}
                           <Button
@@ -867,10 +958,10 @@ function FloatingPluginCard({
                             variant="text"
                             size="sm"
                             disabled={rowBusy}
-                            aria-label={`Remove ${entry.virtualPath}`}
+                            aria-label={t("pluginModal.win.removeAria", { path: entry.virtualPath })}
                             onClick={() => void handleDeleteVfsEntry(entry)}
                           >
-                            Remove
+                            {t("pluginModal.win.remove")}
                           </Button>
                         </div>
                       </li>
@@ -884,7 +975,7 @@ function FloatingPluginCard({
 
         {logs.length > 0 && (
           <div className="plugin-window-modal__logs">
-            <div className="plugin-window-modal__logs-title">Sandbox Log</div>
+            <div className="plugin-window-modal__logs-title">{t("pluginModal.win.sandboxLog")}</div>
             <ul className="plugin-window-modal__logs-list">
               {logs.map((entry, idx) => (
                 <li key={`${idx}-${entry}`}>{entry}</li>
@@ -897,13 +988,13 @@ function FloatingPluginCard({
       <footer className="plugin-floating-footer">
         <span className="plugin-window-modal__sandbox-tag">
           <Icon name="verified_user" size={14} />
-          <span>AST Sandbox · #![forbid(unsafe_code)]</span>
+          <span>{t("pluginModal.win.footerTag")}</span>
         </span>
         {busyWidgetId && (
           <M3LoadingIndicator
             size="compact"
             contained={false}
-            label="Running..."
+            label={t("pluginModal.win.running")}
           />
         )}
       </footer>
@@ -928,6 +1019,7 @@ export function PluginWindowsLayer({
   onMoveSession,
   onResizeSession,
   onUpdateSessionWindow,
+  getSelectedText,
   onExecutionResult,
   onNotify,
 }: PluginWindowsLayerProps) {
@@ -952,6 +1044,7 @@ export function PluginWindowsLayer({
           onMove={onMoveSession}
           onResize={onResizeSession}
           onUpdateWindow={onUpdateSessionWindow}
+          getSelectedText={getSelectedText}
           onExecutionResult={onExecutionResult}
           onNotify={onNotify}
         />

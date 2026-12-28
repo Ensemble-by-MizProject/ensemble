@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { useI18n } from "../../i18n";
 import { api, copyToClipboard } from "../../lib/tauri";
 import type {
   PluginPermissionsDto,
@@ -60,19 +61,22 @@ function getInitialPermissions(
   };
 }
 
-function getRiskMeta(level: PluginSecurityReviewDto["riskLevel"]): {
+function getRiskMeta(
+  level: PluginSecurityReviewDto["riskLevel"],
+  t: ReturnType<typeof useI18n>["t"],
+): {
   label: string;
   icon: string;
   className: string;
 } {
   switch (level) {
     case "alert":
-      return { label: "Security Alerts", icon: "gpp_maybe", className: "is-alert" };
+      return { label: t("pluginModal.risk.alert"), icon: "gpp_maybe", className: "is-alert" };
     case "elevated":
-      return { label: "Elevated Access", icon: "policy", className: "is-elevated" };
+      return { label: t("pluginModal.risk.elevated"), icon: "policy", className: "is-elevated" };
     case "standard":
     default:
-      return { label: "Standard (Offline)", icon: "verified_user", className: "is-standard" };
+      return { label: t("pluginModal.risk.standard"), icon: "verified_user", className: "is-standard" };
   }
 }
 
@@ -87,6 +91,7 @@ export function PluginSecurityReviewModal({
   onClose,
   onConfirm,
 }: PluginSecurityReviewModalProps) {
+  const { t } = useI18n();
   const trustCheckId = useId();
   const externalFilesCheckId = useId();
   const verifyHashInputId = useId();
@@ -219,15 +224,15 @@ export function PluginSecurityReviewModal({
         ? "user_trusted"
         : "unverified";
 
-  const riskMeta = review ? getRiskMeta(review.riskLevel) : null;
+  const riskMeta = review ? getRiskMeta(review.riskLevel, t) : null;
   const dialogTitle =
     mode === "edit"
-      ? `Permissions & Security Audit${review ? `: ${review.name}` : ""}`
-      : `Security Review${review ? `: ${review.name}` : ""}`;
+      ? `${t("pluginModal.titleEdit")}${review ? `: ${review.name}` : ""}`
+      : `${t("pluginModal.titleInstall")}${review ? `: ${review.name}` : ""}`;
   const dialogSubtitle =
     mode === "edit"
-      ? "Inspect what this plugin accesses and adjust sandbox limits at any time."
-      : "Review what this script tries to do, check domain access, and verify your source before installing.";
+      ? t("pluginModal.subtitleEdit")
+      : t("pluginModal.subtitleInstall");
 
   return (
     <ModalDialog
@@ -237,18 +242,19 @@ export function PluginSecurityReviewModal({
       subtitle={dialogSubtitle}
       icon="verified_user"
       size="lg"
+      protectedModal
       closeOnBackdrop={false}
       footer={
         <div className="security-review-footer">
           <div className="security-review-footer__meta">
             {review && !review.syntaxValid && (
               <span className="security-review-footer__blocker">
-                Fix syntax errors in the .er file before installing.
+                {t("pluginModal.blockerSyntax")}
               </span>
             )}
             {review && review.syntaxValid && requiresTrustAck && !trustConfirmed && (
               <span className="security-review-footer__hint">
-                Confirm the trust verification box above to continue.
+                {t("pluginModal.hintConfirmTrust")}
               </span>
             )}
           </div>
@@ -260,7 +266,7 @@ export function PluginSecurityReviewModal({
               onClick={onClose}
               disabled={submitting}
             >
-              Cancel
+              {t("pluginModal.cancel")}
             </Button>
             <Button
               type="button"
@@ -272,13 +278,13 @@ export function PluginSecurityReviewModal({
             >
               {mode === "edit"
                 ? submitting
-                  ? "Saving..."
-                  : "Save Permissions"
+                  ? t("pluginModal.saving")
+                  : t("pluginModal.savePermissions")
                 : submitting
-                  ? "Installing..."
+                  ? t("pluginModal.installing")
                   : review?.alreadyInstalled
-                    ? "Replace & Install"
-                    : "Trust & Install Plugin"}
+                    ? t("pluginModal.replaceInstall")
+                    : t("pluginModal.trustInstall")}
             </Button>
           </div>
         </div>
@@ -286,14 +292,14 @@ export function PluginSecurityReviewModal({
     >
       {loading ? (
         <LoadingStateCard
-          title="Analyzing plugin script statically"
-          detail="Parsing the .er AST, reading requested capabilities, and checking URLs without executing any plugin code..."
+          title={t("pluginModal.loadingTitle")}
+          detail={t("pluginModal.loadingDetail")}
         />
       ) : error || !review ? (
         <ErrorStateCard
-          title="Could not analyze plugin"
-          cause={error || "The plugin inspection payload was empty."}
-          retryLabel="Retry Analysis"
+          title={t("pluginModal.errorTitle")}
+          cause={error || t("pluginModal.errorEmpty")}
+          retryLabel={t("pluginModal.retryAnalysis")}
           onRetry={onRetry}
         />
       ) : (
@@ -301,7 +307,7 @@ export function PluginSecurityReviewModal({
           <div
             className={`security-review-advisory is-${review.riskLevel}`}
             role="note"
-            aria-label="Plugin source trust advisory"
+            aria-label={t("pluginModal.advisoryAria")}
           >
             <Icon
               name={review.riskLevel === "alert" ? "gpp_maybe" : "shield_lock"}
@@ -310,19 +316,17 @@ export function PluginSecurityReviewModal({
             />
             <div className="security-review-advisory__body">
               <div className="security-review-advisory__title">
-                Only install plugins from sources you trust
+                {t("pluginModal.advisoryTitle")}
               </div>
               <p className="security-review-advisory__text">
                 {review.sourceKind === "sample"
-                  ? "This sample ships with Ensemble, so you can review its permissions here before loading it. For any community or third-party plugin, security vulnerabilities are often discovered after release: confirm you downloaded it from an official repository or a developer you trust, and check with the community if you are unsure."
+                  ? t("pluginModal.advisorySample")
                   : review.sourceKind === "installed" || mode === "edit"
-                    ? "Security issues in third-party plugins are often discovered late. Keep unused capabilities disabled, and check with the developer's repository or community if a plugin begins requesting unexpected domains or extra access."
-                    : "Security vulnerabilities in third-party plugins are often discovered only after release. Before installing, make sure you downloaded this plugin from a trusted source repository or a developer you trust, and check with the community if you are unsure."}
+                    ? t("pluginModal.advisoryInstalled")
+                    : t("pluginModal.advisoryLocal")}
               </p>
               <p className="security-review-advisory__sub">
-                Ensemble enforces a memory cap, isolated plugin storage, and host
-                allowlists, but no sandbox can judge a developer&apos;s intent or how remote servers
-                handle data you allow a plugin to send.
+                {t("pluginModal.advisorySub")}
               </p>
             </div>
           </div>
@@ -332,7 +336,7 @@ export function PluginSecurityReviewModal({
               review.usesClipboardRead ? " is-alert" : ""
             }`}
             role={review.usesClipboardRead ? "alert" : "note"}
-            aria-label="Clipboard protection guarantee"
+            aria-label={t("pluginModal.clipboardAria")}
           >
             <Icon
               name={review.usesClipboardRead ? "gpp_maybe" : "content_paste_off"}
@@ -342,23 +346,23 @@ export function PluginSecurityReviewModal({
             <div className="security-review-clipboard__body">
               <strong className="security-review-clipboard__title">
                 {review.usesClipboardRead
-                  ? "Clipboard read attempt detected (Blocked)"
-                  : "Clipboard Protection Active"}
+                  ? t("pluginModal.clipboardBlockedTitle")
+                  : t("pluginModal.clipboardActiveTitle")}
               </strong>
               <p className="security-review-clipboard__text">
                 {review.usesClipboardRead
-                  ? "This script references clipboard reading. Plugins cannot read your system clipboard and receive null unless you explicitly paste text yourself."
-                  : "Plugins cannot read your system clipboard and receive null unless you explicitly paste text yourself."}
+                  ? t("pluginModal.clipboardBlockedBody")
+                  : t("pluginModal.clipboardActiveBody")}
               </p>
             </div>
           </div>
 
-          <section className="security-review-summary" aria-label="Plugin identity and hash">
+          <section className="security-review-summary" aria-label={t("pluginModal.summaryAria")}>
             <div className="security-review-summary__top">
               <div className="security-review-summary__identity">
                 <span className="security-review-summary__name">{review.name}</span>
                 <span className="security-review-summary__meta">
-                  v{review.version} · {review.author || "Unknown author"} ·{" "}
+                  v{review.version} · {review.author || t("pluginModal.unknownAuthor")} ·{" "}
                   <code>{review.sourceLabel}</code>
                 </span>
               </div>
@@ -376,7 +380,10 @@ export function PluginSecurityReviewModal({
 
             <div className="security-review-summary__fingerprint">
               <span>
-                {review.lineCount} lines · {formatByteSize(review.byteSize)} · SHA-256{" "}
+                {t("pluginModal.linesSize", {
+                  lines: review.lineCount,
+                  size: formatByteSize(review.byteSize),
+                })}{" "}
                 <code>{review.sha256Hex.slice(0, 12)}</code>
               </span>
               <span
@@ -397,10 +404,10 @@ export function PluginSecurityReviewModal({
                 />
                 <span>
                   {effectiveTrustStatus === "bundled_verified"
-                    ? "Bundled & Verified"
+                    ? t("pluginModal.trustBundled")
                     : effectiveTrustStatus === "user_trusted"
-                      ? "Trusted Local Hash"
-                      : "Unverified Script"}
+                      ? t("pluginModal.trustUser")
+                      : t("pluginModal.trustUnverified")}
                 </span>
               </span>
               <Button
@@ -410,14 +417,14 @@ export function PluginSecurityReviewModal({
                 icon={copiedHash ? "check" : "content_copy"}
                 onClick={() => void handleCopySha()}
               >
-                {copiedHash ? "Copied SHA-256" : "Copy SHA-256"}
+                {copiedHash ? t("pluginModal.copiedSha") : t("pluginModal.copySha")}
               </Button>
             </div>
 
             {effectiveTrustStatus !== "bundled_verified" && (
               <div className="security-review-verify-row">
                 <label htmlFor={verifyHashInputId} className="sr-only">
-                  Verify publisher SHA-256
+                  {t("pluginModal.verifyShaLabel")}
                 </label>
                 <input
                   id={verifyHashInputId}
@@ -425,17 +432,17 @@ export function PluginSecurityReviewModal({
                   className="security-review-verify-row__input"
                   value={expectedHashInput}
                   onChange={(e) => setExpectedHashInput(e.target.value)}
-                  placeholder="Paste developer 64-char SHA-256 to verify integrity"
+                  placeholder={t("pluginModal.verifyShaPlaceholder")}
                   spellCheck={false}
                 />
                 {hashComparisonState === "match" && (
                   <span className="security-review-verify-status is-match" role="status">
-                    SHA-256 matches
+                    {t("pluginModal.shaMatch")}
                   </span>
                 )}
                 {hashComparisonState === "mismatch" && (
                   <span className="security-review-verify-status is-mismatch" role="alert">
-                    Hash mismatch
+                    {t("pluginModal.shaMismatch")}
                   </span>
                 )}
                 {!trustedLocally && (
@@ -447,7 +454,7 @@ export function PluginSecurityReviewModal({
                     disabled={trustingHash}
                     onClick={() => void handleTrustPluginHash()}
                   >
-                    {trustingHash ? "Saving..." : "Trust this hash"}
+                    {trustingHash ? t("pluginModal.saving") : t("pluginModal.trustHashBtn")}
                   </Button>
                 )}
               </div>
@@ -463,9 +470,10 @@ export function PluginSecurityReviewModal({
             <div className="security-review-inline-warn" role="status">
               <Icon name="info" size={16} />
               <span>
-                <strong>{review.name}</strong> is already installed
-                {review.existingVersion ? ` (v${review.existingVersion})` : ""}. Installing replaces
-                its script and applies the permissions configured below.
+                {t("pluginModal.alreadyInstalled", {
+                  name: review.name,
+                  versionPart: review.existingVersion ? ` (v${review.existingVersion})` : "",
+                })}
               </span>
             </div>
           )}
@@ -473,14 +481,14 @@ export function PluginSecurityReviewModal({
           {(!review.syntaxValid ||
             review.riskReasons.length > 0 ||
             violatingUrlFindings.length > 0) && (
-            <section className="security-review-section" aria-label="Security findings">
-              <h3 className="security-review-section__title">Security Findings</h3>
+            <section className="security-review-section" aria-label={t("pluginModal.findingsAria")}>
+              <h3 className="security-review-section__title">{t("pluginModal.findingsTitle")}</h3>
 
               {!review.syntaxValid && review.syntaxError && (
                 <div className="security-review-finding is-alert" role="alert">
                   <Icon name="error" size={16} />
                   <div>
-                    <strong>Syntax error prevents safe installation:</strong>{" "}
+                    <strong>{t("pluginModal.syntaxErrPrefix")}</strong>{" "}
                     <span>{review.syntaxError}</span>
                   </div>
                 </div>
@@ -504,7 +512,7 @@ export function PluginSecurityReviewModal({
                       <div className="security-review-url-alert__head">
                         <span className="plugin-status-pill is-danger">
                           <Icon name="gpp_bad" size={13} />
-                          <span>Blocked by sandbox</span>
+                          <span>{t("pluginModal.blockedBySandbox")}</span>
                         </span>
                         <code>{finding.characterIdRepresentation}</code>
                       </div>
@@ -520,21 +528,20 @@ export function PluginSecurityReviewModal({
             </section>
           )}
 
-          <section className="security-review-section" aria-label="Requested capabilities">
+          <section className="security-review-section" aria-label={t("pluginModal.capsAria")}>
             <div className="security-review-section__header">
-              <h3 className="security-review-section__title">What This Plugin Tries To Do</h3>
+              <h3 className="security-review-section__title">{t("pluginModal.capsTitle")}</h3>
               <span className="security-review-section__count">
-                {review.capabilities.length}{" "}
-                {review.capabilities.length === 1 ? "capability" : "capabilities"}
+                {review.capabilities.length === 1
+                  ? t("pluginModal.capOne", { count: review.capabilities.length })
+                  : t("pluginModal.capMany", { count: review.capabilities.length })}
               </span>
             </div>
 
             {review.capabilities.length === 0 ? (
               <div className="security-well">
                 <Icon name="shield_lock" size={16} />
-                <span>
-                  This script does not call editor, storage, UI, or network host APIs.
-                </span>
+                <span>{t("pluginModal.capsEmpty")}</span>
               </div>
             ) : (
               <div className="security-review-cap-list">
@@ -556,7 +563,9 @@ export function PluginSecurityReviewModal({
                             <span
                               className={`security-review-severity-chip is-${cap.severity}`}
                             >
-                              {cap.severity === "alert" ? "High visibility" : "Can alter or send"}
+                              {cap.severity === "alert"
+                                ? t("pluginModal.sevAlert")
+                                : t("pluginModal.sevElevated")}
                             </span>
                           )}
                         </div>
@@ -573,13 +582,13 @@ export function PluginSecurityReviewModal({
                       </div>
                       {key ? (
                         <SwitchControl
-                          label={`Allow ${cap.title}`}
+                          label={t("pluginModal.allowCap", { title: cap.title })}
                           checked={checked}
                           onChange={(next) => handlePermissionToggle(key, next)}
                           className="security-review-cap-item__switch"
                         />
                       ) : (
-                        <span className="plugin-scope-chip is-sandbox">Mediated</span>
+                        <span className="plugin-scope-chip is-sandbox">{t("pluginModal.mediated")}</span>
                       )}
                     </div>
                   );
@@ -589,7 +598,7 @@ export function PluginSecurityReviewModal({
 
             {review.hooks.length > 0 && (
               <div className="security-review-subblock">
-                <h4 className="security-review-subblock__title">Triggers &amp; Entry Points</h4>
+                <h4 className="security-review-subblock__title">{t("pluginModal.hooksTitle")}</h4>
                 <ul className="security-review-hooks">
                   {review.hooks.map((hook) => (
                     <li key={hook}>{hook}</li>
@@ -602,7 +611,7 @@ export function PluginSecurityReviewModal({
               <div className="security-review-unused">
                 <Icon name="lock" size={14} />
                 <span>
-                  <strong>Does not request (blocked by default):</strong>{" "}
+                  <strong>{t("pluginModal.unusedPrefix")}</strong>{" "}
                   {review.unusedCapabilities.join(", ")}
                 </span>
               </div>
@@ -611,10 +620,10 @@ export function PluginSecurityReviewModal({
 
           <section
             className="security-review-section"
-            aria-label="External file boundary and pseudo-FS"
+            aria-label={t("pluginModal.fsAria")}
           >
             <h3 className="security-review-section__title">
-              File Boundary Access (Sandboxed Pseudo-FS)
+              {t("pluginModal.fsTitle")}
             </h3>
             <label
               className="security-review-confirm-check"
@@ -632,17 +641,16 @@ export function PluginSecurityReviewModal({
                 }
               />
               <span>
-                Allow grabbing files outside Ensemble&apos;s boundary (Sandboxed Pseudo-FS).
-                Off by default. When enabled, you can pick files from your device to copy into
-                this plugin&apos;s isolated virtual folders (<code>/picked/</code>,{" "}
-                <code>/storage/</code>, or <code>/project/</code>). Real host folder paths are
-                never exposed to the plugin.
+                {t("pluginModal.fsCheckPrefix")}
+                <code>/picked/</code>, <code>/storage/</code>
+                {t("pluginModal.fsCheckOr")} <code>/project/</code>
+                {t("pluginModal.fsCheckSuffix")}
               </span>
             </label>
           </section>
 
-          <section className="security-review-section" aria-label="Domains and external access">
-            <h3 className="security-review-section__title">Domains &amp; External Access</h3>
+          <section className="security-review-section" aria-label={t("pluginModal.domainsAria")}>
+            <h3 className="security-review-section__title">{t("pluginModal.domainsTitle")}</h3>
 
             {!review.usesNetwork &&
             !review.usesBrowser &&
@@ -650,23 +658,20 @@ export function PluginSecurityReviewModal({
             review.urlFindings.length === 0 ? (
               <div className="security-well is-success">
                 <Icon name="wifi_off" size={16} />
-                <span>
-                  Offline only. No network calls, browser windows, URLs, or external domains were
-                  detected in this script.
-                </span>
+                <span>{t("pluginModal.offlineOnly")}</span>
               </div>
             ) : (
               <div className="security-review-network-box">
                 <LocalServiceWarning hosts={allDomainKeys} />
                 <div className="security-review-network-box__master">
                   <SwitchControl
-                    label="Allow network requests"
+                    label={t("pluginModal.allowNetwork")}
                     description={
                       review.usesHttpPost
-                        ? "Script contains HTTP POST/GET calls. Keep disabled unless you trust every approved host below."
+                        ? t("pluginModal.networkPostDesc")
                         : review.usesHttpGet
-                          ? "Script contains HTTP GET calls. Leave off to keep it strictly offline."
-                          : "Enable only if you expect this plugin to make network requests."
+                          ? t("pluginModal.networkGetDesc")
+                          : t("pluginModal.networkDefaultDesc")
                     }
                     checked={draftPermissions.allowNetwork}
                     onChange={(next) =>
@@ -681,8 +686,8 @@ export function PluginSecurityReviewModal({
 
                 <div className="security-review-network-box__browser">
                   <SwitchControl
-                    label="Allow in-app browser (HTTPS, no-redirect)"
-                    description="Lets this plugin open a dedicated HTTPS-only browser window locked to approved domains below. Redirects and non-HTTPS navigations are blocked."
+                    label={t("pluginModal.allowBrowser")}
+                    description={t("pluginModal.browserDesc")}
                     checked={draftPermissions.allowBrowser}
                     disabled={!draftPermissions.allowNetwork}
                     onChange={(next) =>
@@ -697,20 +702,14 @@ export function PluginSecurityReviewModal({
                 {review.usesDynamicUrls && (
                   <div className="security-review-inline-warn" role="status">
                     <Icon name="warning" size={16} />
-                    <span>
-                      This script builds URLs at runtime. Ensemble blocks requests to hosts you
-                      haven’t approved.
-                    </span>
+                    <span>{t("pluginModal.dynamicUrls")}</span>
                   </div>
                 )}
 
                 {allDomainKeys.length === 0 ? (
                   <div className="security-well">
                     <Icon name="public_off" size={16} />
-                    <span>
-                      No explicit external domain names were found in static analysis. Any runtime
-                      domain not allowlisted remains blocked.
-                    </span>
+                    <span>{t("pluginModal.noExplicitDomains")}</span>
                   </div>
                 ) : (
                   <ul className="security-review-domain-list">
@@ -722,14 +721,16 @@ export function PluginSecurityReviewModal({
                             <code className="security-domain-item__host">{domain}</code>
                             <span className="security-review-domain-row__hint">
                               {!draftPermissions.allowNetwork
-                                ? "Blocked (network access is off)"
+                                ? t("pluginModal.domainBlockedOff")
                                 : domainAllowed
-                                  ? isLocalHost(domain) ? "Local HTTP and HTTPS allowed" : "Host approved"
-                                  : "Blocked unless toggled on"}
+                                  ? isLocalHost(domain)
+                                    ? t("pluginModal.domainLocalAllowed")
+                                    : t("pluginModal.domainApproved")
+                                  : t("pluginModal.domainBlockedToggle")}
                             </span>
                           </div>
                           <SwitchControl
-                            label={`Allow ${domain}`}
+                            label={t("pluginModal.allowDomain", { domain })}
                             checked={domainAllowed}
                             disabled={!draftPermissions.allowNetwork}
                             onChange={(next) => handleDomainToggle(domain, next)}
@@ -743,7 +744,7 @@ export function PluginSecurityReviewModal({
             )}
           </section>
 
-          <section className="security-review-section" aria-label="Source inspection">
+          <section className="security-review-section" aria-label={t("pluginModal.sourceAria")}>
             <button
               type="button"
               className="security-review-source-toggle"
@@ -752,7 +753,7 @@ export function PluginSecurityReviewModal({
             >
               <span className="security-review-source-toggle__left">
                 <Icon name="code" size={16} />
-                <span>Inspect .er source code ({review.lineCount} lines)</span>
+                <span>{t("pluginModal.inspectSource", { lines: review.lineCount })}</span>
               </span>
               <Icon name={showSource ? "expand_less" : "expand_more"} size={18} />
             </button>
@@ -771,10 +772,7 @@ export function PluginSecurityReviewModal({
                 checked={trustConfirmed}
                 onChange={(e) => setTrustConfirmed(e.target.checked)}
               />
-              <span>
-                I verified this plugin came from a developer or repository I trust and reviewed the
-                permissions and domains above.
-              </span>
+              <span>{t("pluginModal.trustAck")}</span>
             </label>
           )}
         </div>

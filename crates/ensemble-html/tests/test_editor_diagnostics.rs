@@ -302,3 +302,60 @@ fn test_formatter_splits_single_line_ao3_chapter_and_is_idempotent() {
     let formatted_twice = HtmlFormatter::format_html_source(&formatted);
     assert_eq!(formatted_twice, formatted, "HtmlFormatter should be idempotent");
 }
+
+#[test]
+fn test_html_linter_accepts_html5_void_tags_and_catches_real_mismatches() {
+    let shift_enter_html = "<p>Lorem Ipsum</p>\n\n<p>First line<br>Second line<br><br>Third line</p>\n\n<p>With self-closing<br />\nNext line</p>\n\n<hr>\n\n<p><img src=\"https://example.org/scene.png\" alt=\"a > b\"></p>";
+    let clean_report = HtmlLinter::lint_html(shift_enter_html, 1);
+    assert_eq!(
+        clean_report.error_count, 0,
+        "HTML5 void tags (<br>, <hr>, <img>) must not trigger syntax errors; got: {:?}",
+        clean_report.issues
+    );
+    assert_eq!(clean_report.warning_count, 0);
+
+    let mismatched = "<p>Hello <b>world</p>";
+    let bad_report = HtmlLinter::lint_html(mismatched, 2);
+    assert_eq!(bad_report.error_count, 1);
+    assert!(bad_report
+        .issues
+        .iter()
+        .any(|i| i.is_error && i.message.contains("Mismatched closing tag </p>: expected </b>")));
+
+    let unclosed = "<p>Hello\n<p>Second</p>";
+    let unclosed_report = HtmlLinter::lint_html(unclosed, 3);
+    assert_eq!(unclosed_report.error_count, 1);
+    assert!(unclosed_report
+        .issues
+        .iter()
+        .any(|i| i.is_error && i.message.contains("Unclosed tag <p>")));
+
+    let stray = "<p>Hello</p></div>";
+    let stray_report = HtmlLinter::lint_html(stray, 4);
+    assert_eq!(stray_report.error_count, 1);
+    assert!(stray_report
+        .issues
+        .iter()
+        .any(|i| i.is_error && i.message.contains("Unexpected closing tag </div>")));
+}
+
+#[test]
+fn test_formatter_formats_br_line_breaks_idempotently_and_default_skin_has_no_indent() {
+    let raw = "<p>Lorem Ipsum</p><p>First<br>Second<br><br>Third</p><p>Last</p>";
+    let formatted = HtmlFormatter::format_html_source(raw);
+    assert_eq!(
+        formatted,
+        "<p>Lorem Ipsum</p>\n\n<p>First<br />\nSecond<br />\n<br />\nThird</p>\n\n<p>Last</p>"
+    );
+    assert_eq!(
+        HtmlFormatter::format_html_source(&formatted),
+        formatted,
+        "Formatting <br /> breaks must be idempotent"
+    );
+
+    let project = Ao3Project::new();
+    assert!(
+        !project.work_skin_css.contains("text-indent: 1.5em"),
+        "Default work skin CSS must not indent paragraphs by default"
+    );
+}

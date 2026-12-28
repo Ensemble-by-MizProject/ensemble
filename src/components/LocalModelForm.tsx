@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { useI18n } from "../i18n";
 import { api, copyToClipboard } from "../lib/tauri";
 import type { LlamaReplyDto, LocalAiReadinessReportDto } from "../types/ipc";
 import { LocalAiReadinessCard } from "./LocalAiReadinessCard";
@@ -15,6 +16,7 @@ export interface LocalModelFormProps {
 }
 
 export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps) {
+  const { t } = useI18n();
   const ackCheckboxId = useId();
   const [endpoint, setEndpoint] = useState(
     () => localStorage.getItem("llama.endpoint") || "http://127.0.0.1:8080/v1",
@@ -65,7 +67,7 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
     setReply(null);
     setCopiedReply(false);
     if (!endpoint.trim() || !prompt.trim()) {
-      setError("Enter a server URL and a prompt, then send again.");
+      setError(t("localAi.form.validationError"));
       return;
     }
     setWaiting(true);
@@ -93,15 +95,14 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
       <LocalAiReadinessCard active={isOpen} onReportChange={setReadiness} />
 
       {!disclaimerAccepted ? (
-        <div className="local-model__disclaimer" role="note" aria-label="Local AI hardware disclaimer">
+        <div className="local-model__disclaimer" role="note" aria-label={t("localAi.form.disclaimerAria")}>
           <div className="local-model__disclaimer-head">
             <Icon name="warning" size={18} />
-            <strong>Hardware Requirement Disclaimer</strong>
+            <strong>{t("localAi.form.disclaimerTitle")}</strong>
           </div>
           <p className="local-model__disclaimer-text">
-            Running <code>llama.cpp</code> locally requires sufficient free RAM and ideally a dedicated
-            GPU with VRAM. On lower-spec or CPU-only machines, responses can be very sluggish, heat up
-            laptops and drain battery quickly, or stall your system if the chosen model is too large.
+            {t("localAi.form.disclaimerBefore")} <code>llama.cpp</code>{" "}
+            {t("localAi.form.disclaimerAfter")}
           </p>
           <label htmlFor={ackCheckboxId} className="local-model__ack">
             <input
@@ -110,10 +111,7 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
               checked={ackChecked}
               onChange={(e) => setAckChecked(e.target.checked)}
             />
-            <span>
-              I understand local AI depends on my hardware and may run slowly or stall if a model
-              exceeds my RAM/VRAM.
-            </span>
+            <span>{t("localAi.form.disclaimerAck")}</span>
           </label>
           <div className="settings-actions-row">
             <Button
@@ -123,7 +121,7 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
               disabled={!ackChecked}
               onClick={handleAcceptDisclaimer}
             >
-              Enable llama.cpp Controls
+              {t("localAi.form.enableBtn")}
             </Button>
           </div>
         </div>
@@ -133,25 +131,23 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
             <div className="local-model__low-score-banner" role="note">
               <Icon name="warning" size={16} />
               <span>
-                Hardware score is {readiness.score}/100: expect sluggish replies unless you use a
-                small 1.5B to 3B Q4 model with a short context window.
+                {t("localAi.form.lowScoreWarning", { score: readiness.score })}
               </span>
             </div>
           )}
 
           <div>
             <h2 className="settings-card__title" id="local-model-heading">
-              Ask llama.cpp
+              {t("localAi.form.heading")}
             </h2>
             <p className="settings-card__subtitle">
-              Start llama-server on localhost or 127.0.0.1. Check the program listening on that port
-              before sharing text. A local proxy could forward it elsewhere.
+              {t("localAi.form.subtitle")}
             </p>
           </div>
 
           <div className="local-model__connection">
             <label htmlFor="llama-url">
-              Server URL
+              {t("localAi.form.serverUrlLabel")}
               <input
                 id="llama-url"
                 type="url"
@@ -167,7 +163,7 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
               />
             </label>
             <label htmlFor="llama-model">
-              Model ID (optional)
+              {t("localAi.form.modelIdLabel")}
               <input
                 id="llama-model"
                 type="text"
@@ -176,7 +172,7 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
                 autoComplete="off"
                 disabled={waiting}
                 value={model}
-                placeholder="Detect a single model"
+                placeholder={t("localAi.form.modelIdPlaceholder")}
                 onChange={(e) => {
                   setModel(e.target.value);
                   setShare(false);
@@ -186,7 +182,7 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
           </div>
 
           <label htmlFor="llama-prompt">
-            Prompt
+            {t("localAi.form.promptLabel")}
             <textarea
               id="llama-prompt"
               required
@@ -199,11 +195,11 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
           </label>
 
           <SwitchControl
-            label="Include project details"
+            label={t("localAi.form.shareLabel")}
             description={
               canShare
-                ? "Share the title, chapter count and word count through MCP. Chapter text stays out of the request."
-                : "Open a project and enable MCP access to share the title, chapter count and word count."
+                ? t("localAi.form.shareDescEnabled")
+                : t("localAi.form.shareDescDisabled")
             }
             disabled={!canShare || waiting}
             checked={canShare && share}
@@ -212,14 +208,14 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
 
           <div className="settings-actions-row">
             <Button type="submit" variant="primary" icon="send" disabled={waiting}>
-              {error ? "Retry prompt" : "Send prompt"}
+              {error ? t("localAi.form.retryPrompt") : t("localAi.form.sendPrompt")}
             </Button>
             <div role="status">
               {waiting &&
                 (longWait ? (
-                  "Still waiting for llama.cpp. A slow model can take up to two minutes."
+                  t("localAi.form.waitingLong")
                 ) : (
-                  <M3LoadingIndicator size="md" label="Waiting for llama.cpp to reply..." />
+                  <M3LoadingIndicator size="md" label={t("localAi.form.waitingShort")} />
                 ))}
             </div>
           </div>
@@ -242,7 +238,7 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
                     icon={copiedReply ? "check" : "content_copy"}
                     onClick={() => void handleCopyReply()}
                   >
-                    {copiedReply ? "Copied" : "Copy Reply"}
+                    {copiedReply ? t("localAi.form.copied") : t("localAi.form.copyReply")}
                   </Button>
                   <Button
                     type="button"
@@ -254,7 +250,7 @@ export function LocalModelForm({ canShare, isOpen = true }: LocalModelFormProps)
                       setCopiedReply(false);
                     }}
                   >
-                    Clear
+                    {t("localAi.form.clear")}
                   </Button>
                 </div>
               </div>

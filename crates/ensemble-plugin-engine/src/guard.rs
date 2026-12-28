@@ -1,5 +1,5 @@
 use std::fmt;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptTrap {
@@ -39,6 +39,10 @@ pub struct ResourceLimits {
     pub max_recursion_depth: usize,
     /// 5 MB persistent storage cap per plugin
     pub max_disk_storage_bytes: usize,
+    /// Maximum outbound HTTP calls permitted per plugin invocation
+    pub max_http_calls: usize,
+    /// Maximum cumulative wall-clock wait across outbound HTTP I/O (ms)
+    pub max_io_wait_ms: u64,
 }
 
 impl Default for ResourceLimits {
@@ -49,6 +53,8 @@ impl Default for ResourceLimits {
             max_time_ms: 250,
             max_recursion_depth: 64,
             max_disk_storage_bytes: 5 * 1024 * 1024,
+            max_http_calls: 10,
+            max_io_wait_ms: 30_000,
         }
     }
 }
@@ -56,6 +62,8 @@ impl Default for ResourceLimits {
 pub struct ResourceGuard {
     limits: ResourceLimits,
     start_time: Instant,
+    paused_io_duration: Duration,
+    http_calls: usize,
     steps: usize,
     recursion_depth: usize,
     allocated_bytes: usize,
@@ -67,6 +75,8 @@ impl ResourceGuard {
         Self {
             limits,
             start_time: Instant::now(),
+            paused_io_duration: Duration::ZERO,
+            http_calls: 0,
             steps: 0,
             recursion_depth: 0,
             allocated_bytes: 0,
@@ -77,7 +87,37 @@ impl ResourceGuard {
     pub fn reset(&mut self) {
         self.steps = 0;
         self.recursion_depth = 0;
+        self.paused_io_duration = Duration::ZERO;
+        self.http_calls = 0;
         self.start_time = Instant::now();
+    }
+
+    pub fn begin_http_call(&mut self, line: usize) -> Result<Instant, ScriptTrap> {
+        if self.http_calls >= self.limits.max_http_calls {
+            return Err(ScriptTrap::new(
+                format!(
+                    "ResourceError: exceeded maximum HTTP calls per invocation ({})",
+                    self.limits.max_http_calls
+                ),
+                line,
+            ));
+        }
+        self.http_calls += 1;
+        Ok(Instant::now())
+    }
+
+    pub fn end_http_call(&mut self, started: Instant, line: usize) -> Result<(), ScriptTrap> {
+        self.paused_io_duration = self.paused_io_duration.saturating_add(started.elapsed());
+        if self.paused_io_duration.as_millis() as u64 > self.limits.max_io_wait_ms {
+            return Err(ScriptTrap::new(
+                format!(
+                    "ResourceError: cumulative network I/O wait exceeded {}ms limit",
+                    self.limits.max_io_wait_ms
+                ),
+                line,
+            ));
+        }
+        Ok(())
     }
 
     pub fn step(&mut self, line: usize) -> Result<(), ScriptTrap> {
@@ -88,14 +128,13 @@ impl ResourceGuard {
                 line,
             ));
         }
-        // Check wall-clock time every 256 steps
-        if (self.steps & 0xFF) == 0
-            && self.start_time.elapsed().as_millis() as u64 > self.limits.max_time_ms {
-                return Err(ScriptTrap::new(
-                    "Execution aborted: time limit exceeded (250ms max)",
-                    line,
-                ));
-            }
+        // Check pure CPU elapsed time every 256 steps (excluding bounded network I/O wait).
+        if (self.steps & 0xFF) == 0 && self.elapsed_ms() > self.limits.max_time_ms {
+            return Err(ScriptTrap::new(
+                "Execution aborted: time limit exceeded (250ms max)",
+                line,
+            ));
+        }
         Ok(())
     }
 
@@ -150,7 +189,14 @@ impl ResourceGuard {
     }
 
     pub fn elapsed_ms(&self) -> u64 {
-        self.start_time.elapsed().as_millis() as u64
+        self.start_time
+            .elapsed()
+            .saturating_sub(self.paused_io_duration)
+            .as_millis() as u64
+    }
+
+    pub fn http_calls_used(&self) -> usize {
+        self.http_calls
     }
 
     pub fn limits(&self) -> &ResourceLimits {

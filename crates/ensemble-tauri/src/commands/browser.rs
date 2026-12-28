@@ -44,6 +44,184 @@ const DNT_INIT_SCRIPT: &str = r#"(() => {
   } catch (_) {}
 })();"#;
 
+const IMAGE_EXTENSIONS: &[&str] = &[
+    "gif", "png", "jpg", "jpeg", "webp", "avif", "bmp", "ico", "svg", "tif", "tiff", "jfif",
+];
+
+fn path_or_url_has_ext(url: &Url, destination: &std::path::Path, allowed: &[&str]) -> bool {
+    if let Some(ext) = destination.extension().and_then(|e| e.to_str()) {
+        if allowed.iter().any(|a| ext.eq_ignore_ascii_case(a)) {
+            return true;
+        }
+    }
+    if let Some(last) = url.path_segments().and_then(|mut s| s.next_back()) {
+        if let Some((_, ext)) = last.rsplit_once('.') {
+            if allowed.iter().any(|a| ext.eq_ignore_ascii_case(a)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn is_gif_download_target(url: &Url, destination: &std::path::Path) -> bool {
+    if url.scheme() == "data" {
+        let lower = url.as_str().to_ascii_lowercase();
+        if lower.starts_with("data:image/gif") {
+            return true;
+        }
+    }
+    path_or_url_has_ext(url, destination, &["gif"])
+}
+
+pub fn is_image_download_target(url: &Url, destination: &std::path::Path) -> bool {
+    if url.scheme() == "data" {
+        let lower = url.as_str().to_ascii_lowercase();
+        if lower.starts_with("data:image/") {
+            return true;
+        }
+    }
+    path_or_url_has_ext(url, destination, IMAGE_EXTENSIONS)
+}
+
+pub fn build_browser_media_guard_script(
+    disable_gif: bool,
+    reject_oversized: bool,
+    max_image_mb: u32,
+) -> Option<String> {
+    if !disable_gif && !reject_oversized {
+        return None;
+    }
+    let clamped_mb = crate::commands::theme::normalize_browser_max_image_mb(max_image_mb);
+    let max_bytes: u64 = (clamped_mb as u64) * 1024 * 1024;
+    Some(format!(
+        r#"(() => {{
+  const DISABLE_GIF = {disable_gif};
+  const REJECT_OVERSIZED = {reject_oversized};
+  const MAX_BYTES = {max_bytes};
+  const MAX_MB = {clamped_mb};
+
+  function isGifRef(raw) {{
+    if (!raw || typeof raw !== 'string') return false;
+    const trimmed = raw.trim().toLowerCase();
+    if (trimmed.startsWith('data:image/gif')) return true;
+    const clean = trimmed.split('#')[0].split('?')[0];
+    return clean.endsWith('.gif');
+  }}
+
+  function blockGifEl(el) {{
+    if (!el || el.nodeType !== 1) return;
+    if (el.tagName === 'IMG') {{
+      const src = el.getAttribute('src') || '';
+      const srcset = el.getAttribute('srcset') || '';
+      if (isGifRef(src) || isGifRef(srcset)) {{
+        el.removeAttribute('src');
+        el.removeAttribute('srcset');
+        el.setAttribute('data-ensemble-gif-blocked', 'true');
+        if (!el.getAttribute('alt')) el.setAttribute('alt', '[GIF blocked]');
+      }}
+    }} else if (el.tagName === 'SOURCE') {{
+      const type = (el.getAttribute('type') || '').toLowerCase();
+      const srcset = el.getAttribute('srcset') || '';
+      if (type.includes('image/gif') || isGifRef(srcset)) {{
+        el.removeAttribute('srcset');
+        el.setAttribute('data-ensemble-gif-blocked', 'true');
+      }}
+    }}
+    const bg = el.style && el.style.backgroundImage ? el.style.backgroundImage : '';
+    if (bg && bg.toLowerCase().includes('.gif')) {{
+      el.style.backgroundImage = 'none';
+      el.setAttribute('data-ensemble-gif-blocked', 'true');
+    }}
+  }}
+
+  function blockOversizedUrl(targetUrl) {{
+    if (!targetUrl) return;
+    document.querySelectorAll('img').forEach((img) => {{
+      const current = img.currentSrc || img.getAttribute('src') || '';
+      if (current === targetUrl) {{
+        img.removeAttribute('src');
+        img.removeAttribute('srcset');
+        img.setAttribute('data-ensemble-image-blocked', 'true');
+        img.setAttribute('alt', '[Image blocked: exceeds ' + MAX_MB + ' MB limit]');
+      }}
+    }});
+  }}
+
+  function installGuards() {{
+    if (DISABLE_GIF) {{
+      try {{
+        const style = document.createElement('style');
+        style.setAttribute('data-ensemble-media-guard', 'gif');
+        style.textContent = 'img[src*=".gif" i], img[srcset*=".gif" i], img[src^="data:image/gif" i], picture source[type="image/gif" i] {{ display: none !important; visibility: hidden !important; }}';
+        (document.head || document.documentElement).appendChild(style);
+      }} catch (_) {{}}
+      try {{
+        document.querySelectorAll('img, source, [style*=".gif" i]').forEach(blockGifEl);
+        const obs = new MutationObserver((mutations) => {{
+          for (const m of mutations) {{
+            if (m.type === 'attributes') blockGifEl(m.target);
+            for (const n of m.addedNodes) {{
+              if (n.nodeType === 1) {{
+                blockGifEl(n);
+                if (n.querySelectorAll) {{
+                  n.querySelectorAll('img, source, [style*=".gif" i]').forEach(blockGifEl);
+                }}
+              }}
+            }}
+          }}
+        }});
+        obs.observe(document.documentElement, {{ childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset', 'style'] }});
+      }} catch (_) {{}}
+    }}
+
+    if (REJECT_OVERSIZED && typeof PerformanceObserver !== 'undefined') {{
+      try {{
+        const checkEntry = (entry) => {{
+          if (!entry || entry.initiatorType !== 'img') return;
+          const size = Math.max(entry.encodedBodySize || 0, entry.decodedBodySize || 0, entry.transferSize || 0);
+          if (size > MAX_BYTES) blockOversizedUrl(entry.name);
+        }};
+        const po = new PerformanceObserver((list) => {{
+          for (const entry of list.getEntries()) checkEntry(entry);
+        }});
+        po.observe({{ type: 'resource', buffered: true }});
+      }} catch (_) {{}}
+    }}
+  }}
+
+  if (REJECT_OVERSIZED && typeof window.fetch === 'function') {{
+    try {{
+      const origFetch = window.fetch.bind(window);
+      window.fetch = async (...args) => {{
+        const res = await origFetch(...args);
+        try {{
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          const cl = Number(res.headers.get('content-length') || '0');
+          if (ct.startsWith('image/') && cl > MAX_BYTES) {{
+            throw new Error('Blocked image response exceeding ' + MAX_MB + ' MB limit');
+          }}
+        }} catch (e) {{
+          if (e && String(e.message || '').includes('Blocked image response')) throw e;
+        }}
+        return res;
+      }};
+    }} catch (_) {{}}
+  }}
+
+  if (document.readyState === 'loading') {{
+    document.addEventListener('DOMContentLoaded', installGuards, {{ once: true }});
+  }} else {{
+    installGuards();
+  }}
+}})();"#,
+        disable_gif = if disable_gif { "true" } else { "false" },
+        reject_oversized = if reject_oversized { "true" } else { "false" },
+        max_bytes = max_bytes,
+        clamped_mb = clamped_mb,
+    ))
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserSessionStatusDto {
@@ -202,6 +380,7 @@ pub async fn preflight_plugin_https_no_redirect(url: &Url, send_dnt: bool) -> Ap
 
 fn default_session_dto(session_id: &str) -> BrowserSessionStatusDto {
     let is_builtin = session_id == BUILTIN_AO3_SESSION_ID;
+    let prefs = crate::commands::theme::load_browser_preferences();
     BrowserSessionStatusDto {
         session_id: session_id.to_string(),
         is_open: false,
@@ -216,8 +395,8 @@ fn default_session_dto(session_id: &str) -> BrowserSessionStatusDto {
         },
         allowed_host: None,
         no_redirect: !is_builtin,
-        javascript_enabled: is_builtin,
-        send_do_not_track: true,
+        javascript_enabled: is_builtin && !prefs.disable_javascript,
+        send_do_not_track: prefs.send_do_not_track,
         last_blocked_navigation: None,
         ssl_info: None,
         page_kind: "other".to_string(),
@@ -436,6 +615,17 @@ fn attach_content_webview(
     if session.send_do_not_track {
         content_builder = content_builder.initialization_script_for_all_frames(DNT_INIT_SCRIPT);
     }
+    let browser_prefs = crate::commands::theme::load_browser_preferences();
+    if session.javascript_enabled {
+        if let Some(media_guard_script) = build_browser_media_guard_script(
+            browser_prefs.disable_gif_render,
+            browser_prefs.reject_oversized_images,
+            browser_prefs.max_image_download_mb,
+        ) {
+            content_builder =
+                content_builder.initialization_script_for_all_frames(&media_guard_script);
+        }
+    }
 
     content_builder = content_builder
         .on_navigation(move |url| {
@@ -509,12 +699,28 @@ fn attach_content_webview(
             emit_session_updated(&app_for_title, &st, &sid_for_title);
         });
 
-    if is_builtin {
-        let app_for_download = app.clone();
-        content_builder = content_builder.on_download(move |_wv, event| {
-            let st = app_for_download.state::<AppState>();
-            match event {
-                DownloadEvent::Requested { url, destination } => {
+    let app_for_download = app.clone();
+    let sid_for_download = session.session_id.clone();
+    let tracked_plugin_dls =
+        std::sync::Arc::new(parking_lot::Mutex::new(std::collections::BTreeMap::<
+            String,
+            std::path::PathBuf,
+        >::new()));
+    content_builder = content_builder.on_download(move |_wv, event| {
+        let st = app_for_download.state::<AppState>();
+        let prefs = crate::commands::theme::load_browser_preferences();
+        match event {
+            DownloadEvent::Requested { url, destination } => {
+                if prefs.disable_gif_render && is_gif_download_target(&url, destination) {
+                    record_blocked_navigation(
+                        &app_for_download,
+                        &st,
+                        &sid_for_download,
+                        "Blocked GIF download (Disable GIF Rendering is active in Settings > Browser).",
+                    );
+                    return false;
+                }
+                if is_builtin {
                     let is_html = destination
                         .extension()
                         .and_then(|e| e.to_str())
@@ -523,16 +729,28 @@ fn attach_content_webview(
                     if !is_ao3_host(&url) && !is_html {
                         return false;
                     }
+                    let ext = if is_html { "html" } else { "bin" };
                     let temp_path = std::env::temp_dir()
-                        .join(format!("ensemble_ao3_dl_{}.html", Uuid::new_v4()));
+                        .join(format!("ensemble_ao3_dl_{}.{}", Uuid::new_v4(), ext));
                     *destination = temp_path.clone();
                     st.ao3_webview
                         .lock()
                         .pending_downloads
                         .insert(url.to_string(), temp_path);
                     true
+                } else {
+                    if prefs.reject_oversized_images && is_image_download_target(&url, destination)
+                    {
+                        tracked_plugin_dls
+                            .lock()
+                            .insert(url.to_string(), destination.clone());
+                    }
+                    true
                 }
-                DownloadEvent::Finished { url, path, success } => {
+            }
+            DownloadEvent::Finished { url, path, success } => {
+                let max_bytes = (prefs.max_image_download_mb as u64) * 1024 * 1024;
+                if is_builtin {
                     let tracked = st
                         .ao3_webview
                         .lock()
@@ -541,20 +759,44 @@ fn attach_content_webview(
                     let resolved = path.or(tracked);
                     if success {
                         if let Some(file_path) = resolved {
-                            if let Ok(bytes) = std::fs::read(&file_path) {
-                                let html = String::from_utf8_lossy(&bytes).into_owned();
-                                let filename = url
-                                    .path_segments()
-                                    .and_then(|mut s| s.next_back())
-                                    .filter(|n| !n.is_empty())
-                                    .unwrap_or("ao3-download.html")
-                                    .to_string();
-                                {
-                                    let mut guard = st.ao3_webview.lock();
-                                    guard.last_downloaded_html = Some(html);
-                                    guard.last_downloaded_filename = Some(filename);
+                            let is_image = is_image_download_target(&url, &file_path);
+                            let file_len = std::fs::metadata(&file_path)
+                                .map(|m| m.len())
+                                .unwrap_or(0);
+                            if prefs.reject_oversized_images && is_image && file_len > max_bytes {
+                                let _ = std::fs::remove_file(&file_path);
+                                record_blocked_navigation(
+                                    &app_for_download,
+                                    &st,
+                                    &sid_for_download,
+                                    &format!(
+                                        "Blocked oversized image download ({:.1} MB > {} MB limit).",
+                                        file_len as f64 / (1024.0 * 1024.0),
+                                        prefs.max_image_download_mb
+                                    ),
+                                );
+                                return true;
+                            }
+                            if !is_image {
+                                if let Ok(bytes) = std::fs::read(&file_path) {
+                                    let html = String::from_utf8_lossy(&bytes).into_owned();
+                                    let filename = url
+                                        .path_segments()
+                                        .and_then(|mut s| s.next_back())
+                                        .filter(|n| !n.is_empty())
+                                        .unwrap_or("ao3-download.html")
+                                        .to_string();
+                                    {
+                                        let mut guard = st.ao3_webview.lock();
+                                        guard.last_downloaded_html = Some(html);
+                                        guard.last_downloaded_filename = Some(filename);
+                                    }
+                                    emit_session_updated(
+                                        &app_for_download,
+                                        &st,
+                                        BUILTIN_AO3_SESSION_ID,
+                                    );
                                 }
-                                emit_session_updated(&app_for_download, &st, BUILTIN_AO3_SESSION_ID);
                             }
                             let _ = std::fs::remove_file(&file_path);
                         }
@@ -562,11 +804,35 @@ fn attach_content_webview(
                         let _ = std::fs::remove_file(&file_path);
                     }
                     true
+                } else {
+                    let tracked = tracked_plugin_dls.lock().remove(url.as_str());
+                    if success {
+                        if let Some(file_path) = path.or(tracked) {
+                            let is_image = is_image_download_target(&url, &file_path);
+                            let file_len = std::fs::metadata(&file_path)
+                                .map(|m| m.len())
+                                .unwrap_or(0);
+                            if prefs.reject_oversized_images && is_image && file_len > max_bytes {
+                                let _ = std::fs::remove_file(&file_path);
+                                record_blocked_navigation(
+                                    &app_for_download,
+                                    &st,
+                                    &sid_for_download,
+                                    &format!(
+                                        "Blocked oversized image download ({:.1} MB > {} MB limit).",
+                                        file_len as f64 / (1024.0 * 1024.0),
+                                        prefs.max_image_download_mb
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    true
                 }
-                _ => true,
             }
-        });
-    }
+            _ => true,
+        }
+    });
 
     let chrome_h = session.chrome_height.clamp(MIN_CHROME_HEIGHT, MAX_CHROME_HEIGHT);
     parent_win
@@ -602,6 +868,7 @@ pub async fn open_or_focus_builtin_ao3(
         .filter(|s| !s.is_empty())
         .unwrap_or("https://archiveofourown.org/users/login");
     let allow_http = ensemble_theme::AppSettings::load().flag_allow_http_builtin_browser;
+    let browser_prefs = crate::commands::theme::load_browser_preferences();
     let target_url = validate_ao3_url_with_http(target_raw, allow_http)?;
 
     if let Some(existing_win) = app.get_window(AO3_WINDOW_LABEL) {
@@ -629,8 +896,8 @@ pub async fn open_or_focus_builtin_ao3(
                     title: "Archive of Our Own".to_string(),
                     allowed_host: None,
                     no_redirect: false,
-                    javascript_enabled: true,
-                    send_do_not_track: true,
+                    javascript_enabled: !browser_prefs.disable_javascript,
+                    send_do_not_track: browser_prefs.send_do_not_track,
                     last_blocked_navigation: None,
                     ssl_info: None,
                     chrome_height: DEFAULT_CHROME_HEIGHT,
@@ -664,8 +931,8 @@ pub async fn open_or_focus_builtin_ao3(
         title: "Archive of Our Own".to_string(),
         allowed_host: None,
         no_redirect: false,
-        javascript_enabled: true,
-        send_do_not_track: true,
+        javascript_enabled: !browser_prefs.disable_javascript,
+        send_do_not_track: browser_prefs.send_do_not_track,
         last_blocked_navigation: None,
         ssl_info: None,
         chrome_height: DEFAULT_CHROME_HEIGHT,
@@ -738,8 +1005,13 @@ pub async fn open_or_focus_plugin_browser(
     let chrome_label = format!("plugin-browser-chrome-{}", sanitized_id);
     let content_label = format!("plugin-browser-content-{}", sanitized_id);
 
-    let js_enabled = js_opt.unwrap_or(false);
-    let send_dnt = dnt_opt.unwrap_or(true);
+    let browser_prefs = crate::commands::theme::load_browser_preferences();
+    let js_enabled = if browser_prefs.disable_javascript {
+        false
+    } else {
+        js_opt.unwrap_or(false)
+    };
+    let send_dnt = dnt_opt.unwrap_or(browser_prefs.send_do_not_track);
     let display_title = title
         .as_deref()
         .map(str::trim)
@@ -1178,4 +1450,130 @@ pub async fn browser_set_chrome_panel_height(
     }
 
     Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserClearDataResultDto {
+    pub cleared_cache: bool,
+    pub cleared_cookies: bool,
+    pub cleared_webviews: usize,
+    pub cleared_cookies_count: usize,
+    pub cleared_temp_files: usize,
+    pub message: String,
+}
+
+#[tauri::command]
+pub async fn browser_clear_browsing_data(
+    clear_cache: bool,
+    clear_cookies: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<BrowserClearDataResultDto> {
+    if !clear_cache && !clear_cookies {
+        return Err(AppError::Validation(
+            "Select cache, cookies, or both before clearing browsing data.".to_string(),
+        ));
+    }
+
+    let mut content_labels: Vec<String> = {
+        let sessions = state.browser_sessions.lock();
+        sessions
+            .values()
+            .filter(|s| s.is_open && s.content_label != "main")
+            .map(|s| s.content_label.clone())
+            .collect()
+    };
+    if state.ao3_webview.lock().is_open
+        && !content_labels.iter().any(|lbl| lbl == AO3_WEBVIEW_LABEL)
+    {
+        content_labels.push(AO3_WEBVIEW_LABEL.to_string());
+    }
+
+    let mut cleared_webviews = 0usize;
+    let mut cleared_cookies_count = 0usize;
+    for label in &content_labels {
+        if label == "main" {
+            continue;
+        }
+        let Some(wv) = app.get_webview(label) else {
+            continue;
+        };
+        if clear_cache && clear_cookies {
+            let _ = wv.clear_all_browsing_data();
+        } else if clear_cookies {
+            match wv.cookies() {
+                Ok(cookies) => {
+                    for cookie in cookies {
+                        if wv.delete_cookie(cookie).is_ok() {
+                            cleared_cookies_count += 1;
+                        }
+                    }
+                }
+                Err(_) => {
+                    let _ = wv.clear_all_browsing_data();
+                }
+            }
+        } else if clear_cache {
+            let _ = wv.eval(
+                "(() => { try { if (window.caches && caches.keys) { caches.keys().then(ks => ks.forEach(k => caches.delete(k))); } } catch(_) {} try { sessionStorage.clear(); } catch(_) {} try { localStorage.clear(); } catch(_) {} })();",
+            );
+        }
+        cleared_webviews += 1;
+    }
+
+    let mut cleared_temp_files = 0usize;
+    if clear_cache {
+        {
+            let mut guard = state.ao3_webview.lock();
+            for (_url, path) in guard.pending_downloads.drain() {
+                if std::fs::remove_file(&path).is_ok() {
+                    cleared_temp_files += 1;
+                }
+            }
+            guard.last_downloaded_html = None;
+            guard.last_downloaded_filename = None;
+        }
+        if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if let Some(name_str) = name.to_str() {
+                    if name_str.starts_with("ensemble_ao3_dl_")
+                        && std::fs::remove_file(entry.path()).is_ok()
+                    {
+                        cleared_temp_files += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if clear_cookies {
+        state.ao3_session.lock().logout();
+    }
+
+    let message = match (clear_cache, clear_cookies) {
+        (true, true) => format!(
+            "Cleared cache and cookies across {} open browser view(s) ({} temp file(s) removed).",
+            cleared_webviews, cleared_temp_files
+        ),
+        (true, false) => format!(
+            "Cleared cached files across {} open browser view(s) ({} temp file(s) removed).",
+            cleared_webviews, cleared_temp_files
+        ),
+        (false, true) => format!(
+            "Cleared cookies and AO3 session across {} open browser view(s) ({} cookie(s) deleted).",
+            cleared_webviews, cleared_cookies_count
+        ),
+        (false, false) => unreachable!(),
+    };
+
+    Ok(BrowserClearDataResultDto {
+        cleared_cache: clear_cache,
+        cleared_cookies: clear_cookies,
+        cleared_webviews,
+        cleared_cookies_count,
+        cleared_temp_files,
+        message,
+    })
 }

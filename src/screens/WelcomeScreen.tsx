@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
+import { useI18n, type UiLanguageCode } from "../i18n";
 import { Button } from "../components/ui/Button";
 import { Icon } from "../components/ui/Icon";
+import { SelectField } from "../components/ui/SelectField";
 import { EmptyStateCard, ErrorStateCard, LoadingStateCard } from "../components/ui/StateCards";
 import type { RecentProjectEntry } from "../types/ipc";
 
@@ -20,47 +22,29 @@ export interface WelcomeScreenProps {
   onOpenSkills: () => void;
   onOpenMarketplace: () => void;
   onOpenHelp: () => void;
+  uiLanguage?: UiLanguageCode;
+  onChangeLanguage?: (lang: UiLanguageCode) => void;
 }
 
-interface EditorialTip {
-  title: string;
-  body: string;
+import type { TranslationKey } from "../i18n/locales/en";
+
+interface EditorialTipKeys {
+  titleKey: TranslationKey;
+  bodyKey: TranslationKey;
 }
 
-const EDITORIAL_TIPS: EditorialTip[] = [
-  {
-    title: "Keep styles AO3-ready with Work Skin classes",
-    body: "AO3 strips inline style attributes on paste. Define reusable classes in the Work Skin CSS tab and apply them from the toolbar picker.",
-  },
-  {
-    title: "Export clean HTML in one click",
-    body: "Use Copy AO3 HTML in the titlebar to run the strict AO3 sanitizer and copy ready-to-paste chapter markup directly to your clipboard.",
-  },
-  {
-    title: "Save revision snapshots before major rewrites",
-    body: "Snapshots are stored inside your .ao3proj archive so you can inspect line diffs and branch scenes without creating duplicate files.",
-  },
-  {
-    title: "Jump straight to tag diagnostics",
-    body: "Click the diagnostics chip in the titlebar to review unclosed tags or disallowed attributes and jump directly to the offending line.",
-  },
-  {
-    title: "Connect local assistants via MCP",
-    body: "Open Settings, then AI & MCP Server to connect a local assistant and choose which edits need your approval.",
-  },
+const EDITORIAL_TIP_KEYS: EditorialTipKeys[] = [
+  { titleKey: "welcome.tip1Title", bodyKey: "welcome.tip1Body" },
+  { titleKey: "welcome.tip2Title", bodyKey: "welcome.tip2Body" },
+  { titleKey: "welcome.tip3Title", bodyKey: "welcome.tip3Body" },
+  { titleKey: "welcome.tip4Title", bodyKey: "welcome.tip4Body" },
+  { titleKey: "welcome.tip5Title", bodyKey: "welcome.tip5Body" },
 ];
 
-function getTimeGreeting(now = new Date()): string {
-  const hour = now.getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
-}
-
-function formatRecentDate(iso: string): string {
-  if (!iso) return "Recently opened";
+function formatRecentDate(iso: string, fallback: string): string {
+  if (!iso) return fallback;
   const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "Recently opened";
+  if (Number.isNaN(parsed.getTime())) return fallback;
   return parsed.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
@@ -86,15 +70,23 @@ export function WelcomeScreen({
   onOpenSkills,
   onOpenMarketplace,
   onOpenHelp,
+  uiLanguage = "en",
+  onChangeLanguage,
 }: WelcomeScreenProps) {
+  const { t, locales } = useI18n();
   const [tipIndex, setTipIndex] = useState(0);
   const [tipDismissed, setTipDismissed] = useState(false);
 
-  const greeting = useMemo(() => getTimeGreeting(), []);
-  const activeTip = EDITORIAL_TIPS[tipIndex % EDITORIAL_TIPS.length];
+  const greeting = useMemo(() => {
+    const hour = new Date().getHours();
+    if (hour < 12) return t("welcome.morning");
+    if (hour < 18) return t("welcome.afternoon");
+    return t("welcome.evening");
+  }, [t]);
+  const activeTip = EDITORIAL_TIP_KEYS[tipIndex % EDITORIAL_TIP_KEYS.length];
 
   const handleNextTip = () => {
-    setTipIndex((prev) => (prev + 1) % EDITORIAL_TIPS.length);
+    setTipIndex((prev) => (prev + 1) % EDITORIAL_TIP_KEYS.length);
   };
 
   return (
@@ -105,7 +97,7 @@ export function WelcomeScreen({
             <header className="welcome-brand">
               <img
                 src={appIconUrl}
-                alt="Ensemble logo"
+                alt={t("welcome.logoAlt")}
                 width={44}
                 height={44}
                 className="welcome-brand__logo"
@@ -116,17 +108,17 @@ export function WelcomeScreen({
                   Ensemble
                 </h1>
                 <p className="welcome-brand__subtitle">
-                  Local-first AO3 writing studio for chapters, Work Skins, and lore archives.
+                  {t("welcome.subtitle")}
                 </p>
               </div>
             </header>
 
             <div className="welcome-section">
               <div className="welcome-section__header">
-                <h2 className="welcome-section__heading">Recent Projects</h2>
+                <h2 className="welcome-section__heading">{t("welcome.recentProjects")}</h2>
                 {recentProjects.length > 0 && (
                   <span className="welcome-section__count">
-                    {recentProjects.length} {recentProjects.length === 1 ? "archive" : "archives"}
+                    {recentProjects.length} {recentProjects.length === 1 ? t("welcome.archiveSingular") : t("welcome.archivePlural")}
                   </span>
                 )}
               </div>
@@ -134,35 +126,35 @@ export function WelcomeScreen({
               {isLoading ? (
                 <LoadingStateCard
                   compact
-                  title="Loading recent projects..."
-                  detail="Reading saved .ao3proj index entries."
+                  title={t("welcome.loadingRecent")}
+                  detail={t("welcome.loadingRecentDetail")}
                 />
               ) : errorMessage ? (
                 <ErrorStateCard
                   compact
-                  title="Could not load recent projects"
+                  title={t("welcome.loadError")}
                   cause={errorMessage}
-                  retryLabel="Retry"
+                  retryLabel={t("common.retry")}
                   onRetry={onRetryRecent}
                 />
               ) : recentProjects.length === 0 ? (
                 <EmptyStateCard
                   compact
                   icon="folder_open"
-                  title="No recent projects yet"
-                  description="Create a new .ao3proj archive or open an existing manuscript from disk."
-                  actionLabel="New Project"
+                  title={t("welcome.emptyTitle")}
+                  description={t("welcome.emptyDesc")}
+                  actionLabel={t("welcome.newProject")}
                   actionIcon="note_add"
                   onAction={onNewProject}
-                  secondaryLabel="Open Project..."
+                  secondaryLabel={t("welcome.openProject")}
                   onSecondary={onOpenProject}
                 />
               ) : (
-                <ul className="welcome-recent-list" aria-label="Recent projects">
+                <ul className="welcome-recent-list" aria-label={t("welcome.recentListAria")}>
                   {recentProjects.map((entry) => {
                     const fileName = getFileNameFromPath(entry.path);
-                    const chLabel = `${entry.chapterCount} ${entry.chapterCount === 1 ? "chapter" : "chapters"}`;
-                    const wordLabel = `${entry.totalWords.toLocaleString()} ${entry.totalWords === 1 ? "word" : "words"}`;
+                    const chLabel = `${entry.chapterCount} ${entry.chapterCount === 1 ? t("welcome.chapterSingular") : t("welcome.chapterPlural")}`;
+                    const wordLabel = `${entry.totalWords.toLocaleString()} ${entry.totalWords === 1 ? t("status.wordSingular") : t("status.wordPlural")}`;
 
                     return (
                       <li key={entry.path} className="welcome-recent-list__item">
@@ -184,7 +176,7 @@ export function WelcomeScreen({
                               {chLabel}, {wordLabel}
                             </span>
                             <span className="welcome-recent-row__date">
-                              {formatRecentDate(entry.lastOpened)}
+                              {formatRecentDate(entry.lastOpened, t("welcome.recentlyOpened"))}
                             </span>
                           </span>
                         </button>
@@ -196,35 +188,35 @@ export function WelcomeScreen({
             </div>
 
             {!tipDismissed && (
-              <aside className="welcome-tip" aria-label="Editorial tip">
+              <aside className="welcome-tip" aria-label={t("welcome.tipAria")}>
                 <div className="welcome-tip__header">
                   <span className="welcome-tip__badge">
                     <Icon name="lightbulb" size={16} />
-                    <span>Editorial Tip</span>
+                    <span>{t("welcome.tipBadge")}</span>
                   </span>
                   <div className="welcome-tip__actions">
                     <Button variant="text" size="sm" onClick={handleNextTip}>
-                      Next tip
+                      {t("welcome.nextTip")}
                     </Button>
                     <Button
                       variant="text"
                       size="sm"
                       onClick={() => setTipDismissed(true)}
-                      aria-label="Close editorial tip"
+                      aria-label={t("common.close")}
                     >
-                      Close
+                      {t("common.close")}
                     </Button>
                   </div>
                 </div>
-                <p className="welcome-tip__title">{activeTip.title}</p>
-                <p className="welcome-tip__body">{activeTip.body}</p>
+                <p className="welcome-tip__title">{t(activeTip.titleKey)}</p>
+                <p className="welcome-tip__body">{t(activeTip.bodyKey)}</p>
               </aside>
             )}
           </section>
 
-          <nav className="welcome-col welcome-col--actions" aria-label="Studio launchers">
+          <nav className="welcome-col welcome-col--actions" aria-label={t("welcome.launchersAria")}>
             <div className="welcome-section__header">
-              <h2 className="welcome-section__heading">Start Writing</h2>
+              <h2 className="welcome-section__heading">{t("welcome.startWriting")}</h2>
             </div>
 
             <button
@@ -235,8 +227,8 @@ export function WelcomeScreen({
               <span className="welcome-launcher__left">
                 <Icon name="note_add" size={20} />
                 <span className="welcome-launcher__text">
-                  <span className="welcome-launcher__label">New Project</span>
-                  <span className="welcome-launcher__hint">Create a blank .ao3proj archive</span>
+                  <span className="welcome-launcher__label">{t("welcome.newProject")}</span>
+                  <span className="welcome-launcher__hint">{t("welcome.newProjectHint")}</span>
                 </span>
               </span>
               <kbd className="welcome-launcher__kbd">Ctrl+N</kbd>
@@ -251,8 +243,8 @@ export function WelcomeScreen({
                 <span className="welcome-launcher__left">
                   <Icon name="folder_open" size={18} />
                   <span className="welcome-launcher__text">
-                    <span className="welcome-launcher__label">Open Project...</span>
-                    <span className="welcome-launcher__hint">Browse .ao3proj files on disk</span>
+                    <span className="welcome-launcher__label">{t("welcome.openProject")}</span>
+                    <span className="welcome-launcher__hint">{t("welcome.openProjectHint")}</span>
                   </span>
                 </span>
                 <kbd className="welcome-launcher__kbd">Ctrl+O</kbd>
@@ -266,8 +258,8 @@ export function WelcomeScreen({
                 <span className="welcome-launcher__left">
                   <Icon name="cloud_download" size={18} />
                   <span className="welcome-launcher__text">
-                    <span className="welcome-launcher__label">Import from AO3</span>
-                    <span className="welcome-launcher__hint">Pull an existing work or draft</span>
+                    <span className="welcome-launcher__label">{t("welcome.importAo3")}</span>
+                    <span className="welcome-launcher__hint">{t("welcome.importAo3Hint")}</span>
                   </span>
                 </span>
                 <Icon name="chevron_right" size={18} className="welcome-launcher__arrow" />
@@ -275,7 +267,7 @@ export function WelcomeScreen({
             </div>
 
             <div className="welcome-section__header welcome-section__header--spaced">
-              <h2 className="welcome-section__heading">Workspace & Tools</h2>
+              <h2 className="welcome-section__heading">{t("welcome.workspaceTools")}</h2>
             </div>
 
             <div className="welcome-launcher-group">
@@ -287,8 +279,8 @@ export function WelcomeScreen({
                 <span className="welcome-launcher__left">
                   <Icon name="tune" size={18} />
                   <span className="welcome-launcher__text">
-                    <span className="welcome-launcher__label">Settings & Themes</span>
-                    <span className="welcome-launcher__hint">Surfaces, fonts, and MCP</span>
+                    <span className="welcome-launcher__label">{t("welcome.settingsThemes")}</span>
+                    <span className="welcome-launcher__hint">{t("welcome.settingsThemesHint")}</span>
                   </span>
                 </span>
                 <kbd className="welcome-launcher__kbd">Ctrl+,</kbd>
@@ -302,8 +294,8 @@ export function WelcomeScreen({
                 <span className="welcome-launcher__left">
                   <Icon name="extension" size={18} />
                   <span className="welcome-launcher__text">
-                    <span className="welcome-launcher__label">Plugins</span>
-                    <span className="welcome-launcher__hint">Manage installed .er extensions and samples</span>
+                    <span className="welcome-launcher__label">{t("nav.plugins")}</span>
+                    <span className="welcome-launcher__hint">{t("welcome.pluginsHint")}</span>
                   </span>
                 </span>
                 <Icon name="chevron_right" size={18} className="welcome-launcher__arrow" />
@@ -317,8 +309,8 @@ export function WelcomeScreen({
                 <span className="welcome-launcher__left">
                   <Icon name="menu_book" size={18} />
                   <span className="welcome-launcher__text">
-                    <span className="welcome-launcher__label">Skills</span>
-                    <span className="welcome-launcher__hint">Bundled offline guides and local SKILL.md imports</span>
+                    <span className="welcome-launcher__label">{t("nav.skills")}</span>
+                    <span className="welcome-launcher__hint">{t("welcome.skillsHint")}</span>
                   </span>
                 </span>
                 <Icon name="chevron_right" size={18} className="welcome-launcher__arrow" />
@@ -332,8 +324,8 @@ export function WelcomeScreen({
                 <span className="welcome-launcher__left">
                   <Icon name="storefront" size={18} />
                   <span className="welcome-launcher__text">
-                    <span className="welcome-launcher__label">Marketplace</span>
-                    <span className="welcome-launcher__hint">Online plugins and skills registry (Coming soon)</span>
+                    <span className="welcome-launcher__label">{t("nav.marketplace")}</span>
+                    <span className="welcome-launcher__hint">{t("welcome.marketplaceHint")}</span>
                   </span>
                 </span>
                 <Icon name="chevron_right" size={18} className="welcome-launcher__arrow" />
@@ -347,13 +339,34 @@ export function WelcomeScreen({
                 <span className="welcome-launcher__left">
                   <Icon name="help" size={18} />
                   <span className="welcome-launcher__text">
-                    <span className="welcome-launcher__label">Help Guide</span>
-                    <span className="welcome-launcher__hint">AO3 export, Work Skins, and shortcuts</span>
+                    <span className="welcome-launcher__label">{t("menu.helpGuide")}</span>
+                    <span className="welcome-launcher__hint">{t("welcome.helpHint")}</span>
                   </span>
                 </span>
                 <kbd className="welcome-launcher__kbd">F1</kbd>
               </button>
             </div>
+
+            {onChangeLanguage && (
+              <div className="welcome-lang-switcher">
+                <span className="welcome-lang-switcher__meta">
+                  <Icon name="translate" size={16} />
+                  <span className="welcome-lang-switcher__label">{t("welcome.languageLabel")}</span>
+                </span>
+                <SelectField
+                  id="welcome-language-select"
+                  hideLabel
+                  label={t("welcome.languageLabel")}
+                  value={uiLanguage}
+                  options={locales.map((loc) => ({
+                    value: loc.code,
+                    label: loc.label,
+                  }))}
+                  onChange={(val) => onChangeLanguage(val as UiLanguageCode)}
+                  className="welcome-lang-switcher__select"
+                />
+              </div>
+            )}
           </nav>
         </div>
       </div>

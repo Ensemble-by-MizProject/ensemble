@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useI18n } from "../../i18n";
 import { isTauriRuntime } from "../../lib/tauri";
-import type { MizProjectAccountStatusDto, ThemePreference } from "../../types/ipc";
+import type {
+  ConnectedDeviceSessionDto,
+  MizProjectAccountStatusDto,
+  ThemePreference,
+} from "../../types/ipc";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import type { PopoverMenuItem } from "../ui/PopoverMenu";
@@ -51,8 +56,14 @@ export interface TitlebarProps {
   accountBusy?: boolean;
   onAccountSignIn?: () => void;
   onAccountSignOut?: () => void;
+  onAccountSignOutAllDevices?: () => void;
+  onAccountCheckDeviceSession?: () => void;
+  onAccountListDeviceSessions?: () => Promise<ConnectedDeviceSessionDto[]>;
+  onAccountRevokeDeviceSession?: (familyId: string) => Promise<ConnectedDeviceSessionDto[]>;
   onAccountSyncSkills?: () => void;
   onAccountOpenSettings?: () => void;
+  agentPanelOpen?: boolean;
+  onToggleAgentPanel?: () => void;
 }
 
 export function Titlebar({
@@ -95,18 +106,32 @@ export function Titlebar({
   accountBusy = false,
   onAccountSignIn,
   onAccountSignOut,
+  onAccountSignOutAllDevices,
+  onAccountCheckDeviceSession,
+  onAccountListDeviceSessions,
+  onAccountRevokeDeviceSession,
   onAccountSyncSkills,
   onAccountOpenSettings,
+  agentPanelOpen = false,
+  onToggleAgentPanel,
 }: TitlebarProps) {
+  const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
+  const [accountActionsOpen, setAccountActionsOpen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
+  const [confirmSignOutAll, setConfirmSignOutAll] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+  const [devicesError, setDevicesError] = useState<string | null>(null);
+  const [devicesList, setDevicesList] = useState<ConnectedDeviceSessionDto[]>([]);
 
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const themeBtnRef = useRef<HTMLButtonElement>(null);
   const signInBtnRef = useRef<HTMLButtonElement>(null);
   const signInPopoverRef = useRef<HTMLDivElement>(null);
+  const accountActionsRef = useRef<HTMLDivElement>(null);
 
   const inTauri = isTauriRuntime();
 
@@ -144,7 +169,11 @@ export function Titlebar({
   }, [inTauri]);
 
   useEffect(() => {
-    if (!signInOpen) return;
+    if (!signInOpen) {
+      setAccountActionsOpen(false);
+      setConfirmSignOutAll(false);
+      return;
+    }
 
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
@@ -152,14 +181,22 @@ export function Titlebar({
         signInPopoverRef.current?.contains(target) ||
         signInBtnRef.current?.contains(target)
       ) {
+        if (accountActionsOpen && !accountActionsRef.current?.contains(target)) {
+          setAccountActionsOpen(false);
+        }
         return;
       }
+      setAccountActionsOpen(false);
       setSignInOpen(false);
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        if (accountActionsOpen) {
+          setAccountActionsOpen(false);
+          return;
+        }
         setSignInOpen(false);
         signInBtnRef.current?.focus();
       }
@@ -171,7 +208,7 @@ export function Titlebar({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [signInOpen]);
+  }, [signInOpen, accountActionsOpen]);
 
   const handleMinimize = () => {
     if (!inTauri) return;
@@ -201,21 +238,78 @@ export function Titlebar({
     diagnosticErrors > 0 ? "error" : diagnosticWarnings > 0 ? "warning" : "check_circle";
   const diagnosticLabel =
     totalProblems === 0
-      ? "0 Problems"
+      ? t("titlebar.diagZero")
       : diagnosticErrors > 0
-        ? `${diagnosticErrors} ${diagnosticErrors === 1 ? "Error" : "Errors"}${diagnosticWarnings > 0 ? `, ${diagnosticWarnings}W` : ""}`
-        : `${diagnosticWarnings} ${diagnosticWarnings === 1 ? "Warning" : "Warnings"}`;
+        ? `${t(
+            diagnosticErrors === 1
+              ? "titlebar.diagErrorSingular"
+              : "titlebar.diagErrorPlural",
+            { count: diagnosticErrors },
+          )}${diagnosticWarnings > 0 ? `, ${t("titlebar.diagWarnShort", { count: diagnosticWarnings })}` : ""}`
+        : t(
+            diagnosticWarnings === 1
+              ? "titlebar.diagWarningSingular"
+              : "titlebar.diagWarningPlural",
+            { count: diagnosticWarnings },
+          );
 
   const resolvedCopyItems: PopoverMenuItem[] = copyAo3MenuItems ?? [
     {
       id: "copy-ao3-chapter",
-      label: "Copy Sanitized AO3 HTML",
+      label: t("titlebar.copySanitizedAo3Html"),
       icon: "content_copy",
       onSelect: () => onCopyAo3Html?.(),
     },
   ];
 
-  const pillLabel = hasProject ? `${projectTitle || "Untitled Work"}.ao3proj` : "Ensemble";
+  const pillLabel = hasProject ? projectTitle || t("common.untitledWork") : "Ensemble";
+
+  const loadDeviceSessions = async () => {
+    if (!onAccountListDeviceSessions) return;
+    setDevicesLoading(true);
+    setDevicesError(null);
+    try {
+      const list = await onAccountListDeviceSessions();
+      setDevicesList(list);
+    } catch (err) {
+      setDevicesError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDevicesLoading(false);
+    }
+  };
+
+  const windowControlsNode = (
+    <div
+      className="titlebar__win-controls"
+      role="group"
+      aria-label={t("titlebar.windowControls")}
+    >
+      <button
+        type="button"
+        className="titlebar__win-btn"
+        aria-label={t("titlebar.minimizeWindow")}
+        onClick={handleMinimize}
+      >
+        <Icon name="minimize" size={16} />
+      </button>
+      <button
+        type="button"
+        className="titlebar__win-btn"
+        aria-label={isMaximized ? t("titlebar.restoreWindow") : t("titlebar.maximizeWindow")}
+        onClick={handleMaximize}
+      >
+        <Icon name={isMaximized ? "filter_none" : "crop_square"} size={14} />
+      </button>
+      <button
+        type="button"
+        className="titlebar__win-btn is-close"
+        aria-label={t("titlebar.closeWindow")}
+        onClick={handleClose}
+      >
+        <Icon name="close" size={16} />
+      </button>
+    </div>
+  );
 
   return (
     <header className="titlebar titlebar-chrome">
@@ -227,7 +321,7 @@ export function Titlebar({
             size="sm"
             icon="menu"
             className="titlebar__icon-btn"
-            aria-label="Open application menu"
+            aria-label={t("titlebar.openMenu")}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             onClick={() => {
@@ -282,14 +376,14 @@ export function Titlebar({
             type="button"
             className={`titlebar__project-pill${hasProject ? "" : " is-brand-only"}`}
             onClick={onProjectSwitcherClick ?? onOpenProject}
-            aria-label={hasProject ? `Active project ${pillLabel}` : "Open recent project"}
+            aria-label={hasProject ? t("titlebar.activeProjectAria", { name: pillLabel }) : t("titlebar.openRecentAria")}
           >
             <span className="titlebar__project-name">{pillLabel}</span>
             {hasProject && isDirty && (
               <span
                 className="titlebar__dirty-dot"
-                title="Unsaved changes"
-                aria-label="Unsaved changes"
+                title={t("status.dirty")}
+                aria-label={t("status.dirty")}
               />
             )}
             <Icon name="keyboard_arrow_down" size={15} className="titlebar__project-caret" />
@@ -304,8 +398,8 @@ export function Titlebar({
             active={isDirty}
             disabled={isSaving}
             className={`titlebar__save-btn${isDirty ? " is-dirty" : ""}`}
-            aria-label={isSaving ? "Saving project" : isDirty ? "Save unsaved changes" : "Save project"}
-            title="Save Project (Ctrl+S)"
+            aria-label={isSaving ? t("titlebar.savingProjectAria") : isDirty ? t("titlebar.saveUnsavedAria") : t("titlebar.saveProjectAria")}
+            title={t("titlebar.saveProjectTitle")}
             onClick={onSaveProject}
           />
         )}
@@ -326,6 +420,20 @@ export function Titlebar({
       </div>
 
       <div className="titlebar__right">
+        {onToggleAgentPanel && (
+          <Button
+            variant="tonal"
+            size="sm"
+            icon="forum"
+            active={agentPanelOpen}
+            aria-pressed={agentPanelOpen}
+            className={`titlebar__agent-btn${agentPanelOpen ? " is-active" : ""}`}
+            onClick={onToggleAgentPanel}
+          >
+            {t("titlebar.agent")}
+          </Button>
+        )}
+
         {onTogglePreview && (
           <Button
             variant="tonal"
@@ -336,22 +444,22 @@ export function Titlebar({
             className={`titlebar__preview-btn${previewOpen ? " is-active" : ""}`}
             onClick={onTogglePreview}
           >
-            Preview
+            {t("titlebar.preview")}
           </Button>
         )}
 
         {onCopyAo3Html && (
           <SplitPillButton
-            label="Copy AO3 HTML"
+            label={t("titlebar.copyAo3Html")}
             icon="content_copy"
             variant="tonal"
             size="sm"
             align="right"
             onPrimaryClick={onCopyAo3Html}
             items={resolvedCopyItems}
-            footer="Sanitizer: AO3 Strict Mode"
-            menuAriaLabel="AO3 HTML export options"
-            chevronAriaLabel="More AO3 HTML copy options"
+            footer={t("titlebar.sanitizerFooter")}
+            menuAriaLabel={t("titlebar.exportOptionsAria")}
+            chevronAriaLabel={t("titlebar.moreCopyOptionsAria")}
           />
         )}
 
@@ -361,7 +469,7 @@ export function Titlebar({
             className={`titlebar__diag-chip is-${diagnosticTone}${diagnosticsOpen ? " is-open" : ""}`}
             aria-pressed={diagnosticsOpen}
             onClick={onToggleDiagnostics}
-            aria-label={`AO3 HTML diagnostics: ${diagnosticLabel}`}
+            aria-label={t("titlebar.diagnosticsAria", { label: diagnosticLabel })}
           >
             <Icon name={diagnosticIcon} size={14} />
             <span>{diagnosticLabel}</span>
@@ -377,15 +485,15 @@ export function Titlebar({
             className={`titlebar__signin-btn${signInOpen ? " is-open" : ""}`}
             aria-label={
               accountStatus?.signedIn && accountStatus.user
-                ? `MizProject Account (${accountStatus.user.handle})`
-                : "Sign in to MizProject Account"
+                ? t("titlebar.accountAria", { handle: accountStatus.user.handle })
+                : t("titlebar.signInAria")
             }
             aria-haspopup="dialog"
             aria-expanded={signInOpen}
             title={
               accountStatus?.signedIn && accountStatus.user
                 ? `${accountStatus.user.displayName} (${accountStatus.user.handle})`
-                : "Sign in with MizProject Account"
+                : t("titlebar.signInTitle")
             }
             onClick={() => {
               setMenuOpen(false);
@@ -397,7 +505,7 @@ export function Titlebar({
             <span className="titlebar__signin-label">
               {accountStatus?.signedIn && accountStatus.user
                 ? accountStatus.user.handle
-                : "Sign In"}
+                : t("titlebar.signIn")}
             </span>
           </button>
 
@@ -406,21 +514,37 @@ export function Titlebar({
               ref={signInPopoverRef}
               className="titlebar-signin-popover"
               role="dialog"
-              aria-label="MizProject Account"
+              aria-label={t("account.title")}
             >
               <div className="titlebar-signin-popover__header">
                 <div className="titlebar-signin-popover__title-group">
                   <Icon name="account_circle" size={18} />
-                  <span className="titlebar-signin-popover__title">MizProject Account</span>
+                  <span className="titlebar-signin-popover__title">{t("account.title")}</span>
                 </div>
                 {accountStatus?.signedIn && accountStatus.user ? (
                   <span className="titlebar-signin-popover__badge">
-                    {accountStatus.user.isDevSimulated ? "Dev Simulated" : "Connected"}
+                    {accountStatus.user.isDevSimulated
+                      ? t("account.devSimulated")
+                      : t("account.connected")}
                   </span>
                 ) : (
-                  <span className="titlebar-signin-popover__badge">OAuth + PKCE</span>
+                  <span className="titlebar-signin-popover__badge">{t("account.oauthBadge")}</span>
                 )}
               </div>
+
+              {accountStatus?.revocationWarning && (
+                <div className="titlebar-account-alert" role="alert">
+                  <Icon name="warning" size={16} />
+                  <span>{accountStatus.revocationWarning}</span>
+                </div>
+              )}
+
+              {accountStatus?.remoteSignOutNotice && (
+                <div className="titlebar-account-alert" role="alert">
+                  <Icon name="logout" size={16} />
+                  <span>{accountStatus.remoteSignOutNotice}</span>
+                </div>
+              )}
 
               {accountStatus?.signedIn && accountStatus.user ? (
                 <>
@@ -429,74 +553,255 @@ export function Titlebar({
                     <br />
                     <code>{accountStatus.user.handle}</code> · {accountStatus.user.uidCode}
                     <br />
-                    Synced skills: {accountStatus.syncedSkills.length} (
-                    {accountStatus.skillSyncMode === "auto" ? "Auto re-download" : "Manual re-download"})
+                    {t("account.syncedSkills", {
+                      count: accountStatus.syncedSkills.length,
+                      mode:
+                        accountStatus.skillSyncMode === "auto"
+                          ? t("account.modeAuto")
+                          : t("account.modeManual"),
+                    })}
                     {accountStatus.missingSkillsCount > 0 && (
                       <>
                         <br />
-                        {accountStatus.missingSkillsCount} saved skill(s) not installed locally.
+                        {t("account.missingSkills", { count: accountStatus.missingSkillsCount })}
                       </>
                     )}
                     {accountStatus.offlineWarning && (
                       <>
                         <br />
-                        Offline mode: {accountStatus.offlineWarning}
+                        {t("account.offlineMode", { message: accountStatus.offlineWarning })}
                       </>
                     )}
                   </div>
-                  <div className="titlebar-signin-popover__actions" style={{ flexWrap: "wrap" }}>
+
+                  {devicesOpen && (
+                    <div className="titlebar-devices-panel" role="region" aria-label={t("account.activeDevices")}>
+                      <div className="titlebar-devices-panel__header">
+                        <span>{t("account.activeDevices")}</span>
+                        <button
+                          type="button"
+                          className="titlebar-devices-panel__refresh"
+                          disabled={devicesLoading}
+                          onClick={() => void loadDeviceSessions()}
+                        >
+                          {devicesLoading ? t("account.checkingDevices") : t("common.refresh")}
+                        </button>
+                      </div>
+                      {devicesError && (
+                        <p className="titlebar-devices-panel__error" role="alert">
+                          {devicesError}
+                        </p>
+                      )}
+                      {!devicesLoading && !devicesError && devicesList.length === 0 && (
+                        <p className="titlebar-devices-panel__empty">
+                          {t("account.devicesEmpty")}
+                        </p>
+                      )}
+                      {devicesList.map((dev) => (
+                        <div key={dev.familyId} className="titlebar-devices-panel__row">
+                          <div className="titlebar-devices-panel__meta">
+                            <span className="titlebar-devices-panel__label">
+                              <span className="titlebar-devices-panel__name" title={dev.deviceLabel}>
+                                {dev.deviceLabel}
+                              </span>
+                              {dev.isCurrent && (
+                                <span className="titlebar-devices-panel__badge">
+                                  {t("account.currentDevice")}
+                                </span>
+                              )}
+                            </span>
+                            <span className="titlebar-devices-panel__time">
+                              {dev.lastSeenAt
+                                ? t("account.activeOn", { date: dev.lastSeenAt.slice(0, 10) })
+                                : t("account.addedOn", { date: dev.createdAt.slice(0, 10) })}
+                            </span>
+                          </div>
+                          {onAccountRevokeDeviceSession && (
+                            <button
+                              type="button"
+                              className="titlebar-devices-panel__revoke"
+                              disabled={accountBusy}
+                              onClick={() => {
+                                void onAccountRevokeDeviceSession(dev.familyId)
+                                  .then((updated) => setDevicesList(updated))
+                                  .catch((err) =>
+                                    setDevicesError(
+                                      err instanceof Error ? err.message : String(err),
+                                    ),
+                                  );
+                              }}
+                            >
+                              {t("common.revoke")}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {confirmSignOutAll && onAccountSignOutAllDevices && (
+                    <div className="titlebar-signout-confirm" role="alertdialog" aria-label={t("account.signOutAllConfirm")}>
+                      <p className="titlebar-signout-confirm__text">
+                        <strong>{t("account.signOutAllConfirm")}</strong>{" "}
+                        {t("account.signOutAllHint")}
+                      </p>
+                      <div className="titlebar-signout-confirm__actions">
+                        <Button
+                          variant="text"
+                          size="sm"
+                          onClick={() => setConfirmSignOutAll(false)}
+                        >
+                          {t("common.cancel")}
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          icon="logout"
+                          disabled={accountBusy}
+                          onClick={() => {
+                            setConfirmSignOutAll(false);
+                            setSignInOpen(false);
+                            onAccountSignOutAllDevices();
+                          }}
+                        >
+                          {t("account.signOutAllConfirmBtn")}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="titlebar-account-bar">
                     {onAccountSyncSkills && (
-                      <Button
-                        variant="tonal"
-                        size="sm"
-                        icon="sync"
+                      <button
+                        type="button"
+                        className="titlebar-account-bar__primary"
                         disabled={accountBusy}
                         onClick={() => {
                           onAccountSyncSkills();
                         }}
                       >
-                        {accountStatus.missingSkillsCount > 0
-                          ? `Sync Missing (${accountStatus.missingSkillsCount})`
-                          : "Sync Skills"}
-                      </Button>
+                        <Icon name="sync" size={15} />
+                        <span>
+                          {accountStatus.missingSkillsCount > 0
+                            ? t("account.syncMissing", { count: accountStatus.missingSkillsCount })
+                            : t("account.syncSkills")}
+                        </span>
+                      </button>
                     )}
-                    {onAccountOpenSettings && (
-                      <Button
-                        variant="outlined"
-                        size="sm"
-                        icon="open_in_new"
-                        onClick={() => {
-                          setSignInOpen(false);
-                          onAccountOpenSettings();
-                        }}
+
+                    <div className="titlebar-account-actions" ref={accountActionsRef}>
+                      <button
+                        type="button"
+                        className={`titlebar-account-bar__menu-btn${accountActionsOpen ? " is-open" : ""}`}
+                        aria-haspopup="menu"
+                        aria-expanded={accountActionsOpen}
+                        aria-label={t("account.actionsMenu")}
+                        onClick={() => setAccountActionsOpen((prev) => !prev)}
                       >
-                        Settings
-                      </Button>
-                    )}
-                    {onAccountSignOut && (
-                      <Button
-                        variant="text"
-                        size="sm"
-                        icon="logout"
-                        disabled={accountBusy}
-                        onClick={() => {
-                          setSignInOpen(false);
-                          onAccountSignOut();
-                        }}
-                      >
-                        Sign Out
-                      </Button>
-                    )}
+                        <span>{t("common.actions")}</span>
+                        <Icon
+                          name={accountActionsOpen ? "keyboard_arrow_up" : "keyboard_arrow_down"}
+                          size={15}
+                        />
+                      </button>
+
+                      {accountActionsOpen && (
+                        <div
+                          className="titlebar-account-menu"
+                          role="menu"
+                          aria-label={t("account.actionsMenu")}
+                        >
+                          {onAccountCheckDeviceSession && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="titlebar-account-menu__item"
+                              disabled={accountBusy}
+                              onClick={() => {
+                                setAccountActionsOpen(false);
+                                onAccountCheckDeviceSession();
+                              }}
+                            >
+                              <Icon name="verified_user" size={16} />
+                              <span>{t("account.checkStatus")}</span>
+                            </button>
+                          )}
+                          {onAccountListDeviceSessions && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="titlebar-account-menu__item"
+                              disabled={accountBusy}
+                              onClick={() => {
+                                setAccountActionsOpen(false);
+                                const nextOpen = !devicesOpen;
+                                setDevicesOpen(nextOpen);
+                                if (nextOpen) void loadDeviceSessions();
+                              }}
+                            >
+                              <Icon name="devices" size={16} />
+                              <span>{t("account.activeDevices")}</span>
+                            </button>
+                          )}
+                          {onAccountOpenSettings && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="titlebar-account-menu__item"
+                              onClick={() => {
+                                setAccountActionsOpen(false);
+                                setSignInOpen(false);
+                                onAccountOpenSettings();
+                              }}
+                            >
+                              <Icon name="open_in_new" size={16} />
+                              <span>{t("account.webSettings")}</span>
+                            </button>
+                          )}
+                          <div className="titlebar-account-menu__divider" role="separator" />
+                          {onAccountSignOut && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="titlebar-account-menu__item"
+                              disabled={accountBusy}
+                              onClick={() => {
+                                setAccountActionsOpen(false);
+                                setConfirmSignOutAll(false);
+                                setSignInOpen(false);
+                                onAccountSignOut();
+                              }}
+                            >
+                              <Icon name="logout" size={16} />
+                              <span>{t("account.signOut")}</span>
+                            </button>
+                          )}
+                          {onAccountSignOutAllDevices && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="titlebar-account-menu__item is-danger"
+                              disabled={accountBusy}
+                              onClick={() => {
+                                setAccountActionsOpen(false);
+                                setConfirmSignOutAll(true);
+                              }}
+                            >
+                              <Icon name="phonelink_erase" size={16} />
+                              <span>{t("account.signOutAll")}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </>
               ) : (
                 <>
                   <p className="titlebar-signin-popover__body">
-                    Sign in via browser OAuth 2.0 + PKCE to post attributed Marketplace comments and
-                    sync downloaded skills across sessions. Drafting, plugins, and offline skills
-                    still work locally without an account.
+                    {t("account.signedOutBody")}
                   </p>
-                  <div className="titlebar-signin-popover__actions" style={{ flexWrap: "wrap" }}>
+                  <div className="titlebar-signin-popover__actions">
                     {onAccountSignIn && (
                       <Button
                         variant="primary"
@@ -507,7 +812,7 @@ export function Titlebar({
                           onAccountSignIn();
                         }}
                       >
-                        {accountBusy ? "Waiting for browser..." : "Sign in with MizProject"}
+                        {accountBusy ? t("account.waitingBrowser") : t("account.signInButton")}
                       </Button>
                     )}
                     {onOpenMarketplace && (
@@ -520,7 +825,7 @@ export function Titlebar({
                           onOpenMarketplace();
                         }}
                       >
-                        Marketplace
+                        {t("nav.marketplace")}
                       </Button>
                     )}
                     <Button
@@ -531,7 +836,7 @@ export function Titlebar({
                         signInBtnRef.current?.focus();
                       }}
                     >
-                      Close
+                      {t("common.close")}
                     </Button>
                   </div>
                 </>
@@ -548,7 +853,7 @@ export function Titlebar({
             icon={isDarkMode ? "dark_mode" : "light_mode"}
             iconSize={17}
             className="titlebar__icon-btn"
-            aria-label="Switch appearance theme"
+            aria-label={t("titlebar.switchThemeAria")}
             aria-haspopup="dialog"
             aria-expanded={themeOpen}
             onClick={() => {
@@ -568,33 +873,7 @@ export function Titlebar({
         </div>
 
         <span className="titlebar__divider" aria-hidden="true" />
-
-        <div className="titlebar__win-controls">
-          <button
-            type="button"
-            className="titlebar__win-btn"
-            aria-label="Minimize window"
-            onClick={handleMinimize}
-          >
-            <Icon name="minimize" size={16} />
-          </button>
-          <button
-            type="button"
-            className="titlebar__win-btn"
-            aria-label={isMaximized ? "Restore window" : "Maximize window"}
-            onClick={handleMaximize}
-          >
-            <Icon name={isMaximized ? "filter_none" : "crop_square"} size={14} />
-          </button>
-          <button
-            type="button"
-            className="titlebar__win-btn is-close"
-            aria-label="Close window"
-            onClick={handleClose}
-          >
-            <Icon name="close" size={16} />
-          </button>
-        </div>
+        {windowControlsNode}
       </div>
     </header>
   );

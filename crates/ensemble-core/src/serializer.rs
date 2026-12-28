@@ -394,6 +394,7 @@ impl ProjectSerializer {
             let mut parsed_modified = Utc::now();
             let mut parsed_last_mod_by = String::new();
             let mut parsed_last_mod_at: Option<DateTime<Utc>> = None;
+            let mut parsed_ao3_work_url = String::new();
 
             loop {
                 match reader.read_event_into(&mut buf) {
@@ -471,6 +472,7 @@ impl ProjectSerializer {
                                     }
                                 }
                                 "lastModifiedBy" => parsed_last_mod_by = text,
+                                "ao3WorkUrl" => parsed_ao3_work_url = text.trim().to_string(),
                                 "lastModifiedAt" => {
                                     if let Ok(dt) = DateTime::parse_from_rfc3339(&text) {
                                         parsed_last_mod_at = Some(dt.with_timezone(&Utc));
@@ -539,6 +541,7 @@ impl ProjectSerializer {
             project.modified_date = parsed_modified;
             project.last_modified_by = parsed_last_mod_by;
             project.last_modified_at = parsed_last_mod_at;
+            project.ao3_work_url = parsed_ao3_work_url;
 
             if let Some(hist) = entries.get("history.cmt") {
                 project.history_log = String::from_utf8_lossy(hist).to_string();
@@ -547,8 +550,14 @@ impl ProjectSerializer {
             }
 
             project.snapshot_diffs.clear();
+            project.snapshot_stories.clear();
             for (k, v) in &entries {
                 if let Some(rest) = k.strip_prefix("history/") {
+                    if let Some(hash) = rest.strip_suffix(".story") {
+                        if !hash.is_empty() && !hash.contains('/') {
+                            project.snapshot_stories.insert(hash.into(), v.as_slice().into());
+                        }
+                    }
                     if let Some(hash) = rest.strip_suffix(".diff") {
                         if !hash.is_empty() {
                             project
@@ -560,7 +569,9 @@ impl ProjectSerializer {
             }
 
             if let Some(css) = entries.get("stylesheet/workskin.css") {
-                project.work_skin_css = String::from_utf8_lossy(css).to_string();
+                project.work_skin_css = crate::project::migrate_legacy_default_work_skin_css(
+                    &String::from_utf8_lossy(css),
+                );
             }
 
             let _ = project.lore.deserialize_from_archive(&entries);
@@ -644,6 +655,7 @@ impl ProjectSerializer {
                 } else {
                     project.author.clone()
                 };
+                project.last_snapshot_state.clear();
                 project.append_history_commit(&author, "Initial project import / baseline commit");
             }
             if project.last_modified_by.is_empty() {
@@ -662,7 +674,7 @@ impl ProjectSerializer {
             project.file_path = path_str;
             project.dirty = false;
             project.is_legacy_format = false;
-            project.last_snapshot_state = project.current_project_state();
+            project.rebuild_snapshot_baseline();
 
             if let Some(ref mut cb) = progress {
                 cb(90, "Project data unpacked successfully.");
@@ -727,11 +739,11 @@ impl ProjectSerializer {
                 .and_then(|v| v.as_str())
                 .unwrap_or("Untitled Work")
                 .to_string();
-            project.work_skin_css = root
-                .get("workSkinCss")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
+            project.work_skin_css = crate::project::migrate_legacy_default_work_skin_css(
+                root.get("workSkinCss")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+            );
             project.chapters.clear();
 
             if let Some(ch_arr) = root.get("chapters").and_then(|v| v.as_array()) {
@@ -783,6 +795,11 @@ impl ProjectSerializer {
             project.file_path = path_str;
             project.dirty = false;
             project.is_legacy_format = true;
+            project.history_log.clear();
+            project.snapshot_diffs.clear();
+            project.snapshot_stories.clear();
+            project.last_snapshot_state.clear();
+            project.append_history_commit("", "Initial project import / baseline commit");
 
             if let Some(ref mut cb) = progress {
                 cb(90, "Legacy project data loaded successfully.");
@@ -895,6 +912,9 @@ impl ProjectSerializer {
         if !project.last_modified_by.is_empty() {
             Self::write_text_el(&mut writer, "lastModifiedBy", &project.last_modified_by);
         }
+        if !project.ao3_work_url.trim().is_empty() {
+            Self::write_text_el(&mut writer, "ao3WorkUrl", project.ao3_work_url.trim());
+        }
         if let Some(dt) = project.last_modified_at {
             Self::write_text_el(&mut writer, "lastModifiedAt", &dt.to_rfc3339());
         }
@@ -914,7 +934,7 @@ impl ProjectSerializer {
             let _ = writer.write_event(Event::Text(BytesText::new(&ch.title)));
             let _ = writer.write_event(Event::End(BytesEnd::new("chapter")));
 
-            file_entries.insert(ch_file_name, ch.html_for_save().into_bytes());
+            file_entries.insert(ch_file_name, ch.try_html_for_save().map_err(|_| "Cannot save a missing chapter buffer.")?.into_bytes());
         }
         let _ = writer.write_event(Event::End(BytesEnd::new("chapters")));
 
@@ -971,6 +991,10 @@ impl ProjectSerializer {
                 format!("history/{}.diff", hash),
                 diff_text.as_bytes().to_vec(),
             );
+        }
+
+        for (hash, story) in &project.snapshot_stories {
+            file_entries.insert(format!("history/{hash}.story"), story.to_vec());
         }
 
         // 3. stylesheet/workskin.css

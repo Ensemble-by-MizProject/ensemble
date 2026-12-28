@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useI18n, type TranslationKey } from "../../i18n";
 
 export interface WorkSkinClassItem {
   name: string;
@@ -14,42 +15,34 @@ export interface WorkSkinClassPickerProps {
   onClose: (reason?: "escape" | "select" | "outside") => void;
 }
 
-const DEFAULT_WORKSKIN_PRESETS: WorkSkinClassItem[] = [
-  {
-    name: "notice-card",
-    description: "Bordered callout box for letters, signs, or system notices",
-    source: "preset",
-  },
-  {
-    name: "whisper",
-    description: "Muted italic inline treatment for quiet dialogue or asides",
-    source: "preset",
-  },
-  {
-    name: "letter-block",
-    description: "Indented correspondence block for handwritten notes",
-    source: "preset",
-  },
-  {
-    name: "redacted",
-    description: "Concealed text span for censored records or log entries",
-    source: "preset",
-  },
+const DEFAULT_WORKSKIN_PRESET_KEYS: {
+  name: string;
+  descriptionKey: TranslationKey;
+}[] = [
+  { name: "notice-card", descriptionKey: "editor.skinPicker.presetNoticeCard" },
+  { name: "whisper", descriptionKey: "editor.skinPicker.presetWhisper" },
+  { name: "letter-block", descriptionKey: "editor.skinPicker.presetLetterBlock" },
+  { name: "redacted", descriptionKey: "editor.skinPicker.presetRedacted" },
   {
     name: "chapter-epigraph",
-    description: "Centered opening quotation with balanced margins",
-    source: "preset",
+    descriptionKey: "editor.skinPicker.presetChapterEpigraph",
   },
-  {
-    name: "align-center",
-    description: "Center-aligned inline or block text segment",
-    source: "preset",
-  },
+  { name: "align-center", descriptionKey: "editor.skinPicker.presetAlignCenter" },
 ];
 
-function parseWorkSkinClasses(cssText: string): WorkSkinClassItem[] {
+function parseWorkSkinClasses(
+  cssText: string,
+  t: (key: TranslationKey) => string,
+): WorkSkinClassItem[] {
   const seen = new Map<string, WorkSkinClassItem>();
   const lines = cssText.split("\n");
+  const defaultPresets: WorkSkinClassItem[] = DEFAULT_WORKSKIN_PRESET_KEYS.map(
+    (preset) => ({
+      name: preset.name,
+      description: t(preset.descriptionKey),
+      source: "preset",
+    }),
+  );
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
@@ -58,14 +51,14 @@ function parseWorkSkinClasses(cssText: string): WorkSkinClassItem[] {
       const className = match[1];
       if (!className || seen.has(className)) continue;
 
-      let description = "Defined in project Work Skin CSS";
+      let description = t("editor.skinPicker.definedInCss");
       const prevLine = i > 0 ? lines[i - 1].trim() : "";
       const commentMatch = prevLine.match(/^\/\*\s*(.+?)\s*\*\/$/);
       if (commentMatch?.[1]) {
         description = commentMatch[1];
       }
 
-      const preset = DEFAULT_WORKSKIN_PRESETS.find((p) => p.name === className);
+      const preset = defaultPresets.find((p) => p.name === className);
       seen.set(className, {
         name: className,
         description: commentMatch?.[1] ?? preset?.description ?? description,
@@ -74,7 +67,7 @@ function parseWorkSkinClasses(cssText: string): WorkSkinClassItem[] {
     }
   }
 
-  for (const preset of DEFAULT_WORKSKIN_PRESETS) {
+  for (const preset of defaultPresets) {
     if (!seen.has(preset.name)) {
       seen.set(preset.name, preset);
     }
@@ -90,6 +83,7 @@ export function WorkSkinClassPicker({
   onAddCustomClass,
   onClose,
 }: WorkSkinClassPickerProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<"span" | "div">("span");
   const [filterQuery, setFilterQuery] = useState("");
   const [addingCustom, setAddingCustom] = useState(false);
@@ -101,8 +95,8 @@ export function WorkSkinClassPicker({
   const customInputRef = useRef<HTMLInputElement | null>(null);
 
   const allClasses = useMemo(
-    () => parseWorkSkinClasses(workSkinCss),
-    [workSkinCss],
+    () => parseWorkSkinClasses(workSkinCss, t),
+    [workSkinCss, t],
   );
 
   const filteredClasses = useMemo(() => {
@@ -166,13 +160,11 @@ export function WorkSkinClassPicker({
       .replace(/^\.+/, "")
       .replace(/\s+/g, "-");
     if (!sanitized) {
-      setCustomError("Enter a CSS class name such as letter-note.");
+      setCustomError(t("editor.skinPicker.errorEmpty"));
       return;
     }
     if (!/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(sanitized)) {
-      setCustomError(
-        "Use letters, numbers, hyphens, or underscores starting with a letter.",
-      );
+      setCustomError(t("editor.skinPicker.errorInvalid"));
       return;
     }
     setCustomError("");
@@ -188,13 +180,13 @@ export function WorkSkinClassPicker({
       ref={popoverRef}
       className="workskin-picker-popover"
       role="dialog"
-      aria-label="Work Skin CSS class picker"
+      aria-label={t("editor.skinPicker.ariaLabel")}
     >
       <div className="workskin-picker-header">
         <div
           className="workskin-mode-switch"
           role="radiogroup"
-          aria-label="HTML wrapper element"
+          aria-label={t("editor.skinPicker.wrapperAria")}
         >
           <button
             type="button"
@@ -203,7 +195,7 @@ export function WorkSkinClassPicker({
             className={`workskin-mode-btn${mode === "span" ? " is-active" : ""}`}
             onClick={() => setMode("span")}
           >
-            <code>&lt;span&gt;</code> Inline
+            <code>&lt;span&gt;</code> {t("editor.skinPicker.inline")}
           </button>
           <button
             type="button"
@@ -212,13 +204,13 @@ export function WorkSkinClassPicker({
             className={`workskin-mode-btn${mode === "div" ? " is-active" : ""}`}
             onClick={() => setMode("div")}
           >
-            <code>&lt;div&gt;</code> Block
+            <code>&lt;div&gt;</code> {t("editor.skinPicker.block")}
           </button>
         </div>
 
         <div className="workskin-search-field">
           <label htmlFor="workskin-filter-input" className="sr-only">
-            Filter CSS classes
+            {t("editor.skinPicker.filterLabel")}
           </label>
           <span className="material-symbols-rounded workskin-search-icon" aria-hidden="true">
             search
@@ -228,7 +220,7 @@ export function WorkSkinClassPicker({
             id="workskin-filter-input"
             type="text"
             className="workskin-search-input"
-            placeholder="Filter CSS classes..."
+            placeholder={t("editor.skinPicker.filterPlaceholder")}
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
           />
@@ -236,7 +228,7 @@ export function WorkSkinClassPicker({
             <button
               type="button"
               className="workskin-clear-search"
-              aria-label="Clear CSS class filter"
+              aria-label={t("editor.skinPicker.clearFilterAria")}
               onClick={() => {
                 setFilterQuery("");
                 searchInputRef.current?.focus();
@@ -250,11 +242,15 @@ export function WorkSkinClassPicker({
         </div>
       </div>
 
-      <div className="workskin-class-list" role="listbox" aria-label="Available Work Skin classes">
+      <div
+        className="workskin-class-list"
+        role="listbox"
+        aria-label={t("editor.skinPicker.listAria")}
+      >
         {filteredClasses.length === 0 ? (
           <div className="workskin-empty-state">
             <p className="workskin-empty-text">
-              No CSS classes match "{filterQuery}".
+              {t("editor.skinPicker.empty", { query: filterQuery })}
             </p>
             <button
               type="button"
@@ -264,7 +260,9 @@ export function WorkSkinClassPicker({
                 setCustomClassName(filterQuery.trim().replace(/\s+/g, "-"));
               }}
             >
-              Create .{filterQuery.trim().replace(/\s+/g, "-")}
+              {t("editor.skinPicker.createClass", {
+                name: filterQuery.trim().replace(/\s+/g, "-"),
+              })}
             </button>
           </div>
         ) : (
@@ -283,7 +281,9 @@ export function WorkSkinClassPicker({
               <div className="workskin-class-top">
                 <code className="workskin-class-name">.{item.name}</code>
                 <span className="workskin-class-source">
-                  {item.source === "workskin" ? "Work Skin" : "Default"}
+                  {item.source === "workskin"
+                    ? t("editor.skinPicker.sourceWorkSkin")
+                    : t("editor.skinPicker.sourceDefault")}
                 </span>
               </div>
               <span className="workskin-class-desc">{item.description}</span>
@@ -296,14 +296,14 @@ export function WorkSkinClassPicker({
         {addingCustom ? (
           <div className="workskin-custom-creator">
             <label htmlFor="custom-workskin-class" className="workskin-custom-label">
-              Custom CSS class name
+              {t("editor.skinPicker.customLabel")}
             </label>
             <input
               ref={customInputRef}
               id="custom-workskin-class"
               type="text"
               className={`workskin-custom-input${customError ? " is-error" : ""}`}
-              placeholder="e.g. dispatch-box"
+              placeholder={t("editor.skinPicker.customPlaceholder")}
               value={customClassName}
               onChange={(e) => {
                 setCustomClassName(e.target.value);
@@ -333,14 +333,14 @@ export function WorkSkinClassPicker({
                   setCustomError("");
                 }}
               >
-                Cancel
+                {t("editor.toolbar.cancel")}
               </button>
               <button
                 type="button"
                 className="editor-btn-tonal"
                 onClick={handleCreateCustom}
               >
-                Apply &lt;{mode}&gt;
+                {t("editor.skinPicker.applyMode", { mode })}
               </button>
             </div>
           </div>
@@ -353,7 +353,7 @@ export function WorkSkinClassPicker({
             <span className="material-symbols-rounded" aria-hidden="true">
               add
             </span>
-            <span>Add custom class</span>
+            <span>{t("editor.skinPicker.addCustom")}</span>
           </button>
         )}
       </div>

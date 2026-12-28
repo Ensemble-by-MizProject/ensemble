@@ -1,8 +1,6 @@
 use crate::whitelist::Ao3TagWhitelist;
 use ensemble_core::Ao3Project;
 use once_cell::sync::Lazy;
-use quick_xml::events::Event;
-use quick_xml::Reader;
 use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
 
@@ -220,6 +218,167 @@ pub struct CssLintReport {
     pub details_html: String,
 }
 
+struct OpenTagFrame {
+    name: String,
+    start_pos: usize,
+    length: usize,
+}
+
+fn validate_html_tag_balance(text: &str) -> Option<(usize, usize, String)> {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut stack: Vec<OpenTagFrame> = Vec::new();
+
+    while i < len {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+
+        // HTML comment: <!-- ... -->
+        if bytes[i..].starts_with(b"<!--") {
+            if let Some(rel_end) = text[i + 4..].find("-->") {
+                i = i + 4 + rel_end + 3;
+                continue;
+            }
+            return Some((i, 4, "Unclosed HTML comment <!--".to_string()));
+        }
+
+        // Declaration / processing instruction (e.g. <!DOCTYPE html>)
+        if i + 1 < len && (bytes[i + 1] == b'!' || bytes[i + 1] == b'?') {
+            if let Some(rel_end) = text[i + 2..].find('>') {
+                i = i + 2 + rel_end + 1;
+                continue;
+            }
+            return Some((i, 2, "Unclosed HTML declaration".to_string()));
+        }
+
+        // Closing tag: </name>
+        if i + 1 < len && bytes[i + 1] == b'/' {
+            let tag_start = i;
+            let name_start = i + 2;
+            let mut j = name_start;
+            while j < len
+                && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'-' || bytes[j] == b':')
+            {
+                j += 1;
+            }
+            if j == name_start {
+                i += 1;
+                continue;
+            }
+            let tag_name = text[name_start..j].to_ascii_lowercase();
+            let mut close_pos = j;
+            while close_pos < len && bytes[close_pos] != b'>' {
+                close_pos += 1;
+            }
+            if close_pos >= len {
+                return Some((
+                    tag_start,
+                    j - tag_start,
+                    format!("Unclosed closing tag </{}>", tag_name),
+                ));
+            }
+            let tag_len = close_pos + 1 - tag_start;
+            if Ao3TagWhitelist::is_void_tag(&tag_name) {
+                return Some((
+                    tag_start,
+                    tag_len,
+                    format!(
+                        "Void tag <{}> cannot have a closing tag </{}>",
+                        tag_name, tag_name
+                    ),
+                ));
+            }
+            match stack.pop() {
+                Some(top) if top.name == tag_name => {}
+                Some(top) => {
+                    return Some((
+                        tag_start,
+                        tag_len,
+                        format!(
+                            "Mismatched closing tag </{}>: expected </{}>",
+                            tag_name, top.name
+                        ),
+                    ));
+                }
+                None => {
+                    return Some((
+                        tag_start,
+                        tag_len,
+                        format!(
+                            "Unexpected closing tag </{}> with no matching opening tag",
+                            tag_name
+                        ),
+                    ));
+                }
+            }
+            i = close_pos + 1;
+            continue;
+        }
+
+        // Opening tag: <name ...> (skip bare '<' in prose such as "a < b")
+        if i + 1 < len && bytes[i + 1].is_ascii_alphabetic() {
+            let tag_start = i;
+            let name_start = i + 1;
+            let mut j = name_start;
+            while j < len
+                && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'-' || bytes[j] == b':')
+            {
+                j += 1;
+            }
+            let tag_name = text[name_start..j].to_ascii_lowercase();
+            let mut cursor = j;
+            let mut quote: Option<u8> = None;
+            while cursor < len {
+                let b = bytes[cursor];
+                if let Some(q) = quote {
+                    if b == q {
+                        quote = None;
+                    }
+                } else if b == b'"' || b == b'\'' {
+                    quote = Some(b);
+                } else if b == b'>' {
+                    break;
+                }
+                cursor += 1;
+            }
+            if cursor >= len {
+                return Some((
+                    tag_start,
+                    j - tag_start,
+                    format!("Unclosed opening tag <{}>", tag_name),
+                ));
+            }
+
+            let attr_slice = text[j..cursor].trim_end();
+            let is_self_closing =
+                attr_slice.ends_with('/') || Ao3TagWhitelist::is_void_tag(&tag_name);
+            let tag_len = cursor + 1 - tag_start;
+            if !is_self_closing {
+                stack.push(OpenTagFrame {
+                    name: tag_name,
+                    start_pos: tag_start,
+                    length: tag_len,
+                });
+            }
+            i = cursor + 1;
+            continue;
+        }
+
+        i += 1;
+    }
+
+    stack.pop().map(|unclosed| {
+        (
+            unclosed.start_pos,
+            unclosed.length,
+            format!("Unclosed tag <{}>", unclosed.name),
+        )
+    })
+}
+
 pub struct HtmlLinter;
 
 impl HtmlLinter {
@@ -279,42 +438,28 @@ impl HtmlLinter {
             ));
         }
 
-        // 3. Mismatched tags using XML stream check
-        let wrapped = format!("<root>{}</root>", text);
-        let mut reader = Reader::from_str(&wrapped);
-        reader.config_mut().check_end_names = true;
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf) {
-                Ok(Event::Eof) => break,
-                Err(e) => {
-                    let err_msg = e.to_string();
-                    let pos = (reader.buffer_position() as usize).saturating_sub(6);
-                    let line_err = text[..pos.min(text.len())]
-                        .bytes()
-                        .filter(|&b| b == b'\n')
-                        .count()
-                        + 1;
-                    error_count += 1;
-                    detail_lines.push(format!(
-                        "• <b>HTML Syntax Error near line {}:</b> {}",
-                        line_err,
-                        err_msg
-                            .replace('&', "&amp;")
-                            .replace('<', "&lt;")
-                            .replace('>', "&gt;")
-                    ));
-                    issues.push(CodeDiagnosticIssue {
-                        start_pos: pos.min(text.len().saturating_sub(1)),
-                        length: 1,
-                        is_error: true,
-                        message: format!("HTML Syntax Error: {}", err_msg),
-                    });
-                    break;
-                }
-                _ => {}
-            }
-            buf.clear();
+        // 3. Mismatched / unclosed tags using HTML5 void-tag-aware stack validation
+        if let Some((err_pos, err_len, err_msg)) = validate_html_tag_balance(text) {
+            let line_err = text[..err_pos.min(text.len())]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count()
+                + 1;
+            error_count += 1;
+            detail_lines.push(format!(
+                "• <b>HTML Syntax Error near line {}:</b> {}",
+                line_err,
+                err_msg
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+            ));
+            issues.push(CodeDiagnosticIssue {
+                start_pos: err_pos.min(text.len().saturating_sub(1)),
+                length: err_len.max(1),
+                is_error: true,
+                message: format!("HTML Syntax Error: {}", err_msg),
+            });
         }
 
         let total_issues = error_count + warning_count;

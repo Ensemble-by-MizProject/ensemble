@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useI18n, type TranslationKey } from "../i18n";
 import { api } from "../lib/tauri";
 import type { LocalAiReadinessReportDto, LocalAiReadinessTier } from "../types/ipc";
 import { Button } from "./ui/Button";
@@ -15,12 +16,20 @@ function formatGiB(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
-function graphicsMemoryLabel({ hardware }: LocalAiReadinessReportDto): string {
-  if (hardware.unifiedMemory) return "Shares system RAM";
+function graphicsMemoryLabel(
+  { hardware }: LocalAiReadinessReportDto,
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string,
+): string {
+  if (hardware.unifiedMemory) return t("localAi.readiness.sharesRam");
   if (hardware.vramBytes && hardware.vramBytes > 0) {
-    return `${formatGiB(hardware.vramBytes)} VRAM${hardware.vramEstimated ? " (est.)" : ""}`;
+    const size = formatGiB(hardware.vramBytes);
+    return hardware.vramEstimated
+      ? t("localAi.readiness.vramEst", { size })
+      : t("localAi.readiness.vramExact", { size });
   }
-  return hardware.gpuName ? "VRAM unknown" : "GPU not detected";
+  return hardware.gpuName
+    ? t("localAi.readiness.vramUnknown")
+    : t("localAi.readiness.gpuNotDetected");
 }
 
 function tierToneClass(tier: LocalAiReadinessTier): string {
@@ -43,6 +52,7 @@ export function LocalAiReadinessCard({
   active,
   onReportChange,
 }: LocalAiReadinessCardProps) {
+  const { t } = useI18n();
   const [report, setReport] = useState<LocalAiReadinessReportDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -57,13 +67,15 @@ export function LocalAiReadinessCard({
       onReportChange?.(next);
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : String(err || "Could not inspect system hardware.");
+        err instanceof Error
+          ? err.message
+          : String(err || t("localAi.readiness.errorFallback"));
       setError(msg);
       onReportChange?.(null);
     } finally {
       setLoading(false);
     }
-  }, [onReportChange]);
+  }, [onReportChange, t]);
 
   useEffect(() => {
     if (!active || loadedOnceRef.current) return;
@@ -74,11 +86,11 @@ export function LocalAiReadinessCard({
   const toneClass = report ? tierToneClass(report.tier) : "";
 
   return (
-    <section className="ai-readiness" aria-label="Local AI hardware readiness estimator">
+    <section className="ai-readiness" aria-label={t("localAi.readiness.aria")}>
       <div className="ai-readiness__header">
         <div className="ai-readiness__title-group">
           <Icon name="memory" size={18} className="ai-readiness__icon" />
-          <h3 className="ai-readiness__title">Local AI Hardware Readiness</h3>
+          <h3 className="ai-readiness__title">{t("localAi.readiness.title")}</h3>
         </div>
         <Button
           type="button"
@@ -88,7 +100,7 @@ export function LocalAiReadinessCard({
           disabled={loading}
           onClick={() => void checkHardware()}
         >
-          {loading ? "Checking..." : "Re-check"}
+          {loading ? t("localAi.readiness.checking") : t("localAi.readiness.recheck")}
         </Button>
       </div>
 
@@ -97,14 +109,14 @@ export function LocalAiReadinessCard({
           <M3LoadingIndicator
             size="compact"
             layout="row"
-            label="Checking CPU, RAM, and GPU capability..."
+            label={t("localAi.readiness.loadingLabel")}
           />
         </div>
       ) : error ? (
         <div className="ai-readiness__alert" role="alert">
           <div className="ai-readiness__alert-head">
             <Icon name="error" size={16} />
-            <span>Hardware check failed</span>
+            <span>{t("localAi.readiness.failedTitle")}</span>
           </div>
           <p className="ai-readiness__alert-desc">{error}</p>
           <Button
@@ -114,7 +126,7 @@ export function LocalAiReadinessCard({
             icon="refresh"
             onClick={() => void checkHardware()}
           >
-            Retry
+            {t("localAi.readiness.retry")}
           </Button>
         </div>
       ) : report ? (
@@ -126,13 +138,16 @@ export function LocalAiReadinessCard({
             </div>
             <span className={`ai-readiness__tier-pill ${toneClass}`}>{report.tierLabel}</span>
             <span className="ai-readiness__breakdown">
-              RAM {report.breakdown.ramPoints}/35 · GPU{" "}
-              {report.hardware.unifiedMemory && report.breakdown.gpuPoints === 0
-                ? "shares RAM"
-                : `${report.breakdown.gpuPoints}/45`} · CPU{" "}
-              {report.breakdown.cpuPoints}/20
+              {t("localAi.readiness.breakdownPrefix", {
+                ram: report.breakdown.ramPoints,
+                gpu:
+                  report.hardware.unifiedMemory && report.breakdown.gpuPoints === 0
+                    ? t("localAi.readiness.sharesRamShort")
+                    : `${report.breakdown.gpuPoints}/45`,
+                cpu: report.breakdown.cpuPoints,
+              })}
               {report.breakdown.freeRamPenalty > 0
-                ? ` · Free RAM -${report.breakdown.freeRamPenalty}`
+                ? ` · ${t("localAi.readiness.breakdownPenalty", { penalty: report.breakdown.freeRamPenalty })}`
                 : ""}
             </span>
           </div>
@@ -140,7 +155,7 @@ export function LocalAiReadinessCard({
           <div
             className="ai-readiness__meter"
             role="meter"
-            aria-label="Local AI hardware readiness score"
+            aria-label={t("localAi.readiness.meterAria")}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={report.score}
@@ -155,45 +170,48 @@ export function LocalAiReadinessCard({
 
           <div className="ai-readiness__hw-grid">
             <div className="ai-readiness__hw-tile">
-              <span className="ai-readiness__hw-label">Memory (RAM)</span>
+              <span className="ai-readiness__hw-label">{t("localAi.readiness.ramLabel")}</span>
               <span className="ai-readiness__hw-value">
                 {report.hardware.totalRamBytes > 0
-                  ? `${formatGiB(report.hardware.totalRamBytes)} total`
-                  : "Unavailable"}
+                  ? t("localAi.readiness.ramTotal", { size: formatGiB(report.hardware.totalRamBytes) })
+                  : t("localAi.readiness.unavailable")}
               </span>
               {report.hardware.availableRamBytes > 0 && (
                 <span className="ai-readiness__hw-sub">
-                  {formatGiB(report.hardware.availableRamBytes)} free now
+                  {t("localAi.readiness.ramFree", { size: formatGiB(report.hardware.availableRamBytes) })}
                 </span>
               )}
             </div>
 
             <div className="ai-readiness__hw-tile">
-              <span className="ai-readiness__hw-label">Processor</span>
+              <span className="ai-readiness__hw-label">{t("localAi.readiness.cpuLabel")}</span>
               <span className="ai-readiness__hw-value">{report.hardware.cpuBrand}</span>
               <span className="ai-readiness__hw-sub">
                 {report.hardware.logicalThreads > 0
-                  ? `${report.hardware.logicalThreads} threads · ${report.hardware.simdSupport}`
+                  ? t("localAi.readiness.cpuThreads", {
+                      threads: report.hardware.logicalThreads,
+                      simd: report.hardware.simdSupport,
+                    })
                   : report.hardware.simdSupport}
               </span>
             </div>
 
             <div className="ai-readiness__hw-tile">
-              <span className="ai-readiness__hw-label">Graphics (GPU)</span>
+              <span className="ai-readiness__hw-label">{t("localAi.readiness.gpuLabel")}</span>
               <span className="ai-readiness__hw-value">
                 {report.hardware.gpuName || report.hardware.gpuVendor}
               </span>
-              <span className="ai-readiness__hw-sub">{graphicsMemoryLabel(report)}</span>
+              <span className="ai-readiness__hw-sub">{graphicsMemoryLabel(report, t)}</span>
             </div>
           </div>
 
           <div className="ai-readiness__guidance">
             <div className="ai-readiness__guidance-row">
-              <span className="ai-readiness__hw-label">Recommended Models</span>
+              <span className="ai-readiness__hw-label">{t("localAi.readiness.recommendedLabel")}</span>
               <span className="ai-readiness__guidance-text">{report.recommendedModels}</span>
             </div>
             <div className="ai-readiness__guidance-row">
-              <span className="ai-readiness__hw-label">Expected Speed</span>
+              <span className="ai-readiness__hw-label">{t("localAi.readiness.expectedSpeedLabel")}</span>
               <span className="ai-readiness__guidance-text">{report.expectedSpeed}</span>
             </div>
           </div>
@@ -208,7 +226,7 @@ export function LocalAiReadinessCard({
 
           <div className="ai-readiness__footer">
             <span className="ai-readiness__footer-note">
-              Estimate based on detected RAM, CPU, and VRAM. Actual speed depends on quantization, context length, and GPU drivers.
+              {t("localAi.readiness.footerNote")}
             </span>
             <Button
               type="button"
@@ -217,13 +235,13 @@ export function LocalAiReadinessCard({
               icon="open_in_new"
               onClick={() => void api.openExternalReferenceUrl("https://canirun.ai/")}
             >
-              Check on canirun.ai
+              {t("localAi.readiness.checkCanIRun")}
             </Button>
           </div>
         </>
       ) : (
         <p className="ai-readiness__summary">
-          Open this panel to estimate whether your hardware can run local GGUF models comfortably.
+          {t("localAi.readiness.idlePrompt")}
         </p>
       )}
     </section>

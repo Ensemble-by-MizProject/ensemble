@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { useI18n, type TranslationKey } from "../../i18n";
 import type { ThemePreference } from "../../types/ipc";
 import { Icon } from "../ui/Icon";
 
@@ -13,8 +14,8 @@ export interface ThemeSwitcherPopoverProps {
 
 interface ThemeOptionMeta {
   id: ThemePreference;
-  label: string;
-  hint: string;
+  labelKey: TranslationKey;
+  hintKey: TranslationKey;
   swatchSurface: string;
   swatchAccent: string;
 }
@@ -22,36 +23,36 @@ interface ThemeOptionMeta {
 const THEME_OPTIONS: ThemeOptionMeta[] = [
   {
     id: "system",
-    label: "Follow System",
-    hint: "Match OS dark or light mode",
+    labelKey: "themeSwitcher.systemLabel",
+    hintKey: "themeSwitcher.systemHint",
     swatchSurface: "#272325",
     swatchAccent: "#f07a7a",
   },
   {
     id: "paper-light",
-    label: "Paper Light",
-    hint: "Warm editorial paper",
+    labelKey: "themeSwitcher.paperLightLabel",
+    hintKey: "themeSwitcher.paperLightHint",
     swatchSurface: "#faf7f4",
     swatchAccent: "#990000",
   },
   {
     id: "reversi",
-    label: "AO3 Reversi",
-    hint: "High-contrast dark studio",
+    labelKey: "themeSwitcher.reversiLabel",
+    hintKey: "themeSwitcher.reversiHint",
     swatchSurface: "#141213",
     swatchAccent: "#990000",
   },
   {
     id: "darker",
-    label: "OLED Darker",
-    hint: "True black background",
+    labelKey: "themeSwitcher.darkerLabel",
+    hintKey: "themeSwitcher.darkerHint",
     swatchSurface: "#000000",
     swatchAccent: "#990000",
   },
   {
     id: "material-you",
-    label: "Material You",
-    hint: "Adaptive wallpaper palette",
+    labelKey: "themeSwitcher.materialYouLabel",
+    hintKey: "themeSwitcher.materialYouHint",
     swatchSurface: "#1e1b1c",
     swatchAccent: "#f07a7a",
   },
@@ -65,6 +66,7 @@ export function ThemeSwitcherPopover({
   onSelectPreference,
   materialYouAccentHex,
 }: ThemeSwitcherPopoverProps) {
+  const { t } = useI18n();
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -134,11 +136,11 @@ export function ThemeSwitcherPopover({
     <div
       ref={popoverRef}
       role="dialog"
-      aria-label="Theme and surface mode"
+      aria-label={t("themeSwitcher.dialogAria")}
       className="theme-switcher-popover"
     >
-      <div className="theme-switcher-popover__header">Appearance Theme</div>
-      <div className="theme-switcher-popover__group" role="radiogroup" aria-label="Appearance theme">
+      <div className="theme-switcher-popover__header">{t("themeSwitcher.header")}</div>
+      <div className="theme-switcher-popover__group" role="radiogroup" aria-label={t("themeSwitcher.groupAria")}>
         {THEME_OPTIONS.map((opt) => {
           const isSelected = opt.id === activePreference;
           const accentColor =
@@ -170,8 +172,8 @@ export function ThemeSwitcherPopover({
                 />
               </span>
               <span className="theme-switcher-option__text">
-                <span className="theme-switcher-option__label">{opt.label}</span>
-                <span className="theme-switcher-option__hint">{opt.hint}</span>
+                <span className="theme-switcher-option__label">{t(opt.labelKey)}</span>
+                <span className="theme-switcher-option__hint">{t(opt.hintKey)}</span>
               </span>
               {isSelected && (
                 <Icon

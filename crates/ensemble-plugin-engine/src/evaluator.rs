@@ -705,8 +705,98 @@ impl ScriptEvaluator {
                     )),
                     "strip" => Ok(ScriptValue::from_native(
                         "str.strip",
-                        Arc::new(move |_args, _guard| {
-                            Ok(ScriptValue::from_string(s_val.trim().to_string()))
+                        Arc::new(move |args, _guard| {
+                            let out = if args.is_empty() {
+                                s_val.trim().to_string()
+                            } else {
+                                let chars: Vec<char> = args[0].as_string().chars().collect();
+                                s_val.trim_matches(|c| chars.contains(&c)).to_string()
+                            };
+                            Ok(ScriptValue::from_string(out))
+                        }),
+                    )),
+                    "lstrip" => Ok(ScriptValue::from_native(
+                        "str.lstrip",
+                        Arc::new(move |args, _guard| {
+                            let out = if args.is_empty() {
+                                s_val.trim_start().to_string()
+                            } else {
+                                let chars: Vec<char> = args[0].as_string().chars().collect();
+                                s_val.trim_start_matches(|c| chars.contains(&c)).to_string()
+                            };
+                            Ok(ScriptValue::from_string(out))
+                        }),
+                    )),
+                    "rstrip" => Ok(ScriptValue::from_native(
+                        "str.rstrip",
+                        Arc::new(move |args, _guard| {
+                            let out = if args.is_empty() {
+                                s_val.trim_end().to_string()
+                            } else {
+                                let chars: Vec<char> = args[0].as_string().chars().collect();
+                                s_val.trim_end_matches(|c| chars.contains(&c)).to_string()
+                            };
+                            Ok(ScriptValue::from_string(out))
+                        }),
+                    )),
+                    "join" => Ok(ScriptValue::from_native(
+                        "str.join",
+                        Arc::new(move |args, guard| {
+                            if args.len() != 1 {
+                                return Err(ScriptTrap::new(
+                                    "TypeError: str.join(list) takes exactly 1 argument",
+                                    line,
+                                ));
+                            }
+                            let ScriptValue::List(items) = &args[0] else {
+                                return Err(ScriptTrap::new(
+                                    "TypeError: str.join() expects a list argument",
+                                    line,
+                                ));
+                            };
+                            let joined = items
+                                .lock()
+                                .iter()
+                                .map(|item| item.as_string())
+                                .collect::<Vec<_>>()
+                                .join(&s_val);
+                            guard.alloc_bytes(joined.len(), line)?;
+                            Ok(ScriptValue::from_string(joined))
+                        }),
+                    )),
+                    "find" => Ok(ScriptValue::from_native(
+                        "str.find",
+                        Arc::new(move |args, _guard| {
+                            if args.is_empty() {
+                                return Err(ScriptTrap::new(
+                                    "TypeError: str.find(sub) requires 1 argument",
+                                    line,
+                                ));
+                            }
+                            let needle = args[0].as_string();
+                            let pos = s_val
+                                .find(&needle)
+                                .map(|byte_idx| s_val[..byte_idx].chars().count() as f64)
+                                .unwrap_or(-1.0);
+                            Ok(ScriptValue::from_number(pos))
+                        }),
+                    )),
+                    "count" => Ok(ScriptValue::from_native(
+                        "str.count",
+                        Arc::new(move |args, _guard| {
+                            if args.is_empty() {
+                                return Err(ScriptTrap::new(
+                                    "TypeError: str.count(sub) requires 1 argument",
+                                    line,
+                                ));
+                            }
+                            let needle = args[0].as_string();
+                            let cnt = if needle.is_empty() {
+                                s_val.chars().count() + 1
+                            } else {
+                                s_val.matches(&needle).count()
+                            };
+                            Ok(ScriptValue::from_number(cnt as f64))
                         }),
                     )),
                     "split" => Ok(ScriptValue::from_native(
@@ -796,6 +886,36 @@ impl ScriptEvaluator {
                             Ok(ScriptValue::None)
                         }),
                     )),
+                    "pop" => Ok(ScriptValue::from_native(
+                        "list.pop",
+                        Arc::new(move |args, _guard| {
+                            let mut list = list_clone.lock();
+                            if list.is_empty() {
+                                return Err(ScriptTrap::new(
+                                    "IndexError: pop from empty list",
+                                    line,
+                                ));
+                            }
+                            let idx = if args.is_empty() {
+                                list.len() - 1
+                            } else {
+                                let raw = args[0].as_number() as isize;
+                                let resolved = if raw < 0 {
+                                    list.len() as isize + raw
+                                } else {
+                                    raw
+                                };
+                                if resolved < 0 || resolved as usize >= list.len() {
+                                    return Err(ScriptTrap::new(
+                                        "IndexError: pop index out of range",
+                                        line,
+                                    ));
+                                }
+                                resolved as usize
+                            };
+                            Ok(list.remove(idx))
+                        }),
+                    )),
                     _ => Err(ScriptTrap::new(
                         format!(
                             "AttributeError: 'list' object has no attribute '{}'",
@@ -810,13 +930,43 @@ impl ScriptEvaluator {
                 match member {
                     "keys" => Ok(ScriptValue::from_native(
                         "dict.keys",
-                        Arc::new(move |_args, _guard| {
+                        Arc::new(move |_args, guard| {
                             let keys: Vec<ScriptValue> = dict_clone
                                 .lock()
                                 .keys()
                                 .map(|k| ScriptValue::from_string(k.clone()))
                                 .collect();
-                            Ok(ScriptValue::from_list(keys))
+                            let out = ScriptValue::from_list(keys);
+                            guard.alloc_bytes(out.estimated_bytes(), line)?;
+                            Ok(out)
+                        }),
+                    )),
+                    "values" => Ok(ScriptValue::from_native(
+                        "dict.values",
+                        Arc::new(move |_args, guard| {
+                            let vals: Vec<ScriptValue> =
+                                dict_clone.lock().values().cloned().collect();
+                            let out = ScriptValue::from_list(vals);
+                            guard.alloc_bytes(out.estimated_bytes(), line)?;
+                            Ok(out)
+                        }),
+                    )),
+                    "items" => Ok(ScriptValue::from_native(
+                        "dict.items",
+                        Arc::new(move |_args, guard| {
+                            let pairs: Vec<ScriptValue> = dict_clone
+                                .lock()
+                                .iter()
+                                .map(|(k, v)| {
+                                    ScriptValue::from_list(vec![
+                                        ScriptValue::from_string(k.clone()),
+                                        v.clone(),
+                                    ])
+                                })
+                                .collect();
+                            let out = ScriptValue::from_list(pairs);
+                            guard.alloc_bytes(out.estimated_bytes(), line)?;
+                            Ok(out)
                         }),
                     )),
                     "get" => Ok(ScriptValue::from_native(

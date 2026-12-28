@@ -6,6 +6,7 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
+import { useI18n } from "../../i18n";
 import { Icon } from "./Icon";
 
 export interface ContextMenuFormatAction {
@@ -68,9 +69,10 @@ export function ContextMenu({
   onClose,
   quickActions,
   items,
-  ariaLabel = "Context menu",
+  ariaLabel,
   restoreFocusTo,
 }: ContextMenuProps) {
+  const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: x, top: y });
   const [expandedSubmenu, setExpandedSubmenu] = useState<string | null>(null);
@@ -186,13 +188,13 @@ export function ContextMenu({
     <div
       ref={menuRef}
       role="menu"
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? t("ui.contextMenuAria")}
       className="m3-context-menu"
       style={menuStyle}
       onContextMenu={(e) => e.preventDefault()}
     >
       {quickActions && quickActions.length > 0 && (
-        <div className="m3-context-menu__strip" role="group" aria-label="Quick text formatting">
+        <div className="m3-context-menu__strip" role="group" aria-label={t("ui.quickFormattingAria")}>
           {quickActions.map((act) => (
             <button
               key={act.id}

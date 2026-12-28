@@ -82,12 +82,37 @@ pub struct SyncedSkillsStateDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct RevocationOutcome {
+    pub confirmed: bool,
+    pub status_code: Option<u16>,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectedDeviceSessionDto {
+    pub family_id: String,
+    pub device_label: String,
+    pub scope: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+    #[serde(default)]
+    pub is_current: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct StoredAccountSession {
     pub access_token: String,
     pub refresh_token: String,
     pub access_expires_at: i64,
     pub scope: String,
     pub portal_url: String,
+    #[serde(default)]
+    pub family_id: Option<String>,
+    #[serde(default)]
+    pub device_label: Option<String>,
     pub user: MizProjectUserDto,
     #[serde(default)]
     pub skill_sync_mode: SkillSyncMode,

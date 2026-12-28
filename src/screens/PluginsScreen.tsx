@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import { useI18n } from "../i18n";
 import { api, openPluginFileDialog } from "../lib/tauri";
 import {
   type PluginPermissionsDto,
@@ -49,6 +50,7 @@ const DEFAULT_REPO_URL = "https://mizproject.bluepearl394.workers.dev/repository
 export interface PluginsScreenProps {
   onBack?: () => void;
   showHeaderBack?: boolean;
+  initialSearch?: string;
   initialTab?: PluginsScreenTab;
   pinnedPluginIds?: string[];
   onTogglePinPlugin?: (pluginId: string) => void;
@@ -90,26 +92,30 @@ function formatMemoryBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function validateHttpsRepoUrl(raw: string): string | null {
+function validateHttpsRepoUrl(
+  raw: string,
+  t: ReturnType<typeof useI18n>["t"],
+): string | null {
   const trimmed = raw.trim();
-  if (!trimmed) return "Repository URL cannot be empty.";
+  if (!trimmed) return t("plugins.err.repoEmpty");
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:") {
-      return "Repository URL must use https:// for sandbox integrity.";
+      return t("plugins.err.repoHttps");
     }
     if (!parsed.hostname) {
-      return "Enter a valid HTTPS host name.";
+      return t("plugins.err.repoHost");
     }
     return null;
   } catch {
-    return "Enter a valid URL starting with https://.";
+    return t("plugins.err.repoInvalid");
   }
 }
 
 export function PluginsScreen({
   onBack,
   showHeaderBack = true,
+  initialSearch = "",
   initialTab = "installed",
   pinnedPluginIds = [],
   onTogglePinPlugin,
@@ -119,14 +125,32 @@ export function PluginsScreen({
   onNotify,
   onOpenPluginWindow,
 }: PluginsScreenProps) {
+  const { t } = useI18n();
   const searchInputId = useId();
+  const categoryLabel = useCallback(
+    (category: CategoryFilter) => {
+      switch (category) {
+        case "All Samples":
+          return t("plugins.category.all");
+        case "Formatting":
+          return t("plugins.category.formatting");
+        case "AO3 Export":
+          return t("plugins.category.ao3Export");
+        case "Lore & Notes":
+          return t("plugins.category.loreNotes");
+        case "Work Skins":
+          return t("plugins.category.workSkins");
+      }
+    },
+    [t],
+  );
   const repoInputId = useId();
   const tablistId = useId();
   const repoInputRef = useRef<HTMLInputElement>(null);
 
   const [activeTab, setActiveTab] = useState<PluginsScreenTab>(initialTab);
   const [selectedPermissionPluginId, setSelectedPermissionPluginId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("All Samples");
 
   const [plugins, setPlugins] = useState<PluginInfoDto[]>([]);
@@ -189,13 +213,13 @@ export function PluginsScreen({
         onPluginsChanged?.(installedList);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        setLoadError(message || "Failed to load plugin catalog and sandbox state.");
+        setLoadError(message || t("plugins.loadErrorFallback"));
       } finally {
         setLoading(false);
         setSyncing(false);
       }
     },
-    [onPluginsChanged],
+    [onPluginsChanged, t],
   );
 
   useEffect(() => {
@@ -338,11 +362,11 @@ export function PluginsScreen({
       setReviewData(inspection);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setReviewError(message || "Could not inspect this plugin script.");
+      setReviewError(message || t("plugins.err.inspect"));
     } finally {
       setReviewLoading(false);
     }
-  }, []);
+  }, [t]);
 
   const closeSecurityReview = useCallback(() => {
     if (reviewSubmitting) return;
@@ -360,7 +384,7 @@ export function PluginsScreen({
       await openSecurityReview({ mode: "install", sourceKind: "local", path: filePath });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Could not open plugin file: ${message}`, "danger");
+      notify(t("plugins.err.openFile", { message }), "danger");
     }
   };
 
@@ -372,7 +396,7 @@ export function PluginsScreen({
 
     setInstallingMap((prev) => ({
       ...prev,
-      [pluginId]: { percent: 12, stage: "Preparing sandbox package..." },
+      [pluginId]: { percent: 12, stage: t("plugins.toast.preparing") },
     }));
 
     try {
@@ -384,7 +408,7 @@ export function PluginsScreen({
               ...prev,
               [event.data.pluginId]: {
                 percent: 18,
-                stage: `Loading ${event.data.name}...`,
+                stage: t("plugins.toast.loadingPkg", { name: event.data.name }),
               },
             }));
           } else if (event.event === "progress") {
@@ -411,10 +435,13 @@ export function PluginsScreen({
       const refreshedCatalog = await api.listSamplePluginCatalog();
       setCatalog(refreshedCatalog);
       const installedItem = refreshedCatalog.find((c) => c.id === pluginId);
-      notify(`Installed ${installedItem?.name ?? pluginId} into AST sandbox`, "success");
+      notify(
+        t("plugins.toast.installedSample", { name: installedItem?.name ?? pluginId }),
+        "success",
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Install failed: ${message}`, "danger");
+      notify(t("plugins.err.installFailed", { message }), "danger");
     } finally {
       setInstallingMap((prev) => {
         const next = { ...prev };
@@ -434,7 +461,10 @@ export function PluginsScreen({
         onPluginsChanged?.(updated);
         const refreshedCatalog = await api.listSamplePluginCatalog();
         setCatalog(refreshedCatalog);
-        notify(`Installed ${reviewData?.name ?? reviewRequest.path}`, "success");
+        notify(
+          t("plugins.toast.installedLocal", { name: reviewData?.name ?? reviewRequest.path }),
+          "success",
+        );
       } else if (reviewRequest.mode === "install" && reviewRequest.sourceKind === "sample") {
         await executeSampleInstall(reviewRequest.pluginId, permissions);
       } else if (reviewRequest.mode === "edit") {
@@ -442,7 +472,7 @@ export function PluginsScreen({
         setPlugins(updated);
         onPluginsChanged?.(updated);
         notify(
-          `Updated sandbox permissions for ${reviewData?.name ?? reviewRequest.pluginId}.`,
+          t("plugins.toast.updatedPerms", { name: reviewData?.name ?? reviewRequest.pluginId }),
           "success",
         );
       }
@@ -466,12 +496,15 @@ export function PluginsScreen({
       onPluginsChanged?.(updated);
       const target = updated.find((p) => p.id === pluginId);
       notify(
-        `${target?.name ?? pluginId} ${enabled ? "enabled" : "disabled"}.`,
+        t("plugins.toast.toggled", {
+          name: target?.name ?? pluginId,
+          state: enabled ? t("plugins.toast.enabledState") : t("plugins.toast.disabledState"),
+        }),
         "info",
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Failed to toggle plugin: ${message}`, "danger");
+      notify(t("plugins.err.toggleFailed", { message }), "danger");
     } finally {
       setBusyPluginId(null);
     }
@@ -488,10 +521,10 @@ export function PluginsScreen({
       if (localWindow?.pluginId === pluginId) {
         setLocalWindow(null);
       }
-      notify(`Uninstalled ${pluginName}.`, "info");
+      notify(t("plugins.toast.uninstalled", { name: pluginName }), "info");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Uninstall failed: ${message}`, "danger");
+      notify(t("plugins.err.uninstallFailed", { message }), "danger");
     } finally {
       setBusyPluginId(null);
     }
@@ -518,14 +551,23 @@ export function PluginsScreen({
       onPluginsChanged?.(updated);
       const label =
         key === "allowEditorOverlays"
-          ? "Rich Text Overlays"
+          ? t("plugins.installed.capOverlays")
           : key === "allowLinterDiagnostics"
-            ? "Linter Diagnostics"
-            : "In-App Browser (HTTPS, No-Redirect)";
-      notify(`${label} ${checked ? "enabled" : "disabled"} for ${plugin.name}.`, "success");
+            ? t("plugins.installed.capDiagnostics")
+            : key === "allowExternalFiles"
+              ? t("plugins.installed.capExternalFiles")
+              : t("plugins.installed.capBrowser");
+      notify(
+        t("plugins.toast.permToggled", {
+          label,
+          state: checked ? t("plugins.toast.enabledState") : t("plugins.toast.disabledState"),
+          name: plugin.name,
+        }),
+        "success",
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Failed to update permission: ${message}`, "danger");
+      notify(t("plugins.err.updatePermFailed", { message }), "danger");
     } finally {
       setBusyPluginId(null);
     }
@@ -539,14 +581,21 @@ export function PluginsScreen({
       if (result.quarantines.length > 0) {
         const first = result.quarantines[0];
         notify(
-          `${first.pluginName} was quarantined: ${first.reason} (${first.targetUrl})`,
+          t("plugins.toast.quarantined", {
+            name: first.pluginName,
+            reason: first.reason,
+            url: first.targetUrl,
+          }),
           "danger",
         );
         void loadData(true);
       } else if (result.errors.length > 0) {
         notify(result.errors.join(" "), "danger");
       } else if (result.browserSessionOpened) {
-        notify(`Opened plugin browser session (${result.browserSessionOpened})`, "info");
+        notify(
+          t("plugins.toast.browserOpened", { target: result.browserSessionOpened }),
+          "info",
+        );
       } else if (result.toastMessage) {
         notify(result.toastMessage, "success");
       } else if (result.statusMessage) {
@@ -561,7 +610,7 @@ export function PluginsScreen({
         }
       }
     },
-    [loadData, notify, onOpenPluginWindow, onWorkspaceUpdated],
+    [loadData, notify, onOpenPluginWindow, onWorkspaceUpdated, t],
   );
 
   const handleRunAction = async (plugin: PluginInfoDto, funcName: string) => {
@@ -571,7 +620,7 @@ export function PluginsScreen({
       handleExecutionResult(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Plugin execution error: ${message}`, "danger");
+      notify(t("plugins.err.execError", { message }), "danger");
     } finally {
       setBusyPluginId(null);
     }
@@ -596,7 +645,7 @@ export function PluginsScreen({
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      notify(`Unable to open plugin UI: ${message}`, "warning");
+      notify(t("plugins.err.openUi", { message }), "warning");
     } finally {
       setBusyPluginId(null);
     }
@@ -614,7 +663,7 @@ export function PluginsScreen({
     setRepoError(null);
     setRepoSavedMsg(null);
 
-    const validationError = validateHttpsRepoUrl(repoInput);
+    const validationError = validateHttpsRepoUrl(repoInput, t);
     if (validationError) {
       setRepoError(validationError);
       return;
@@ -625,8 +674,8 @@ export function PluginsScreen({
       const saved = await api.setMarketplaceRepoUrl(repoInput.trim());
       setRepoUrl(saved);
       setRepoInput(saved);
-      setRepoSavedMsg("Marketplace repository URL saved.");
-      notify(`Updated marketplace repository URL to ${saved}`, "success");
+      setRepoSavedMsg(t("plugins.toast.repoSaved"));
+      notify(t("plugins.toast.repoUpdated", { url: saved }), "success");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setRepoError(message);
@@ -643,8 +692,8 @@ export function PluginsScreen({
       const saved = await api.setMarketplaceRepoUrl(DEFAULT_REPO_URL);
       setRepoUrl(saved);
       setRepoInput(saved);
-      setRepoSavedMsg("Restored default Ensemble repository URL.");
-      notify("Restored default marketplace repository URL.", "info");
+      setRepoSavedMsg(t("plugins.toast.repoResetMsg"));
+      notify(t("plugins.toast.repoResetToast"), "info");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setRepoError(message);
@@ -654,10 +703,10 @@ export function PluginsScreen({
   };
 
   const tabs: { id: PluginsScreenTab; label: string; icon: string }[] = [
-    { id: "installed", label: `Installed (${plugins.length})`, icon: "extension" },
-    { id: "samples", label: `Samples (${catalog.length})`, icon: "science" },
-    { id: "permissions", label: `Permissions (${plugins.length})`, icon: "tune" },
-    { id: "security", label: "Sandbox & Security", icon: "shield" },
+    { id: "installed", label: t("plugins.tab.installed", { count: plugins.length }), icon: "extension" },
+    { id: "samples", label: t("plugins.tab.samples", { count: catalog.length }), icon: "science" },
+    { id: "permissions", label: t("plugins.tab.permissions", { count: plugins.length }), icon: "tune" },
+    { id: "security", label: t("plugins.tab.security"), icon: "shield" },
   ];
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
@@ -677,7 +726,7 @@ export function PluginsScreen({
   };
 
   return (
-    <section className="plugins-screen" aria-label="Plugins">
+    <section className="plugins-screen" aria-label={t("plugins.ariaLabel")}>
       <header className="plugins-header">
         <div className="plugins-header__top">
           <div className="plugins-header__title-row">
@@ -688,13 +737,13 @@ export function PluginsScreen({
                 icon="arrow_back"
                 onClick={onBack}
               >
-                Back
+                {t("plugins.back")}
               </Button>
             )}
             <div className="plugins-header__heading-group">
-              <h1 className="plugins-header__title">Plugins</h1>
+              <h1 className="plugins-header__title">{t("plugins.title")}</h1>
               <p className="plugins-header__subtitle">
-                Installed .er extensions, bundled samples, and AST sandbox permissions
+                {t("plugins.subtitle")}
               </p>
             </div>
           </div>
@@ -706,8 +755,8 @@ export function PluginsScreen({
                 contained={false}
                 label={
                   activeInstallCount > 0
-                    ? "Installing sample..."
-                    : "Refreshing..."
+                    ? t("plugins.installingSample")
+                    : t("plugins.refreshing")
                 }
               />
             )}
@@ -719,37 +768,41 @@ export function PluginsScreen({
                 icon="storefront"
                 onClick={onOpenMarketplace}
               >
-                Marketplace
+                {t("plugins.marketplaceBtn")}
               </Button>
             )}
 
             <ContextualPillPopover
               icon={quarantinedCount > 0 ? "warning" : "verified_user"}
-              label={quarantinedCount > 0 ? `Quarantine (${quarantinedCount})` : "Sandbox Active"}
+              label={
+                quarantinedCount > 0
+                  ? t("plugins.sandbox.quarantineLabel", { count: quarantinedCount })
+                  : t("plugins.sandbox.activeLabel")
+              }
               statusTone={quarantinedCount > 0 ? "warning" : "success"}
-              title="Plugin AST Sandbox"
+              title={t("plugins.sandbox.popoverTitle")}
               statusText={
                 quarantinedCount > 0
-                  ? `${quarantinedCount} plugin quarantined for policy violation`
-                  : "AST interpreter enforced (#![forbid(unsafe_code)])"
+                  ? t("plugins.sandbox.quarantineText", { count: quarantinedCount })
+                  : t("plugins.sandbox.activeText")
               }
-              statusSubtext={`Memory cap: 64 MB per plugin · Repo: ${repoUrl}`}
+              statusSubtext={t("plugins.sandbox.subtext", { repoUrl })}
               actions={[
                 {
                   id: "sandbox-refresh",
-                  label: "Refresh Samples & Plugins",
+                  label: t("plugins.sandbox.actionRefresh"),
                   icon: "refresh",
                   onSelect: () => void loadData(true),
                 },
                 {
                   id: "sandbox-security-tab",
-                  label: "Open Security & Permissions",
+                  label: t("plugins.sandbox.actionSecurity"),
                   icon: "shield",
                   onSelect: () => setActiveTab("security"),
                 },
                 {
                   id: "sandbox-repo",
-                  label: "Configure Repository URL",
+                  label: t("plugins.sandbox.actionRepo"),
                   icon: "link",
                   onSelect: handleOpenRepoConfig,
                 },
@@ -757,7 +810,7 @@ export function PluginsScreen({
             />
 
             <SplitPillButton
-              label="Install Local .er"
+              label={t("plugins.installLocal")}
               icon="upload_file"
               variant="primary"
               size="md"
@@ -765,32 +818,32 @@ export function PluginsScreen({
               items={[
                 {
                   id: "install-local-er",
-                  label: "Choose Local .er File...",
+                  label: t("plugins.menu.chooseLocal"),
                   icon: "folder_open",
                   onSelect: () => void handleInstallLocal(),
                 },
                 {
                   id: "browse-samples",
-                  label: "Browse Bundled Samples",
+                  label: t("plugins.menu.browseSamples"),
                   icon: "science",
                   onSelect: () => setActiveTab("samples"),
                 },
                 {
                   id: "configure-repo-url",
-                  label: "Configure Repository URL...",
+                  label: t("plugins.menu.configRepo"),
                   icon: "link",
                   onSelect: handleOpenRepoConfig,
                 },
                 { type: "divider", id: "div-1" },
                 {
                   id: "refresh-catalog",
-                  label: "Refresh Installed & Samples",
+                  label: t("plugins.menu.refreshCatalog"),
                   icon: "refresh",
                   onSelect: () => void loadData(true),
                 },
               ]}
-              menuAriaLabel="Local plugin and repository options"
-              chevronAriaLabel="More install and repository options"
+              menuAriaLabel={t("plugins.menu.aria")}
+              chevronAriaLabel={t("plugins.menu.chevronAria")}
             />
           </div>
         </div>
@@ -800,7 +853,7 @@ export function PluginsScreen({
             id={tablistId}
             className="plugins-tabs"
             role="tablist"
-            aria-label="Plugin sections"
+            aria-label={t("plugins.tabsAria")}
           >
             {tabs.map((tab, idx) => {
               const selected = activeTab === tab.id;
@@ -826,14 +879,18 @@ export function PluginsScreen({
 
           <div className="plugins-search">
             <label htmlFor={searchInputId} className="sr-only">
-              Filter plugins
+              {t("plugins.filter.label")}
             </label>
             <Icon name="search" size={16} className="plugins-search__icon" />
             <input
               id={searchInputId}
               type="search"
               className="plugins-search__input"
-              placeholder={activeTab === "samples" ? "Filter samples..." : "Filter plugins..."}
+              placeholder={
+                activeTab === "samples"
+                  ? t("plugins.filter.placeholderSamples")
+                  : t("plugins.filter.placeholderPlugins")
+              }
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -842,7 +899,7 @@ export function PluginsScreen({
                 variant="icon"
                 size="sm"
                 icon="close"
-                aria-label="Clear plugin filter"
+                aria-label={t("plugins.filter.clearAria")}
                 onClick={() => setSearchQuery("")}
               />
             )}
@@ -874,7 +931,7 @@ export function PluginsScreen({
                 variant="icon"
                 size="sm"
                 icon="close"
-                aria-label="Dismiss status message"
+                aria-label={t("plugins.banner.dismissAria")}
                 onClick={() => setActionBanner(null)}
               />
             </div>
@@ -882,14 +939,14 @@ export function PluginsScreen({
 
           {loading ? (
             <LoadingStateCard
-              title="Loading plugin catalog and sandbox status"
-              detail="Inspecting installed .er scripts and sample catalog descriptors..."
+              title={t("plugins.loadingTitle")}
+              detail={t("plugins.loadingDetail")}
             />
           ) : loadError ? (
             <ErrorStateCard
-              title="Could not load plugins"
+              title={t("plugins.loadErrorTitle")}
               cause={loadError}
-              retryLabel="Retry"
+              retryLabel={t("plugins.retry")}
               onRetry={() => void loadData(false)}
             />
           ) : (
@@ -904,7 +961,7 @@ export function PluginsScreen({
                   <div
                     className="plugins-category-bar"
                     role="group"
-                    aria-label="Sample plugin categories"
+                    aria-label={t("plugins.category.aria")}
                   >
                     {CATEGORY_FILTERS.map((category) => {
                       const active = categoryFilter === category;
@@ -916,7 +973,7 @@ export function PluginsScreen({
                           className={`plugins-filter-chip${active ? " is-active" : ""}`}
                           onClick={() => setCategoryFilter(category)}
                         >
-                          {category}
+                          {categoryLabel(category)}
                         </button>
                       );
                     })}
@@ -925,9 +982,9 @@ export function PluginsScreen({
                   {filteredCatalog.length === 0 ? (
                     <EmptyStateCard
                       icon="search_off"
-                      title="No matching sample plugins"
-                      description="No bundled sample scripts match your current category or search query."
-                      actionLabel="Reset Filters"
+                      title={t("plugins.samples.emptyTitle")}
+                      description={t("plugins.samples.emptyDesc")}
+                      actionLabel={t("plugins.samples.resetFilters")}
                       actionIcon="filter_alt_off"
                       onAction={() => {
                         setCategoryFilter("All Samples");
@@ -950,7 +1007,7 @@ export function PluginsScreen({
                                 <h2 className="plugin-card__name">{item.name}</h2>
                                 <div className="plugin-card__meta">
                                   <span className="plugin-card__version">
-                                    v{item.version} · Bundled Sample
+                                    {t("plugins.samples.metaVersion", { version: item.version })}
                                   </span>
                                   <span className="plugin-card__dot" aria-hidden="true">
                                     ·
@@ -963,7 +1020,7 @@ export function PluginsScreen({
 
                             <p className="plugin-card__description">{item.description}</p>
 
-                            <div className="plugin-card__scopes" aria-label="Capability scopes">
+                            <div className="plugin-card__scopes" aria-label={t("plugins.samples.scopesAria")}>
                               {item.scopes.map((scope) => (
                                 <span
                                   key={`${item.id}-${scope.label}`}
@@ -990,7 +1047,7 @@ export function PluginsScreen({
                                 <>
                                   <span className="plugin-installed-badge">
                                     <Icon name="check_circle" size={14} filled />
-                                    <span>Installed</span>
+                                    <span>{t("plugins.samples.installed")}</span>
                                   </span>
                                   <div className="plugin-card__footer-actions">
                                     {onTogglePinPlugin && (
@@ -1001,7 +1058,7 @@ export function PluginsScreen({
                                         aria-pressed={isPinned}
                                         onClick={() => onTogglePinPlugin(item.id)}
                                       >
-                                        {isPinned ? "Pinned" : "Pin"}
+                                        {isPinned ? t("plugins.samples.pinned") : t("plugins.samples.pin")}
                                       </Button>
                                     )}
                                     {installedPlugin && installedPlugin.toolbarActions.length > 0 ? (
@@ -1021,7 +1078,7 @@ export function PluginsScreen({
                                           )
                                         }
                                       >
-                                        Run
+                                        {t("plugins.samples.run")}
                                       </Button>
                                     ) : (
                                       <Button
@@ -1031,7 +1088,7 @@ export function PluginsScreen({
                                         disabled={isBusy}
                                         onClick={() => setActiveTab("installed")}
                                       >
-                                        Configure
+                                        {t("plugins.samples.configure")}
                                       </Button>
                                     )}
                                   </div>
@@ -1040,7 +1097,7 @@ export function PluginsScreen({
                                 <>
                                   <span className="plugin-card__filename">{item.filename}</span>
                                   <SplitPillButton
-                                    label="Install Sample"
+                                    label={t("plugins.samples.installBtn")}
                                     icon="download"
                                     variant="tonal"
                                     size="sm"
@@ -1055,7 +1112,7 @@ export function PluginsScreen({
                                     items={[
                                       {
                                         id: `${item.id}-install-sample`,
-                                        label: "Review & Install Sample",
+                                        label: t("plugins.samples.reviewInstall"),
                                         icon: "verified_user",
                                         onSelect: () =>
                                           void openSecurityReview({
@@ -1066,13 +1123,13 @@ export function PluginsScreen({
                                       },
                                       {
                                         id: `${item.id}-review-security`,
-                                        label: "View Global Sandbox Policy",
+                                        label: t("plugins.samples.viewPolicy"),
                                         icon: "shield",
                                         onSelect: () => setActiveTab("security"),
                                       },
                                     ]}
-                                    menuAriaLabel={`${item.name} install options`}
-                                    chevronAriaLabel={`More options for ${item.name}`}
+                                    menuAriaLabel={t("plugins.samples.menuAria", { name: item.name })}
+                                    chevronAriaLabel={t("plugins.samples.chevronAria", { name: item.name })}
                                   />
                                 </>
                               )}
@@ -1095,20 +1152,20 @@ export function PluginsScreen({
                   {plugins.length === 0 ? (
                     <EmptyStateCard
                       icon="extension_off"
-                      title="No plugins installed"
-                      description="Install a bundled sample script from Samples or load a local .er file inside Ensemble's AST sandbox."
-                      actionLabel="Browse Samples"
+                      title={t("plugins.installed.emptyTitle")}
+                      description={t("plugins.installed.emptyDesc")}
+                      actionLabel={t("plugins.installed.browseSamples")}
                       actionIcon="science"
                       onAction={() => setActiveTab("samples")}
-                      secondaryLabel="Install Local .er"
+                      secondaryLabel={t("plugins.installLocal")}
                       onSecondary={() => void handleInstallLocal()}
                     />
                   ) : filteredInstalled.length === 0 ? (
                     <EmptyStateCard
                       icon="search_off"
-                      title="No installed plugins match your filter"
-                      description="Clear the search field to inspect all installed plugins."
-                      actionLabel="Clear Filter"
+                      title={t("plugins.installed.filteredEmptyTitle")}
+                      description={t("plugins.installed.filteredEmptyDesc")}
+                      actionLabel={t("plugins.installed.clearFilter")}
                       actionIcon="close"
                       onAction={() => setSearchQuery("")}
                     />
@@ -1132,22 +1189,22 @@ export function PluginsScreen({
                                     {plugin.quarantined ? (
                                       <span className="plugin-status-pill is-danger">
                                         <Icon name="gpp_bad" size={13} />
-                                        <span>Quarantined</span>
+                                        <span>{t("plugins.installed.statusQuarantined")}</span>
                                       </span>
                                     ) : plugin.enabled ? (
                                       <span className="plugin-status-pill is-success">
                                         <Icon name="check_circle" size={13} />
-                                        <span>Active</span>
+                                        <span>{t("plugins.installed.statusActive")}</span>
                                       </span>
                                     ) : (
                                       <span className="plugin-status-pill is-muted">
                                         <Icon name="pause_circle" size={13} />
-                                        <span>Disabled</span>
+                                        <span>{t("plugins.installed.statusDisabled")}</span>
                                       </span>
                                     )}
                                   </div>
                                   <div className="installed-plugin-card__submeta">
-                                    <span>{plugin.author || "Unknown author"}</span>
+                                    <span>{plugin.author || t("plugins.installed.unknownAuthor")}</span>
                                     <span aria-hidden="true">·</span>
                                     <code className="installed-plugin-card__path">
                                       {plugin.filePath}
@@ -1156,7 +1213,11 @@ export function PluginsScreen({
                                 </div>
 
                                 <SwitchControl
-                                  label={plugin.enabled ? "Enabled" : "Disabled"}
+                                  label={
+                                    plugin.enabled
+                                      ? t("plugins.installed.statusEnabled")
+                                      : t("plugins.installed.statusDisabled")
+                                  }
                                   checked={plugin.enabled}
                                   disabled={isBusy}
                                   onChange={(checked) =>
@@ -1173,7 +1234,7 @@ export function PluginsScreen({
                                   <span>
                                     {plugin.quarantined
                                       ? plugin.quarantineReason ||
-                                        "Quarantined for violating sandbox security policy."
+                                        t("plugins.installed.quarantineFallback")
                                       : plugin.lastError}
                                   </span>
                                 </div>
@@ -1182,48 +1243,56 @@ export function PluginsScreen({
                               <div className="installed-plugin-card__telemetry">
                                 <span className="plugin-telemetry-chip">
                                   <Icon name="memory" size={14} />
-                                  <span>Peak: {formatMemoryBytes(plugin.peakMemoryBytes)}</span>
+                                  <span>
+                                    {t("plugins.installed.peak", {
+                                      value: formatMemoryBytes(plugin.peakMemoryBytes),
+                                    })}
+                                  </span>
                                 </span>
                                 <span className="plugin-telemetry-chip">
                                   <Icon name="speed" size={14} />
-                                  <span>Last exec: {plugin.lastExecMs} ms</span>
+                                  <span>
+                                    {t("plugins.installed.lastExec", { ms: plugin.lastExecMs })}
+                                  </span>
                                 </span>
                                 <span className="plugin-telemetry-chip">
                                   <Icon name="public" size={14} />
                                   <span>
                                     {plugin.allowedDomains.length > 0
-                                      ? `Hosts: ${plugin.allowedDomains.join(", ")}`
-                                      : "Offline only"}
+                                      ? t("plugins.installed.hosts", {
+                                          hosts: plugin.allowedDomains.join(", "),
+                                        })
+                                      : t("plugins.installed.offlineOnly")}
                                   </span>
                                 </span>
                                 {hasCtxActions && (
                                   <span className="plugin-scope-chip is-ui">
                                     <Icon name="menu_open" size={13} />
-                                    <span>Right-click: Plugins menu</span>
+                                    <span>{t("plugins.installed.rightClickMenu")}</span>
                                   </span>
                                 )}
                                 {plugin.permissions.allowEditorOverlays && (
                                   <span className="plugin-scope-chip is-ui">
                                     <Icon name="layers" size={13} />
-                                    <span>Rich Text Overlays</span>
+                                    <span>{t("plugins.installed.capOverlays")}</span>
                                   </span>
                                 )}
                                 {plugin.permissions.allowLinterDiagnostics && (
                                   <span className="plugin-scope-chip is-ui">
                                     <Icon name="rule" size={13} />
-                                    <span>Linter Diagnostics</span>
+                                    <span>{t("plugins.installed.capDiagnostics")}</span>
                                   </span>
                                 )}
                                 {plugin.permissions.allowBrowser && (
                                   <span className="plugin-scope-chip is-network">
                                     <Icon name="open_in_browser" size={13} />
-                                    <span>In-App Browser (HTTPS, No-Redirect)</span>
+                                    <span>{t("plugins.installed.capBrowser")}</span>
                                   </span>
                                 )}
                                 {plugin.permissions.allowExternalFiles && (
                                   <span className="plugin-scope-chip is-sandbox">
                                     <Icon name="folder_managed" size={13} />
-                                    <span>Sandboxed Files (Pseudo-FS)</span>
+                                    <span>{t("plugins.installed.capExternalFiles")}</span>
                                   </span>
                                 )}
                                 {plugin.scopes.map((scope) => (
@@ -1248,7 +1317,9 @@ export function PluginsScreen({
                                   disabled={isBusy || !plugin.enabled || plugin.quarantined}
                                   onClick={() => onTogglePinPlugin(plugin.id)}
                                 >
-                                  {isPinned ? "Pinned to Toolbar" : "Pin to Toolbar"}
+                                  {isPinned
+                                    ? t("plugins.installed.pinnedToolbar")
+                                    : t("plugins.installed.pinToolbar")}
                                 </Button>
                               )}
 
@@ -1261,7 +1332,7 @@ export function PluginsScreen({
                                   disabled={isBusy || !plugin.enabled || plugin.quarantined}
                                   onClick={() => void handleRunAction(plugin, act.funcName)}
                                 >
-                                  {act.label || "Run"}
+                                  {act.label || t("plugins.samples.run")}
                                 </Button>
                               ))}
 
@@ -1272,7 +1343,9 @@ export function PluginsScreen({
                                 disabled={isBusy || !plugin.enabled || plugin.quarantined}
                                 onClick={() => void handleConfigureOrOpenUi(plugin)}
                               >
-                                {plugin.toolbarActions.length > 0 ? "Open UI" : "Configure"}
+                                {plugin.toolbarActions.length > 0
+                                  ? t("plugins.installed.openUi")
+                                  : t("plugins.samples.configure")}
                               </Button>
 
                               <Button
@@ -1285,7 +1358,7 @@ export function PluginsScreen({
                                   setActiveTab("permissions");
                                 }}
                               >
-                                Permissions
+                                {t("plugins.installed.permissions")}
                               </Button>
 
                               <Button
@@ -1296,7 +1369,7 @@ export function PluginsScreen({
                                 disabled={isBusy}
                                 onClick={() => void handleUninstall(plugin.id, plugin.name)}
                               >
-                                Uninstall
+                                {t("plugins.installed.uninstall")}
                               </Button>
                             </div>
                           </article>
@@ -1317,33 +1390,37 @@ export function PluginsScreen({
                   {plugins.length === 0 ? (
                     <EmptyStateCard
                       icon="tune"
-                      title="No plugins installed"
-                      description="Install a local .er script or bundled sample to configure permissions and approved hosts."
-                      actionLabel="Browse Samples"
+                      title={t("plugins.installed.emptyTitle")}
+                      description={t("plugins.perms.emptyDesc")}
+                      actionLabel={t("plugins.installed.browseSamples")}
                       actionIcon="science"
                       onAction={() => setActiveTab("samples")}
-                      secondaryLabel="Install Local .er"
+                      secondaryLabel={t("plugins.installLocal")}
                       onSecondary={() => void handleInstallLocal()}
                     />
                   ) : filteredInstalled.length === 0 ? (
                     <EmptyStateCard
                       icon="search_off"
-                      title="No matching plugins"
-                      description="No installed plugins match your current filter."
-                      actionLabel="Clear Filter"
+                      title={t("plugins.perms.filteredEmptyTitle")}
+                      description={t("plugins.perms.filteredEmptyDesc")}
+                      actionLabel={t("plugins.installed.clearFilter")}
                       actionIcon="close"
                       onAction={() => setSearchQuery("")}
                     />
                   ) : (
                     <div className="permissions-master-detail">
-                      <aside className="permissions-list-pane" aria-label="Installed plugins">
+                      <aside className="permissions-list-pane" aria-label={t("plugins.perms.listAria")}>
                         <div className="permissions-pane-header">
                           <Icon name="extension" size={16} />
                           <h2 className="permissions-pane-header__title">
-                            Plugins ({filteredInstalled.length})
+                            {t("plugins.perms.listTitle", { count: filteredInstalled.length })}
                           </h2>
                         </div>
-                        <div className="permissions-plugin-list" role="listbox" aria-label="Select a plugin to configure permissions">
+                        <div
+                          className="permissions-plugin-list"
+                          role="listbox"
+                          aria-label={t("plugins.perms.listboxAria")}
+                        >
                           {filteredInstalled.map((plugin, idx) => {
                             const selected = plugin.id === effectivePermissionPluginId;
                             const capCount = countActiveCapabilities(plugin);
@@ -1373,15 +1450,17 @@ export function PluginsScreen({
                                     }`}
                                   >
                                     {plugin.quarantined
-                                      ? "Quarantined"
+                                      ? t("plugins.installed.statusQuarantined")
                                       : plugin.enabled
-                                        ? "Enabled"
-                                        : "Disabled"}
+                                        ? t("plugins.installed.statusEnabled")
+                                        : t("plugins.installed.statusDisabled")}
                                   </span>
                                   <span className="permissions-list-item__caps">
                                     {capCount === 0
-                                      ? "Sandbox only"
-                                      : `${capCount} ${capCount === 1 ? "capability" : "capabilities"} active`}
+                                      ? t("plugins.perms.sandboxOnly")
+                                      : capCount === 1
+                                        ? t("plugins.perms.capOne", { count: capCount })
+                                        : t("plugins.perms.capMany", { count: capCount })}
                                   </span>
                                 </div>
                               </button>
@@ -1390,7 +1469,7 @@ export function PluginsScreen({
                         </div>
                       </aside>
 
-                      <section className="permissions-detail-pane" aria-label="Selected plugin permissions">
+                      <section className="permissions-detail-pane" aria-label={t("plugins.perms.detailAria")}>
                         {selectedPermissionPlugin ? (
                           <>
                             <div className="permissions-detail-header">
@@ -1404,16 +1483,29 @@ export function PluginsScreen({
                                   </span>
                                 </div>
                                 <div className="installed-plugin-card__submeta">
-                                  <span>By {selectedPermissionPlugin.author || "Unknown"}</span>
+                                  <span>
+                                    {t("plugins.perms.byAuthor", {
+                                      author:
+                                        selectedPermissionPlugin.author || t("plugins.perms.unknown"),
+                                    })}
+                                  </span>
                                   <span aria-hidden="true">·</span>
                                   <span>
-                                    Peak {formatMemoryBytes(selectedPermissionPlugin.peakMemoryBytes)} / 64 MB
+                                    {t("plugins.perms.peakCap", {
+                                      value: formatMemoryBytes(
+                                        selectedPermissionPlugin.peakMemoryBytes,
+                                      ),
+                                    })}
                                   </span>
                                 </div>
                               </div>
                               <div className="permissions-detail-header__actions">
                                 <SwitchControl
-                                  label={selectedPermissionPlugin.enabled ? "Enabled" : "Disabled"}
+                                  label={
+                                    selectedPermissionPlugin.enabled
+                                      ? t("plugins.installed.statusEnabled")
+                                      : t("plugins.installed.statusDisabled")
+                                  }
                                   checked={selectedPermissionPlugin.enabled}
                                   disabled={
                                     busyPluginId === selectedPermissionPlugin.id ||
@@ -1435,7 +1527,7 @@ export function PluginsScreen({
                                     })
                                   }
                                 >
-                                  Full Security Review
+                                  {t("plugins.perms.fullReview")}
                                 </Button>
                               </div>
                             </div>
@@ -1446,13 +1538,15 @@ export function PluginsScreen({
                                 <span>
                                   {selectedPermissionPlugin.quarantineReason ||
                                     selectedPermissionPlugin.lastError ||
-                                    "Quarantined due to a sandbox policy violation."}
+                                    t("plugins.perms.quarantineFallback")}
                                 </span>
                               </div>
                             )}
 
                             <div className="permissions-detail-section">
-                              <h3 className="permissions-detail-section__title">Declared Scopes</h3>
+                              <h3 className="permissions-detail-section__title">
+                                {t("plugins.perms.declaredScopes")}
+                              </h3>
                               <div className="plugin-card__scopes">
                                 {selectedPermissionPlugin.scopes.map((scope) => (
                                   <span
@@ -1468,12 +1562,12 @@ export function PluginsScreen({
 
                             <div className="permissions-detail-section">
                               <h3 className="permissions-detail-section__title">
-                                Runtime Capabilities
+                                {t("plugins.perms.runtimeCaps")}
                               </h3>
                               <div className="security-perm-toggles">
                                 <SwitchControl
-                                  label="Rich Text Overlays"
-                                  description="Allow this plugin to render non-destructive inline annotations over the Rich Text editor."
+                                  label={t("plugins.installed.capOverlays")}
+                                  description={t("plugins.perms.overlaysDesc")}
                                   checked={selectedPermissionPlugin.permissions.allowEditorOverlays}
                                   disabled={busyPluginId === selectedPermissionPlugin.id}
                                   onChange={(checked) =>
@@ -1485,8 +1579,8 @@ export function PluginsScreen({
                                   }
                                 />
                                 <SwitchControl
-                                  label="Linter Diagnostics"
-                                  description="Allow this plugin to contribute warnings and notes in the Diagnostics Plugins tab."
+                                  label={t("plugins.installed.capDiagnostics")}
+                                  description={t("plugins.perms.diagnosticsDesc")}
                                   checked={selectedPermissionPlugin.permissions.allowLinterDiagnostics}
                                   disabled={busyPluginId === selectedPermissionPlugin.id}
                                   onChange={(checked) =>
@@ -1498,11 +1592,11 @@ export function PluginsScreen({
                                   }
                                 />
                                 <SwitchControl
-                                  label="In-App Browser (HTTPS, No-Redirect)"
+                                  label={t("plugins.installed.capBrowser")}
                                   description={
                                     selectedPermissionPlugin.permissions.allowNetwork
-                                      ? "Scoped strictly to approved HTTPS domains with redirects blocked."
-                                      : "Requires network access and approved hosts."
+                                      ? t("plugins.perms.browserDescOn")
+                                      : t("plugins.perms.browserDescOff")
                                   }
                                   checked={selectedPermissionPlugin.permissions.allowBrowser}
                                   disabled={
@@ -1539,15 +1633,14 @@ export function PluginsScreen({
                                   />
                                   <span className="permissions-external-files-check__copy">
                                     <strong className="permissions-external-files-check__title">
-                                      Allow grabbing files outside Ensemble&apos;s boundary
-                                      (Sandboxed Pseudo-FS)
+                                      {t("plugins.perms.externalFilesTitle")}
                                     </strong>
                                     <span className="permissions-external-files-check__desc">
-                                      Disabled by default. Lets you pick files from your computer
-                                      to copy into isolated virtual paths (
-                                      <code>/picked/</code>, <code>/storage/</code>, or{" "}
-                                      <code>/project/</code>). Plugins never see your real folder
-                                      paths.
+                                      {t("plugins.perms.externalFilesDescPrefix")}
+                                      <code>/picked/</code>, <code>/storage/</code>
+                                      {t("plugins.perms.externalFilesDescOr")}{" "}
+                                      <code>/project/</code>
+                                      {t("plugins.perms.externalFilesDescSuffix")}
                                     </span>
                                   </span>
                                 </label>
@@ -1557,21 +1650,24 @@ export function PluginsScreen({
                             <div className="permissions-detail-section">
                               <div className="permissions-detail-section__head">
                                 <h3 className="permissions-detail-section__title">
-                                  Approved hosts
+                                  {t("plugins.perms.approvedHosts")}
                                 </h3>
                                 <span className="plugin-status-pill is-muted">
                                   {selectedPermissionPlugin.permissions.allowNetwork
-                                    ? "Network on"
-                                    : "Network off"}
+                                    ? t("plugins.perms.networkOn")
+                                    : t("plugins.perms.networkOff")}
                                 </span>
                               </div>
-                              <LocalServiceWarning hosts={[...selectedPermissionPlugin.detectedDomains, ...selectedPermissionPlugin.allowedDomains]} />
+                              <LocalServiceWarning
+                                hosts={[
+                                  ...selectedPermissionPlugin.detectedDomains,
+                                  ...selectedPermissionPlugin.allowedDomains,
+                                ]}
+                              />
                               {selectedPermissionPlugin.allowedDomains.length === 0 ? (
                                 <div className="security-well">
                                   <Icon name="wifi_off" size={16} />
-                                  <span>
-                                    You haven’t approved any hosts for this plugin.
-                                  </span>
+                                  <span>{t("plugins.perms.noHosts")}</span>
                                 </div>
                               ) : (
                                 <ul className="security-domain-list">
@@ -1583,8 +1679,8 @@ export function PluginsScreen({
                                       <code className="security-domain-item__host">{domain}</code>
                                       <span className="security-domain-item__plugins">
                                         {selectedPermissionPlugin.permissions.allowNetwork
-                                          ? "Allowed when plugin runs"
-                                          : "Enable network access in Full Security Review to use this host"}
+                                          ? t("plugins.perms.hostAllowed")
+                                          : t("plugins.perms.hostNeedsNetwork")}
                                       </span>
                                     </li>
                                   ))}
@@ -1595,8 +1691,8 @@ export function PluginsScreen({
                             <div className="security-well" role="note">
                               <Icon name="content_paste_off" size={16} />
                               <span>
-                                System clipboard reads always return <code>null</code> unless you
-                                paste text directly.
+                                {t("plugins.perms.clipboardNotePrefix")} <code>null</code>{" "}
+                                {t("plugins.perms.clipboardNoteSuffix")}
                               </span>
                             </div>
                           </>
@@ -1604,8 +1700,8 @@ export function PluginsScreen({
                           <EmptyStateCard
                             compact
                             icon="tune"
-                            title="Select a plugin"
-                            description="Choose an installed plugin from the list to inspect and edit its permissions."
+                            title={t("plugins.perms.selectTitle")}
+                            description={t("plugins.perms.selectDesc")}
                           />
                         )}
                       </section>
@@ -1621,19 +1717,20 @@ export function PluginsScreen({
                   aria-labelledby="plugins-tab-security"
                   className="plugins-panel"
                 >
-                  <div className="plugins-security-banner" role="note" aria-label="Sandbox security guarantees">
+                  <div
+                    className="plugins-security-banner"
+                    role="note"
+                    aria-label={t("plugins.security.bannerAria")}
+                  >
                     <div className="plugins-security-banner__icon">
                       <Icon name="shield" size={20} />
                     </div>
                     <div className="plugins-security-banner__body">
                       <div className="plugins-security-banner__title">
-                        Sandboxed execution and network restrictions
+                        {t("plugins.security.bannerTitle")}
                       </div>
                       <p className="plugins-security-banner__text">
-                        Ensemble isolates each <code>.er</code> plugin’s storage and blocks requests
-                        to unapproved hosts. Plugins can use HTTP on localhost or 127.0.0.1 only
-                        with your permission. Check the program on the port before granting access.
-                        It could forward your writing to another server.
+                        {t("plugins.security.bannerBody")}
                       </p>
                     </div>
                   </div>
@@ -1642,46 +1739,57 @@ export function PluginsScreen({
                   <section className="security-card">
                     <div className="security-card__header">
                       <Icon name="tune" size={18} />
-                      <h2 className="security-card__title">Per-Plugin Permissions Summary</h2>
+                      <h2 className="security-card__title">{t("plugins.security.summaryTitle")}</h2>
                     </div>
                     <p className="security-card__desc">
-                      Manage permissions and approved hosts for each plugin on the
-                      dedicated Permissions page.
+                      {t("plugins.security.summaryDesc")}
                     </p>
                     <div className="security-summary-stats">
                       <div className="security-summary-stat">
                         <span className="security-summary-stat__value">{plugins.length}</span>
-                        <span className="security-summary-stat__label">Installed</span>
+                        <span className="security-summary-stat__label">
+                          {t("plugins.security.statInstalled")}
+                        </span>
                       </div>
                       <div className="security-summary-stat">
                         <span className="security-summary-stat__value">
                           {permissionCounts.overlays}
                         </span>
-                        <span className="security-summary-stat__label">Overlays</span>
+                        <span className="security-summary-stat__label">
+                          {t("plugins.security.statOverlays")}
+                        </span>
                       </div>
                       <div className="security-summary-stat">
                         <span className="security-summary-stat__value">
                           {permissionCounts.diagnostics}
                         </span>
-                        <span className="security-summary-stat__label">Diagnostics</span>
+                        <span className="security-summary-stat__label">
+                          {t("plugins.security.statDiagnostics")}
+                        </span>
                       </div>
                       <div className="security-summary-stat">
                         <span className="security-summary-stat__value">
                           {permissionCounts.browser}
                         </span>
-                        <span className="security-summary-stat__label">Browser</span>
+                        <span className="security-summary-stat__label">
+                          {t("plugins.security.statBrowser")}
+                        </span>
                       </div>
                       <div className="security-summary-stat">
                         <span className="security-summary-stat__value">
                           {permissionCounts.network}
                         </span>
-                        <span className="security-summary-stat__label">Network</span>
+                        <span className="security-summary-stat__label">
+                          {t("plugins.security.statNetwork")}
+                        </span>
                       </div>
                       <div className="security-summary-stat">
                         <span className="security-summary-stat__value">
                           {permissionCounts.externalFiles}
                         </span>
-                        <span className="security-summary-stat__label">Pseudo-FS</span>
+                        <span className="security-summary-stat__label">
+                          {t("plugins.security.statPseudoFs")}
+                        </span>
                       </div>
                     </div>
                     <div>
@@ -1690,7 +1798,7 @@ export function PluginsScreen({
                         icon="tune"
                         onClick={() => setActiveTab("permissions")}
                       >
-                        Manage Plugin Permissions
+                        {t("plugins.security.managePermsBtn")}
                       </Button>
                     </div>
                   </section>
@@ -1698,18 +1806,16 @@ export function PluginsScreen({
                   <section className="security-card">
                     <div className="security-card__header">
                       <Icon name="public" size={18} />
-                      <h2 className="security-card__title">Approved hosts</h2>
+                      <h2 className="security-card__title">{t("plugins.perms.approvedHosts")}</h2>
                     </div>
                     <p className="security-card__desc">
-                      Network access starts off. Remote requests require HTTPS by default.
+                      {t("plugins.security.hostsDesc")}
                     </p>
                     <LocalServiceWarning hosts={approvedHosts.map((entry) => entry.domain)} />
                     {approvedHosts.length === 0 ? (
                       <div className="security-well">
                         <Icon name="wifi_off" size={16} />
-                        <span>
-                          You haven’t approved any hosts for installed plugins.
-                        </span>
+                        <span>{t("plugins.security.noHosts")}</span>
                       </div>
                     ) : (
                       <ul className="security-domain-list">
@@ -1717,7 +1823,9 @@ export function PluginsScreen({
                           <li key={entry.domain} className="security-domain-item">
                             <code className="security-domain-item__host">{entry.domain}</code>
                             <span className="security-domain-item__plugins">
-                              Used by: {entry.pluginNames.join(", ")}
+                              {t("plugins.security.usedBy", {
+                                names: entry.pluginNames.join(", "),
+                              })}
                             </span>
                           </li>
                         ))}
@@ -1728,12 +1836,14 @@ export function PluginsScreen({
                   <section className="security-card">
                     <div className="security-card__header">
                       <Icon name="gpp_maybe" size={18} />
-                      <h2 className="security-card__title">Quarantined Plugins</h2>
+                      <h2 className="security-card__title">
+                        {t("plugins.security.quarantinedTitle")}
+                      </h2>
                     </div>
                     {quarantinedPlugins.length === 0 ? (
                       <div className="security-well is-success">
                         <Icon name="check_circle" size={16} />
-                        <span>0 plugins quarantined. No sandbox policy violations detected.</span>
+                        <span>{t("plugins.security.quarantinedNone")}</span>
                       </div>
                     ) : (
                       <ul className="security-quarantine-list">
@@ -1744,7 +1854,9 @@ export function PluginsScreen({
                               <span>v{plugin.version}</span>
                             </div>
                             <p className="security-quarantine-item__reason">
-                              {plugin.quarantineReason || plugin.lastError || "Sandbox violation"}
+                              {plugin.quarantineReason ||
+                                plugin.lastError ||
+                                t("plugins.security.violationFallback")}
                             </p>
                           </li>
                         ))}
@@ -1755,16 +1867,15 @@ export function PluginsScreen({
                   <section className="security-card">
                     <div className="security-card__header">
                       <Icon name="link" size={18} />
-                      <h2 className="security-card__title">Marketplace Repository URL</h2>
+                      <h2 className="security-card__title">{t("plugins.security.repoTitle")}</h2>
                     </div>
                     <p className="security-card__desc">
-                      Configure the HTTPS index endpoint used for marketplace metadata. Non-HTTPS URLs
-                      are rejected to preserve sandbox integrity.
+                      {t("plugins.security.repoDesc")}
                     </p>
 
                     <form className="security-repo-form" onSubmit={(e) => void handleSaveRepoUrl(e)}>
                       <label htmlFor={repoInputId} className="security-repo-form__label">
-                        Repository Endpoint (HTTPS required)
+                        {t("plugins.security.repoLabel")}
                       </label>
                       <div className="security-repo-form__row">
                         <input
@@ -1788,7 +1899,7 @@ export function PluginsScreen({
                           icon="save"
                           disabled={savingRepo}
                         >
-                          {savingRepo ? "Saving..." : "Save URL"}
+                          {savingRepo ? t("plugins.security.saving") : t("plugins.security.saveUrl")}
                         </Button>
                         <Button
                           type="button"
@@ -1797,7 +1908,7 @@ export function PluginsScreen({
                           disabled={savingRepo || repoUrl === DEFAULT_REPO_URL}
                           onClick={() => void handleResetRepoUrl()}
                         >
-                          Reset Default
+                          {t("plugins.security.resetDefault")}
                         </Button>
                       </div>
 

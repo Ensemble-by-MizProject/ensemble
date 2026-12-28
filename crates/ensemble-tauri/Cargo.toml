@@ -31,7 +31,9 @@ ensemble-theme.workspace = true
 ensemble-plugin-engine.workspace = true
 ensemble-net.workspace = true
 ensemble-account.workspace = true
+ensemble-to-ao3.workspace = true
 ensemble-mcp.workspace = true
+ensemble-third-party-agents-integration.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -53,3 +55,10 @@ webpki-roots = "1.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile.workspace = true

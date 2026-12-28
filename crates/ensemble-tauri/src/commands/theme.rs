@@ -62,6 +62,10 @@ pub struct AppSettingsDto {
     pub mcp_require_chapter_revision: bool,
     #[serde(default)]
     pub mcp_http_enabled: bool,
+    #[serde(default = "default_mcp_chapter_read_limit")]
+    pub mcp_chapter_read_limit: u32,
+    #[serde(default)]
+    pub mcp_allow_full_chapter_read: bool,
     #[serde(default)]
     pub experimental_flags_acknowledged: bool,
     #[serde(default)]
@@ -93,7 +97,39 @@ pub struct AppSettingsDto {
     #[serde(default)]
     pub flag_eff_format_preview: bool,
     #[serde(default)]
-    pub flag_user_generated_themes: bool,
+    pub flag_ao3_direct_upload: bool,
+    #[serde(default)]
+    pub custom_accent_hex: Option<String>,
+    #[serde(default = "default_surface_tint")]
+    pub custom_surface_tint: String,
+    #[serde(default = "default_ui_texture")]
+    pub ui_texture: String,
+    #[serde(default = "default_ui_corner_style")]
+    pub ui_corner_style: String,
+    #[serde(default = "default_ui_density")]
+    pub ui_density: String,
+    #[serde(default = "default_ui_button_feel")]
+    pub ui_button_feel: String,
+    #[serde(default)]
+    pub antigravity_enabled: bool,
+    #[serde(default = "default_antigravity_execution_mode")]
+    pub antigravity_execution_mode: String,
+    #[serde(default)]
+    pub antigravity_default_model: String,
+    #[serde(default = "default_antigravity_effort")]
+    pub antigravity_default_effort: String,
+    #[serde(default)]
+    pub antigravity_chromium_path: String,
+    #[serde(default)]
+    pub antigravity_show_thoughts: bool,
+    #[serde(default = "default_true")]
+    pub antigravity_auto_compact: bool,
+    #[serde(default = "default_auto_compact_threshold")]
+    pub antigravity_auto_compact_threshold: u8,
+    #[serde(default)]
+    pub editor_agent_panel_open: bool,
+    #[serde(default = "default_ui_language")]
+    pub ui_language: String,
     pub prose_font: String,
     pub code_font: String,
     pub prose_font_size: u32,
@@ -102,6 +138,178 @@ pub struct AppSettingsDto {
     pub context_menu_style: String,
     #[serde(default)]
     pub pinned_plugin_ids: Vec<String>,
+    #[serde(default)]
+    pub browser_disable_gif_render: bool,
+    #[serde(default = "default_true")]
+    pub browser_reject_oversized_images: bool,
+    #[serde(default = "default_browser_max_image_download_mb")]
+    pub browser_max_image_download_mb: u32,
+    #[serde(default = "default_true")]
+    pub browser_send_do_not_track: bool,
+    #[serde(default)]
+    pub browser_disable_javascript: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BrowserPreferences {
+    pub disable_gif_render: bool,
+    pub reject_oversized_images: bool,
+    pub max_image_download_mb: u32,
+    pub send_do_not_track: bool,
+    pub disable_javascript: bool,
+}
+
+pub fn load_browser_preferences() -> BrowserPreferences {
+    let prefs = UiPreferences::load();
+    BrowserPreferences {
+        disable_gif_render: prefs.browser_disable_gif_render,
+        reject_oversized_images: prefs.browser_reject_oversized_images,
+        max_image_download_mb: normalize_browser_max_image_mb(prefs.browser_max_image_download_mb),
+        send_do_not_track: prefs.browser_send_do_not_track,
+        disable_javascript: prefs.browser_disable_javascript,
+    }
+}
+
+fn default_browser_max_image_download_mb() -> u32 {
+    5
+}
+
+pub fn normalize_browser_max_image_mb(raw: u32) -> u32 {
+    if raw == 0 {
+        default_browser_max_image_download_mb()
+    } else {
+        raw.clamp(1, 100)
+    }
+}
+
+fn default_ui_language() -> String {
+    "en".to_string()
+}
+
+fn default_surface_tint() -> String {
+    "neutral".to_string()
+}
+
+fn default_ui_texture() -> String {
+    "none".to_string()
+}
+
+fn default_ui_corner_style() -> String {
+    "editorial".to_string()
+}
+
+fn default_ui_density() -> String {
+    "comfortable".to_string()
+}
+
+fn default_ui_button_feel() -> String {
+    "standard".to_string()
+}
+
+fn default_antigravity_execution_mode() -> String {
+    "safe-mode".to_string()
+}
+
+fn default_antigravity_effort() -> String {
+    "medium".to_string()
+}
+
+fn default_mcp_chapter_read_limit() -> u32 {
+    3
+}
+
+fn default_auto_compact_threshold() -> u8 {
+    85
+}
+
+pub fn normalize_custom_accent_hex(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("#{}", hex.to_ascii_lowercase()))
+    } else {
+        None
+    }
+}
+
+pub fn normalize_surface_tint(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "warm-paper" | "warm" => "warm-paper".to_string(),
+        "slate-ink" | "slate" => "slate-ink".to_string(),
+        "sage-mist" | "sage" => "sage-mist".to_string(),
+        "midnight-plum" | "plum" => "midnight-plum".to_string(),
+        _ => "neutral".to_string(),
+    }
+}
+
+pub fn normalize_ui_texture(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "paper-grain" | "grain" => "paper-grain".to_string(),
+        "linen-weave" | "linen" => "linen-weave".to_string(),
+        "soft-matte" | "matte" => "soft-matte".to_string(),
+        _ => "none".to_string(),
+    }
+}
+
+pub fn normalize_ui_corner_style(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "sharp" => "sharp".to_string(),
+        "rounded" => "rounded".to_string(),
+        _ => "editorial".to_string(),
+    }
+}
+
+pub fn normalize_ui_density(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "compact" => "compact".to_string(),
+        "spacious" => "spacious".to_string(),
+        _ => "comfortable".to_string(),
+    }
+}
+
+pub fn normalize_ui_button_feel(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "flat" => "flat".to_string(),
+        "tactile" => "tactile".to_string(),
+        _ => "standard".to_string(),
+    }
+}
+
+pub fn normalize_antigravity_execution_mode(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "full-power" | "full" => "full-power".to_string(),
+        _ => "safe-mode".to_string(),
+    }
+}
+
+pub fn normalize_antigravity_effort(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "low" => "low".to_string(),
+        "high" => "high".to_string(),
+        "xhigh" | "extra" => "xhigh".to_string(),
+        _ => "medium".to_string(),
+    }
+}
+
+fn normalize_ui_language(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "fil-ph" | "fil" | "tl" | "taglish" => "fil-PH".to_string(),
+        "en" | "en-us" | "en-gb" => "en".to_string(),
+        _ if (2..=16).contains(&trimmed.len())
+            && trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !trimmed.starts_with('-')
+            && !trimmed.ends_with('-') =>
+        {
+            trimmed.to_string()
+        }
+        _ => "en".to_string(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +343,18 @@ struct UiPreferences {
     context_menu_style: String,
     #[serde(default)]
     pinned_plugin_ids: Vec<String>,
+    #[serde(default = "default_ui_language")]
+    ui_language: String,
+    #[serde(default)]
+    browser_disable_gif_render: bool,
+    #[serde(default = "default_true")]
+    browser_reject_oversized_images: bool,
+    #[serde(default = "default_browser_max_image_download_mb")]
+    browser_max_image_download_mb: u32,
+    #[serde(default = "default_true")]
+    browser_send_do_not_track: bool,
+    #[serde(default)]
+    browser_disable_javascript: bool,
 }
 
 fn default_prose_font() -> String {
@@ -189,6 +409,12 @@ impl Default for UiPreferences {
             preserve_tab_state: default_preserve_tab_state(),
             context_menu_style: default_context_menu_style(),
             pinned_plugin_ids: Vec::new(),
+            ui_language: default_ui_language(),
+            browser_disable_gif_render: false,
+            browser_reject_oversized_images: true,
+            browser_max_image_download_mb: default_browser_max_image_download_mb(),
+            browser_send_do_not_track: true,
+            browser_disable_javascript: false,
         }
     }
 }
@@ -451,18 +677,102 @@ fn apply_material_you_overrides(tokens: &mut ThemeTokensDto, seed: RgbColor, is_
     tokens.focus_ring = accent_text.to_hex();
 }
 
-fn build_tokens(tm: &ThemeManager) -> ThemeTokensDto {
-    let mut tokens = match tm.current_theme() {
-        AppTheme::Light => paper_light_tokens(),
-        AppTheme::Darker => darker_tokens(),
-        AppTheme::Ao3Reversi | AppTheme::Dark => reversi_tokens(),
+fn apply_surface_tint(tokens: &mut ThemeTokensDto, tint: &str, is_dark: bool, is_oled: bool) {
+    let normalized = normalize_surface_tint(tint);
+    if normalized == "neutral" {
+        return;
+    }
+    let (target_hex, mix_amount) = match (normalized.as_str(), is_dark, is_oled) {
+        ("warm-paper", true, true) => ("#16110e", 0.34),
+        ("warm-paper", true, false) => ("#31251e", 0.24),
+        ("warm-paper", false, _) => ("#ede0cc", 0.32),
+        ("slate-ink", true, true) => ("#0d141d", 0.36),
+        ("slate-ink", true, false) => ("#1e2938", 0.26),
+        ("slate-ink", false, _) => ("#dce5f0", 0.30),
+        ("sage-mist", true, true) => ("#0d1612", 0.36),
+        ("sage-mist", true, false) => ("#1c2e26", 0.26),
+        ("sage-mist", false, _) => ("#d9e8de", 0.30),
+        ("midnight-plum", true, true) => ("#150e19", 0.36),
+        ("midnight-plum", true, false) => ("#2d1f35", 0.26),
+        ("midnight-plum", false, _) => ("#e7dcf0", 0.28),
+        _ => return,
+    };
+    let Some(tint_rgb) = RgbColor::from_css_str(target_hex) else {
+        return;
     };
 
-    if tm.is_material_you() {
-        apply_material_you_overrides(&mut tokens, tm.material_you_accent_color(), tm.is_dark_mode());
+    let tint_field = |current: &mut String, weight: f64| {
+        if let Some(rgb) = RgbColor::from_css_str(current) {
+            *current = mix_rgb(rgb, tint_rgb, weight).to_hex();
+        }
+    };
+    tint_field(&mut tokens.surface_base, if is_oled { mix_amount * 0.45 } else { mix_amount });
+    tint_field(&mut tokens.surface_container, mix_amount);
+    tint_field(&mut tokens.surface_container_high, mix_amount * 0.95);
+    if is_dark {
+        tint_field(&mut tokens.surface_elevated, mix_amount * 0.9);
+    }
+    tint_field(&mut tokens.border_subtle, mix_amount * 1.15);
+
+    if let (Some(base), Some(container), Some(fg), Some(sec), Some(outline)) = (
+        RgbColor::from_css_str(&tokens.surface_base),
+        RgbColor::from_css_str(&tokens.surface_container),
+        RgbColor::from_css_str(&tokens.text_primary),
+        RgbColor::from_css_str(&tokens.text_secondary),
+        RgbColor::from_css_str(&tokens.border_outline),
+    ) {
+        let primary_safe = ensure_contrast_against(fg, base, 10.0, is_dark);
+        let secondary_safe = ensure_contrast_against(sec, container, 4.8, is_dark);
+        let outline_safe = ensure_contrast_against(outline, container, 3.1, is_dark);
+        tokens.text_primary = primary_safe.to_hex();
+        tokens.text_secondary = secondary_safe.to_hex();
+        tokens.border_outline = outline_safe.to_hex();
+    }
+}
+
+pub fn compute_tokens_for_options(
+    theme_attr: &str,
+    custom_accent_hex: Option<&str>,
+    surface_tint: &str,
+    material_you_seed: Option<RgbColor>,
+) -> ThemeTokensDto {
+    let (mut tokens, is_dark, is_oled) = match theme_attr {
+        "paper-light" => (paper_light_tokens(), false, false),
+        "darker" => (darker_tokens(), true, true),
+        _ => (reversi_tokens(), true, false),
+    };
+
+    apply_surface_tint(&mut tokens, surface_tint, is_dark, is_oled);
+
+    let accent_seed = normalize_custom_accent_hex(custom_accent_hex)
+        .and_then(|hex| RgbColor::from_css_str(&hex))
+        .or(material_you_seed);
+
+    if let Some(seed) = accent_seed {
+        apply_material_you_overrides(&mut tokens, seed, is_dark);
     }
 
     tokens
+}
+
+fn build_tokens(tm: &ThemeManager) -> ThemeTokensDto {
+    let attr = match tm.current_theme() {
+        AppTheme::Light => "paper-light",
+        AppTheme::Darker => "darker",
+        AppTheme::Ao3Reversi | AppTheme::Dark => "reversi",
+    };
+    let s = tm.settings();
+    let mu_seed = if tm.is_material_you() {
+        Some(tm.material_you_accent_color())
+    } else {
+        None
+    };
+    compute_tokens_for_options(
+        attr,
+        s.custom_accent_hex.as_deref(),
+        &s.custom_surface_tint,
+        mu_seed,
+    )
 }
 
 fn build_theme_state(tm: &ThemeManager) -> ThemeStateDto {
@@ -519,6 +829,8 @@ fn build_theme_state(tm: &ThemeManager) -> ThemeStateDto {
             mcp_allow_disk_reload: s.mcp_allow_disk_reload,
             mcp_require_chapter_revision: s.mcp_require_chapter_revision,
             mcp_http_enabled: s.mcp_http_enabled,
+            mcp_chapter_read_limit: s.mcp_chapter_read_limit.clamp(1, 50),
+            mcp_allow_full_chapter_read: s.mcp_allow_full_chapter_read,
             experimental_flags_acknowledged: s.experimental_flags_acknowledged,
             flag_skills_marketplace_live: s.flag_skills_marketplace_live,
             flag_community_github_skills: s.flag_community_github_skills,
@@ -534,13 +846,38 @@ fn build_theme_state(tm: &ThemeManager) -> ThemeStateDto {
             flag_zstd_project_compression: s.flag_zstd_project_compression,
             flag_legacy_json_ao3proj: s.flag_legacy_json_ao3proj,
             flag_eff_format_preview: s.flag_eff_format_preview,
-            flag_user_generated_themes: false,
+            flag_ao3_direct_upload: s.flag_ao3_direct_upload,
+            custom_accent_hex: normalize_custom_accent_hex(s.custom_accent_hex.as_deref()),
+            custom_surface_tint: normalize_surface_tint(&s.custom_surface_tint),
+            ui_texture: normalize_ui_texture(&s.ui_texture),
+            ui_corner_style: normalize_ui_corner_style(&s.ui_corner_style),
+            ui_density: normalize_ui_density(&s.ui_density),
+            ui_button_feel: normalize_ui_button_feel(&s.ui_button_feel),
+            antigravity_enabled: s.antigravity_enabled && s.allow_mcp_access,
+            antigravity_execution_mode: normalize_antigravity_execution_mode(
+                &s.antigravity_execution_mode,
+            ),
+            antigravity_default_model: s.antigravity_default_model.trim().to_string(),
+            antigravity_default_effort: normalize_antigravity_effort(&s.antigravity_default_effort),
+            antigravity_chromium_path: s.antigravity_chromium_path.trim().to_string(),
+            antigravity_show_thoughts: s.antigravity_show_thoughts,
+            antigravity_auto_compact: s.antigravity_auto_compact,
+            antigravity_auto_compact_threshold: s.antigravity_auto_compact_threshold.clamp(60, 95),
+            editor_agent_panel_open: s.editor_agent_panel_open && s.allow_mcp_access && s.antigravity_enabled,
+            ui_language: normalize_ui_language(&prefs.ui_language),
             prose_font: prefs.prose_font,
             code_font: prefs.code_font,
             prose_font_size: prefs.prose_font_size,
             preserve_tab_state: prefs.preserve_tab_state,
             context_menu_style: normalize_context_menu_style(&prefs.context_menu_style),
             pinned_plugin_ids: normalize_pinned_plugin_ids(&prefs.pinned_plugin_ids),
+            browser_disable_gif_render: prefs.browser_disable_gif_render,
+            browser_reject_oversized_images: prefs.browser_reject_oversized_images,
+            browser_max_image_download_mb: normalize_browser_max_image_mb(
+                prefs.browser_max_image_download_mb,
+            ),
+            browser_send_do_not_track: prefs.browser_send_do_not_track,
+            browser_disable_javascript: prefs.browser_disable_javascript,
         },
     }
 }
@@ -595,6 +932,14 @@ pub fn update_app_settings(
         preserve_tab_state: settings.preserve_tab_state,
         context_menu_style: normalize_context_menu_style(&settings.context_menu_style),
         pinned_plugin_ids: normalize_pinned_plugin_ids(&settings.pinned_plugin_ids),
+        ui_language: normalize_ui_language(&settings.ui_language),
+        browser_disable_gif_render: settings.browser_disable_gif_render,
+        browser_reject_oversized_images: settings.browser_reject_oversized_images,
+        browser_max_image_download_mb: normalize_browser_max_image_mb(
+            settings.browser_max_image_download_mb,
+        ),
+        browser_send_do_not_track: settings.browser_send_do_not_track,
+        browser_disable_javascript: settings.browser_disable_javascript,
     };
     prefs.save()?;
 
@@ -622,6 +967,8 @@ pub fn update_app_settings(
             s.mcp_allow_disk_reload = settings.mcp_allow_disk_reload;
             s.mcp_require_chapter_revision = settings.mcp_require_chapter_revision;
             s.mcp_http_enabled = settings.mcp_http_enabled;
+            s.mcp_chapter_read_limit = settings.mcp_chapter_read_limit.clamp(1, 50);
+            s.mcp_allow_full_chapter_read = settings.mcp_allow_full_chapter_read;
             s.experimental_flags_acknowledged = settings.experimental_flags_acknowledged;
             s.flag_skills_marketplace_live = settings.flag_skills_marketplace_live;
             s.flag_community_github_skills = settings.flag_community_github_skills;
@@ -637,8 +984,29 @@ pub fn update_app_settings(
             s.flag_zstd_project_compression = settings.flag_zstd_project_compression;
             s.flag_legacy_json_ao3proj = settings.flag_legacy_json_ao3proj;
             s.flag_eff_format_preview = settings.flag_eff_format_preview;
-            // Locked off for internal testing regardless of incoming IPC value.
-            s.flag_user_generated_themes = false;
+            s.flag_ao3_direct_upload = settings.flag_ao3_direct_upload;
+            s.custom_accent_hex = normalize_custom_accent_hex(settings.custom_accent_hex.as_deref());
+            s.custom_surface_tint = normalize_surface_tint(&settings.custom_surface_tint);
+            s.ui_texture = normalize_ui_texture(&settings.ui_texture);
+            s.ui_corner_style = normalize_ui_corner_style(&settings.ui_corner_style);
+            s.ui_density = normalize_ui_density(&settings.ui_density);
+            s.ui_button_feel = normalize_ui_button_feel(&settings.ui_button_feel);
+            s.antigravity_execution_mode =
+                normalize_antigravity_execution_mode(&settings.antigravity_execution_mode);
+            s.antigravity_default_model = settings.antigravity_default_model.trim().to_string();
+            s.antigravity_default_effort =
+                normalize_antigravity_effort(&settings.antigravity_default_effort);
+            s.antigravity_chromium_path = settings.antigravity_chromium_path.trim().to_string();
+            s.antigravity_show_thoughts = settings.antigravity_show_thoughts;
+            s.antigravity_auto_compact = settings.antigravity_auto_compact;
+            s.antigravity_auto_compact_threshold = settings.antigravity_auto_compact_threshold.clamp(60, 95);
+            if !settings.allow_mcp_access {
+                s.antigravity_enabled = false;
+                s.editor_agent_panel_open = false;
+            } else {
+                s.antigravity_enabled = settings.antigravity_enabled && s.antigravity_enabled;
+                s.editor_agent_panel_open = settings.editor_agent_panel_open && s.antigravity_enabled;
+            }
         });
 
         (build_theme_state(&tm), tm.settings().clone())
@@ -677,6 +1045,8 @@ pub fn reset_app_settings(
             s.mcp_allow_disk_reload = defaults.mcp_allow_disk_reload;
             s.mcp_require_chapter_revision = defaults.mcp_require_chapter_revision;
             s.mcp_http_enabled = defaults.mcp_http_enabled;
+            s.mcp_chapter_read_limit = defaults.mcp_chapter_read_limit;
+            s.mcp_allow_full_chapter_read = defaults.mcp_allow_full_chapter_read;
             s.experimental_flags_acknowledged = defaults.experimental_flags_acknowledged;
             s.flag_skills_marketplace_live = defaults.flag_skills_marketplace_live;
             s.flag_community_github_skills = defaults.flag_community_github_skills;
@@ -692,7 +1062,22 @@ pub fn reset_app_settings(
             s.flag_zstd_project_compression = defaults.flag_zstd_project_compression;
             s.flag_legacy_json_ao3proj = defaults.flag_legacy_json_ao3proj;
             s.flag_eff_format_preview = defaults.flag_eff_format_preview;
-            s.flag_user_generated_themes = false;
+            s.flag_ao3_direct_upload = defaults.flag_ao3_direct_upload;
+            s.custom_accent_hex = defaults.custom_accent_hex.clone();
+            s.custom_surface_tint = defaults.custom_surface_tint.clone();
+            s.ui_texture = defaults.ui_texture.clone();
+            s.ui_corner_style = defaults.ui_corner_style.clone();
+            s.ui_density = defaults.ui_density.clone();
+            s.ui_button_feel = defaults.ui_button_feel.clone();
+            s.antigravity_enabled = false;
+            s.antigravity_execution_mode = defaults.antigravity_execution_mode.clone();
+            s.antigravity_default_model = String::new();
+            s.antigravity_default_effort = defaults.antigravity_default_effort.clone();
+            s.antigravity_chromium_path = String::new();
+            s.antigravity_show_thoughts = defaults.antigravity_show_thoughts;
+            s.antigravity_auto_compact = defaults.antigravity_auto_compact;
+            s.antigravity_auto_compact_threshold = defaults.antigravity_auto_compact_threshold;
+            s.editor_agent_panel_open = false;
         });
 
         (build_theme_state(&tm), tm.settings().clone())
@@ -712,4 +1097,8 @@ pub async fn rescan_wallpaper_color() -> AppResult<ThemeStateDto> {
     })
     .await
     .map_err(|e| AppError::Project(format!("Wallpaper scan task failed: {}", e)))
+}
+
+pub(crate) fn build_current_theme_state(tm: &ThemeManager) -> ThemeStateDto {
+    build_theme_state(tm)
 }

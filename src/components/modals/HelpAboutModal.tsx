@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useI18n } from "../../i18n";
 import { api, copyToClipboard } from "../../lib/tauri";
 import type { AboutInfoDto, HelpTopicDto, UpdateCheckDto } from "../../types/ipc";
 import { Button } from "../ui/Button";
@@ -126,6 +127,7 @@ export function HelpAboutModal({
   onClose,
   onModeChange,
 }: HelpAboutModalProps) {
+  const { t } = useI18n();
   const searchId = useId();
   const prereleaseCheckboxId = useId();
   const [internalMode, setInternalMode] = useState<"help" | "about">(mode);
@@ -165,12 +167,12 @@ export function HelpAboutModal({
       }
     } catch (err) {
       setTopicsError(
-        err instanceof Error ? err.message : String(err || "Could not load help topics."),
+        err instanceof Error ? err.message : String(err || t("help.errTopics")),
       );
     } finally {
       setLoadingTopics(false);
     }
-  }, []);
+  }, [t]);
 
   const loadAbout = useCallback(async () => {
     setLoadingAbout(true);
@@ -183,12 +185,12 @@ export function HelpAboutModal({
       );
     } catch (err) {
       setAboutError(
-        err instanceof Error ? err.message : String(err || "Could not load application info."),
+        err instanceof Error ? err.message : String(err || t("help.errAbout")),
       );
     } finally {
       setLoadingAbout(false);
     }
-  }, [prereleaseTouched]);
+  }, [prereleaseTouched, t]);
 
   const handleCheckUpdates = useCallback(async () => {
     setCheckingUpdates(true);
@@ -199,12 +201,12 @@ export function HelpAboutModal({
     } catch (err) {
       setUpdateResult(null);
       setUpdateError(
-        err instanceof Error ? err.message : String(err || "Could not check for updates."),
+        err instanceof Error ? err.message : String(err || t("help.errUpdates")),
       );
     } finally {
       setCheckingUpdates(false);
     }
-  }, [includePrereleases]);
+  }, [includePrereleases, t]);
 
   useEffect(() => {
     if (!open) return;
@@ -252,16 +254,16 @@ export function HelpAboutModal({
     <ModalDialog
       open={open}
       onClose={onClose}
-      title={activeMode === "help" ? "Ensemble Help Guide" : "About Ensemble"}
+      title={activeMode === "help" ? t("help.titleHelp") : t("help.titleAbout")}
       subtitle={
         activeMode === "help"
-          ? "Documentation for AO3 workflows, Work Skins, Lore Graph, MCP, and plugins"
-          : "Application version, license, repository, and embedded MCP details"
+          ? t("help.subtitleHelp")
+          : t("help.subtitleAbout")
       }
       icon={activeMode === "help" ? "help" : "info"}
       size={activeMode === "help" ? "xl" : "md"}
       headerActions={
-        <div className="editor-mode-track" role="tablist" aria-label="Help and About modes">
+        <div className="editor-mode-track" role="tablist" aria-label={t("help.modesAria")}>
           <button
             type="button"
             role="tab"
@@ -270,7 +272,7 @@ export function HelpAboutModal({
             onClick={() => switchMode("help")}
           >
             <Icon name="menu_book" size={15} />
-            <span>Help Guide</span>
+            <span>{t("help.tabHelp")}</span>
           </button>
           <button
             type="button"
@@ -280,31 +282,31 @@ export function HelpAboutModal({
             onClick={() => switchMode("about")}
           >
             <Icon name="info" size={15} />
-            <span>About</span>
+            <span>{t("help.tabAbout")}</span>
           </button>
         </div>
       }
       footer={
         <Button variant="outlined" onClick={onClose}>
-          Close
+          {t("common.close")}
         </Button>
       }
     >
       {activeMode === "help" ? (
         loadingTopics && topics.length === 0 ? (
-          <LoadingStateCard title="Loading help documentation..." />
+          <LoadingStateCard title={t("help.loadingTopics")} />
         ) : topicsError ? (
           <ErrorStateCard
-            title="Could not load help topics"
+            title={t("help.errTopicsTitle")}
             cause={topicsError}
             onRetry={() => void loadHelp()}
           />
         ) : (
           <div className="help-layout">
-            <aside className="help-sidebar" aria-label="Help topics">
+            <aside className="help-sidebar" aria-label={t("help.topicsAria")}>
               <div className="form-field help-sidebar__search">
                 <label htmlFor={searchId} className="sr-only">
-                  Search help topics
+                  {t("help.searchLabel")}
                 </label>
                 <div className="search-input-wrap">
                   <Icon name="search" size={16} className="search-input-wrap__icon" />
@@ -314,7 +316,7 @@ export function HelpAboutModal({
                     className="form-input search-input-wrap__input"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search help topics..."
+                    placeholder={t("help.searchPlaceholder")}
                   />
                 </div>
               </div>
@@ -322,9 +324,9 @@ export function HelpAboutModal({
               {filteredTopics.length === 0 ? (
                 <EmptyStateCard
                   icon="search_off"
-                  title="No matching topics"
-                  description="Try a different keyword or clear the filter."
-                  actionLabel="Clear Search"
+                  title={t("help.noTopicsTitle")}
+                  description={t("help.noTopicsDesc")}
+                  actionLabel={t("help.clearSearch")}
                   onAction={() => setSearchQuery("")}
                   compact
                 />
@@ -353,7 +355,7 @@ export function HelpAboutModal({
               )}
             </aside>
 
-            <article className="help-article-pane" aria-label="Help topic article">
+            <article className="help-article-pane" aria-label={t("help.articleAria")}>
               {selectedTopic ? (
                 <div
                   className="help-article"
@@ -364,18 +366,18 @@ export function HelpAboutModal({
               ) : (
                 <EmptyStateCard
                   icon="menu_book"
-                  title="Select a help topic"
-                  description="Choose a topic from the sidebar to read its guide."
+                  title={t("help.selectTopicTitle")}
+                  description={t("help.selectTopicDesc")}
                 />
               )}
             </article>
           </div>
         )
       ) : loadingAbout && !about ? (
-        <LoadingStateCard title="Loading application info..." compact />
+        <LoadingStateCard title={t("help.loadingAbout")} compact />
       ) : aboutError ? (
         <ErrorStateCard
-          title="Could not load application info"
+          title={t("help.errAboutTitle")}
           cause={aboutError}
           onRetry={() => void loadAbout()}
           compact
@@ -385,7 +387,7 @@ export function HelpAboutModal({
           <div className="about-view__hero">
             <img
               src={appIconUrl}
-              alt="Ensemble application icon"
+              alt={t("help.iconAlt")}
               width={64}
               height={64}
               className="about-view__icon"
@@ -396,9 +398,13 @@ export function HelpAboutModal({
                 {about.name} v{about.version}
               </h3>
               <div className="about-view__badges">
-                <span className="status-pill">{about.license} License</span>
+                <span className="status-pill">
+                  {t("help.licenseBadge", { license: about.license })}
+                </span>
                 {(about.isPrerelease || about.version.includes("-")) && (
-                  <span className="status-pill about-view__prerelease-pill">Pre-release</span>
+                  <span className="status-pill about-view__prerelease-pill">
+                    {t("help.prereleaseBadge")}
+                  </span>
                 )}
               </div>
             </div>
@@ -408,7 +414,7 @@ export function HelpAboutModal({
 
           <div className="about-view__details">
             <div className="about-detail-row">
-              <span className="about-detail-row__label">Embedded MCP Port</span>
+              <span className="about-detail-row__label">{t("help.mcpPortLabel")}</span>
               <div className="about-detail-row__value-group">
                 <code className="about-code">ws://127.0.0.1:{about.mcpPort}</code>
                 <Button
@@ -417,13 +423,13 @@ export function HelpAboutModal({
                   icon={copiedEndpoint ? "check" : "content_copy"}
                   onClick={() => void handleCopyMcpEndpoint(about.mcpPort)}
                 >
-                  {copiedEndpoint ? "Copied" : "Copy"}
+                  {copiedEndpoint ? t("help.copied") : t("help.copy")}
                 </Button>
               </div>
             </div>
 
             <div className="about-detail-row">
-              <span className="about-detail-row__label">Repository</span>
+              <span className="about-detail-row__label">{t("help.repoLabel")}</span>
               <a
                 href={about.repository}
                 target="_blank"
@@ -440,9 +446,9 @@ export function HelpAboutModal({
             </div>
           </div>
 
-          <section className="about-updates" aria-label="Application updates">
+          <section className="about-updates" aria-label={t("help.updatesAria")}>
             <div className="about-updates__header">
-              <span className="about-detail-row__label">Updates</span>
+              <span className="about-detail-row__label">{t("help.updatesLabel")}</span>
               <Button
                 variant="outlined"
                 size="sm"
@@ -450,7 +456,7 @@ export function HelpAboutModal({
                 disabled={checkingUpdates}
                 onClick={() => void handleCheckUpdates()}
               >
-                {checkingUpdates ? "Checking..." : "Check for Updates"}
+                {checkingUpdates ? t("help.checking") : t("help.checkUpdates")}
               </Button>
             </div>
 
@@ -465,7 +471,7 @@ export function HelpAboutModal({
                 }}
               />
               <label htmlFor={prereleaseCheckboxId}>
-                Include pre-releases (rolling candidates)
+                {t("help.includePrereleases")}
               </label>
             </div>
 
@@ -474,14 +480,14 @@ export function HelpAboutModal({
                 <M3LoadingIndicator
                   size="compact"
                   layout="row"
-                  label="Checking GitHub Releases..."
+                  label={t("help.checkingGithub")}
                 />
               </div>
             ) : updateError ? (
               <div className="about-updates__alert is-error" role="alert">
                 <div className="about-updates__alert-head">
                   <Icon name="error" size={16} />
-                  <span>Could not check for updates</span>
+                  <span>{t("help.errUpdatesTitle")}</span>
                 </div>
                 <p className="about-updates__message">{updateError}</p>
                 <div className="about-updates__actions">
@@ -491,7 +497,7 @@ export function HelpAboutModal({
                     icon="refresh"
                     onClick={() => void handleCheckUpdates()}
                   >
-                    Retry
+                    {t("common.retry")}
                   </Button>
                 </div>
               </div>
@@ -501,15 +507,19 @@ export function HelpAboutModal({
                   <div className="about-updates__card-head">
                     <Icon name="new_releases" size={18} className="about-updates__icon-accent" />
                     <strong className="about-updates__title">
-                      Update available: v{updateResult.latestVersion}
+                      {t("help.updateAvailable", { version: updateResult.latestVersion })}
                     </strong>
                     {updateResult.prerelease && (
-                      <span className="status-pill about-view__prerelease-pill">Pre-release</span>
+                      <span className="status-pill about-view__prerelease-pill">
+                        {t("help.prereleaseBadge")}
+                      </span>
                     )}
                   </div>
                   {formatReleaseDate(updateResult.publishedAt) && (
                     <p className="about-updates__meta">
-                      Published {formatReleaseDate(updateResult.publishedAt)}
+                      {t("help.publishedDate", {
+                        date: formatReleaseDate(updateResult.publishedAt) ?? "",
+                      })}
                     </p>
                   )}
                   {updateResult.notesPreview && (
@@ -522,7 +532,7 @@ export function HelpAboutModal({
                       icon="open_in_new"
                       onClick={() => void api.openExternalReferenceUrl(updateResult.htmlUrl)}
                     >
-                      Open Release Page
+                      {t("help.openReleasePage")}
                     </Button>
                   </div>
                 </div>
@@ -531,12 +541,12 @@ export function HelpAboutModal({
                   <div className="about-updates__card-head">
                     <Icon name="check_circle" size={18} className="about-updates__icon-ok" />
                     <strong className="about-updates__title">
-                      You are up to date (v{updateResult.currentVersion}).
+                      {t("help.upToDate", { version: updateResult.currentVersion })}
                     </strong>
                   </div>
                   {updateResult.latestVersion !== updateResult.currentVersion && (
                     <p className="about-updates__meta">
-                      Latest published release: v{updateResult.latestVersion}.
+                      {t("help.latestRelease", { version: updateResult.latestVersion })}
                     </p>
                   )}
                   <div className="about-updates__actions">
@@ -546,14 +556,14 @@ export function HelpAboutModal({
                       icon="open_in_new"
                       onClick={() => void api.openExternalReferenceUrl(updateResult.htmlUrl)}
                     >
-                      View Releases
+                      {t("help.viewReleases")}
                     </Button>
                   </div>
                 </div>
               )
             ) : (
               <p className="about-updates__hint">
-                Check GitHub Releases for newer Ensemble builds.
+                {t("help.updatesHint")}
               </p>
             )}
           </section>

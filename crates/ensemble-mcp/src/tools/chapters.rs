@@ -1,4 +1,7 @@
-use super::{authorize_write, check_read, emit_tool_activity, err_text, ok_json, WriteAuthSpec};
+use super::{
+    authorize_chapter_read, authorize_write, check_read, emit_tool_activity, err_text, ok_json,
+    WriteAuthSpec,
+};
 use crate::security::ApprovalRiskLevel;
 use crate::server::EnsembleMcpService;
 use crate::workspace::{
@@ -125,7 +128,7 @@ impl EnsembleMcpService {
     }
 
     #[tool(
-        description = "Reads the full HTML content, title, word count, and revision hash of a specific chapter by its 0-based index.",
+        description = "Reads the full HTML content, title, word count, and revision hash of a specific chapter by its 0-based index. Reading beyond the configured chapter allowance prompts the author for read-only permission unless full chapter read access is enabled.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -133,10 +136,49 @@ impl EnsembleMcpService {
             open_world_hint = false
         )
     )]
-    async fn get_chapter(&self, Parameters(args): Parameters<GetChapterArgs>) -> CallToolResult {
+    async fn get_chapter(
+        &self,
+        Parameters(args): Parameters<GetChapterArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
         if let Err(err) = check_read(self, "get_chapter") {
             return err;
         }
+        let (target_label, is_active_chapter) = {
+            let ws = self.handler.workspace();
+            let guard = ws.lock();
+            let Some(proj) = guard.project.as_ref() else {
+                return err_text("No project is currently open in Ensemble.");
+            };
+            let Some(ch) = proj.chapters.get(args.chapter_index) else {
+                return err_text(format!(
+                    "Invalid chapterIndex {}. Project has {} chapter(s).",
+                    args.chapter_index,
+                    proj.chapters.len()
+                ));
+            };
+            (
+                format!("Chapter {} ({})", args.chapter_index + 1, ch.title),
+                proj.active_chapter_index == args.chapter_index,
+            )
+        };
+
+        let read_limit = self.handler.security().config().chapter_read_limit;
+        let raw_params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
+        if let Err(err) = authorize_chapter_read(
+            self,
+            args.chapter_index,
+            is_active_chapter,
+            target_label,
+            read_limit,
+            raw_params,
+            context,
+        )
+        .await
+        {
+            return err;
+        }
+
         let ws = self.handler.workspace();
         let guard = ws.lock();
         let Some(proj) = guard.project.as_ref() else {
@@ -176,7 +218,7 @@ impl EnsembleMcpService {
     }
 
     #[tool(
-        description = "Updates the HTML body and optional title of a specific chapter. Automatically sanitizes HTML for AO3 compliance unless sanitize=false.",
+        description = "Updates the HTML body and optional title of a single chapter. One chapter at a time: parallel or bulk chapter writes in one action block are blocked. Automatically sanitizes HTML for AO3 compliance unless sanitize=false.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -219,6 +261,17 @@ impl EnsembleMcpService {
             let label = format!("Chapter {} ({})", args.chapter_index + 1, ch.title);
             let preview = build_unified_preview(&ch.title, &old_html, &next_html, 80);
             (label, preview, ch.dirty_chapter)
+        };
+
+        let caller_for_slot = self.caller_session();
+        let _write_slot = match self.handler.security().try_acquire_chapter_write_slot(
+            &self.session_id,
+            &caller_for_slot.name,
+            "update_chapter_html",
+            &target_label,
+        ) {
+            Ok(slot) => slot,
+            Err(msg) => return err_text(msg),
         };
 
         let raw_params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
@@ -349,6 +402,17 @@ impl EnsembleMcpService {
             "New Chapter".to_string()
         } else {
             clean_title.clone()
+        };
+
+        let caller_for_slot = self.caller_session();
+        let _write_slot = match self.handler.security().try_acquire_chapter_write_slot(
+            &self.session_id,
+            &caller_for_slot.name,
+            "add_chapter",
+            &target_label,
+        ) {
+            Ok(slot) => slot,
+            Err(msg) => return err_text(msg),
         };
 
         let raw_params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
@@ -494,6 +558,17 @@ impl EnsembleMcpService {
             (label, diff, ch.dirty_chapter)
         };
 
+        let caller_for_slot = self.caller_session();
+        let _write_slot = match self.handler.security().try_acquire_chapter_write_slot(
+            &self.session_id,
+            &caller_for_slot.name,
+            "delete_chapter",
+            &target_label,
+        ) {
+            Ok(slot) => slot,
+            Err(msg) => return err_text(msg),
+        };
+
         let raw_params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
         if let Err(err) = authorize_write(
             self,
@@ -636,6 +711,17 @@ impl EnsembleMcpService {
                 );
             }
         }
+
+        let caller_for_slot = self.caller_session();
+        let _write_slot = match self.handler.security().try_acquire_chapter_write_slot(
+            &self.session_id,
+            &caller_for_slot.name,
+            "reorder_chapters",
+            "Chapter sequence",
+        ) {
+            Ok(slot) => slot,
+            Err(msg) => return err_text(msg),
+        };
 
         let raw_params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
         if let Err(err) = authorize_write(

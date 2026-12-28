@@ -3,41 +3,12 @@ use crate::state::AppState;
 use ensemble_mcp::McpServer;
 use ensemble_net::UpdateChecker;
 use serde::Serialize;
-use std::collections::HashSet;
 use std::process::Command;
-use sysinfo::{Pid, ProcessesToUpdate, System};
 use tauri::State;
 use url::Url;
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OsProcessTelemetryDto {
-    pub pid: u32,
-    pub name: String,
-    pub status: String,
-    pub cpu_percent: f32,
-    pub memory_bytes: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskManagerTelemetryDto {
-    pub app_version: String,
-    pub os_name: String,
-    pub cpu_count: usize,
-    pub total_memory_bytes: u64,
-    pub used_memory_bytes: u64,
-    pub process_memory_bytes: u64,
-    pub loaded_chapters: usize,
-    pub offloaded_chapters: usize,
-    pub autosaved_dirty_chapters: usize,
-    pub active_chapter_ram_bytes: usize,
-    pub offloaded_disk_bytes: usize,
-    pub work_skin_css_bytes: usize,
-    pub metadata_and_snapshots_bytes: usize,
-    pub lore_and_agentic_bytes: usize,
-    pub processes: Vec<OsProcessTelemetryDto>,
-}
+mod telemetry;
+pub use telemetry::{OsProcessTelemetryDto, TaskManagerTelemetryDto};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,70 +48,43 @@ pub struct UpdateCheckDto {
 }
 
 #[tauri::command]
-pub fn get_task_manager_telemetry(
+pub async fn get_task_manager_telemetry(
     state: State<'_, AppState>,
+    webview: tauri::Webview,
 ) -> AppResult<TaskManagerTelemetryDto> {
-    let mut sys = System::new();
-    sys.refresh_memory();
-    sys.refresh_cpu_all();
-    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let handler = state.handler.clone();
+    let plugins = state.plugin_manager.clone();
+    let server = state.mcp_server.clone();
+    let windows = state.plugin_windows.clone();
+    let browsers = state.browser_sessions.clone();
+    let ao3 = state.ao3_webview.clone();
+    #[cfg(windows)]
+    let webview_pids = telemetry::windows::webview_pids(webview).await;
+    #[cfg(not(windows))]
+    let _ = webview;
 
-    let self_pid = Pid::from_u32(std::process::id());
-    let mut selected_pids: HashSet<Pid> = HashSet::new();
-    selected_pids.insert(self_pid);
-
-    for _ in 0..3 {
-        for (pid, proc_info) in sys.processes() {
-            if let Some(parent) = proc_info.parent() {
-                if selected_pids.contains(&parent) {
-                    selected_pids.insert(*pid);
-                }
-            }
-        }
-    }
-
-    let mut processes: Vec<OsProcessTelemetryDto> = selected_pids
-        .iter()
-        .filter_map(|pid| {
-            sys.process(*pid).map(|proc_info| OsProcessTelemetryDto {
-                pid: pid.as_u32(),
-                name: proc_info.name().to_string_lossy().to_string(),
-                status: format!("{:?}", proc_info.status()),
-                cpu_percent: proc_info.cpu_usage(),
-                memory_bytes: proc_info.memory(),
-            })
-        })
-        .collect();
-
-    let self_u32 = self_pid.as_u32();
-    processes.sort_by_key(|p| if p.pid == self_u32 { 0 } else { p.pid });
-
-    let process_memory_bytes: u64 = processes.iter().map(|p| p.memory_bytes).sum();
-
-    let mem_stats = state
-        .handler
-        .with_project(|proj| proj.memory_stats())
-        .unwrap_or_default();
-
-    let os_name = System::name().unwrap_or_else(|| std::env::consts::OS.to_string());
-
-    Ok(TaskManagerTelemetryDto {
-        app_version: ensemble_core::APP_VERSION.to_string(),
-        os_name,
-        cpu_count: sys.cpus().len(),
-        total_memory_bytes: sys.total_memory(),
-        used_memory_bytes: sys.used_memory(),
-        process_memory_bytes,
-        loaded_chapters: mem_stats.loaded_chapters,
-        offloaded_chapters: mem_stats.offloaded_chapters,
-        autosaved_dirty_chapters: mem_stats.autosaved_dirty_chapters,
-        active_chapter_ram_bytes: mem_stats.active_chapter_ram_bytes,
-        offloaded_disk_bytes: mem_stats.offloaded_disk_bytes,
-        work_skin_css_bytes: mem_stats.work_skin_css_bytes,
-        metadata_and_snapshots_bytes: mem_stats.metadata_and_snapshots_bytes,
-        lore_and_agentic_bytes: mem_stats.lore_and_agentic_bytes,
-        processes,
+    tokio::task::spawn_blocking(move || {
+        let mut sample = telemetry::sample(
+            #[cfg(windows)]
+            webview_pids,
+        );
+        sample.project = handler.with_project(|project| project.memory_stats().into());
+        sample.mcp_running = server.is_running();
+        sample.mcp_clients = server.connected_client_count();
+        sample.ao3_browser_open = ao3.lock().is_open;
+        sample.plugin_browsers = browsers
+            .lock()
+            .values()
+            .filter(|b| b.is_open && b.source_kind == "plugin")
+            .count();
+        sample.plugin_windows = windows.lock().values().filter(|w| w.visible).count();
+        sample.plugins = plugins
+            .try_lock()
+            .map(|manager| manager.plugin_metadata().map(Into::into).collect());
+        sample
     })
+    .await
+    .map_err(|e| AppError::Validation(format!("Task Manager sampling failed: {e}")))
 }
 
 #[tauri::command]

@@ -35,6 +35,9 @@ rand.workspace = true
 subtle.workspace = true
 log.workspace = true
 similar.workspace = true
+tar.workspace = true
+flate2.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

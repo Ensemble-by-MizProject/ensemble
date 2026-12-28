@@ -6,6 +6,7 @@ pub mod llama;
 pub mod resources;
 pub mod security;
 pub mod server;
+pub mod skill_archive;
 pub mod skill_security;
 pub mod skills_bundle;
 pub mod tools;
@@ -33,6 +34,14 @@ pub use security::{
 };
 pub use server::{
     EnsembleMcpService, McpAgentSession, McpHandler, McpServer, McpTestResult, DEFAULT_MCP_PORT,
+};
+pub use skill_archive::{
+    inspect_local_skill_package, install_local_skill_package_candidates, is_supported_skill_package_path,
+    is_valid_skill_category, is_valid_skill_subcategory, skill_package_format,
+    skill_subcategories_for, validate_bundled_skill_frontmatter, FrontmatterValidationResult,
+    LocalSkillPackageCandidate, LocalSkillPackageInspection, LocalSkillPackageInstallOutcome,
+    StagedLocalSkillCandidate, MAX_SKILL_ARCHIVE_BYTES, MAX_SKILL_ARCHIVE_ENTRIES,
+    MAX_SKILL_ARCHIVE_UNCOMPRESSED_BYTES, SKILL_CATEGORIES,
 };
 pub use skill_security::{
     format_community_skill_uri, import_validated_community_skill, import_validated_skill,

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../../i18n";
 import type { EditorMode } from "../../types/ipc";
 import type { SearchResultSummary } from "./RichTextEditor";
 
@@ -35,6 +36,7 @@ export function FindReplaceBar({
   onReplaceCurrent,
   onReplaceAll,
 }: FindReplaceBarProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [replacement, setReplacement] = useState("");
   const [matchCase, setMatchCase] = useState(false);
@@ -65,22 +67,25 @@ export function FindReplaceBar({
 
   const modeLabel =
     mode === "rich"
-      ? "Rich Text"
+      ? t("editor.tab.rich")
       : mode === "html"
-        ? "Raw HTML"
-        : "Work Skin CSS";
+        ? t("editor.tab.html")
+        : t("editor.tab.css");
 
   const countText = !query
-    ? "0 matches"
+    ? t("editor.find.zeroMatches")
     : summary.count === 0
-      ? "No matches"
-      : `${summary.currentIndex} of ${summary.count}`;
+      ? t("editor.find.noMatches")
+      : t("editor.find.matchOf", {
+          current: summary.currentIndex,
+          total: summary.count,
+        });
 
   return (
     <div
       className="find-replace-bar"
       role="search"
-      aria-label={`Find and replace in ${modeLabel}`}
+      aria-label={t("editor.find.barAria", { mode: modeLabel })}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
@@ -93,8 +98,16 @@ export function FindReplaceBar({
           type="button"
           className="find-toggle-replace-btn"
           aria-expanded={showReplace}
-          aria-label={showReplace ? "Hide replace fields" : "Show replace fields"}
-          title={showReplace ? "Hide Replace" : "Show Replace (Ctrl+R)"}
+          aria-label={
+            showReplace
+              ? t("editor.find.hideReplaceAria")
+              : t("editor.find.showReplaceAria")
+          }
+          title={
+            showReplace
+              ? t("editor.find.hideReplaceTitle")
+              : t("editor.find.showReplaceTitle")
+          }
           onClick={onToggleReplace}
         >
           <span className="material-symbols-rounded" aria-hidden="true">
@@ -104,14 +117,14 @@ export function FindReplaceBar({
 
         <div className="find-input-group">
           <label htmlFor="editor-find-input" className="sr-only">
-            Find text in {modeLabel}
+            {t("editor.find.inputLabel", { mode: modeLabel })}
           </label>
           <input
             ref={findInputRef}
             id="editor-find-input"
             type="text"
             className="find-text-input"
-            placeholder={`Find in ${modeLabel}...`}
+            placeholder={t("editor.find.inputPlaceholder", { mode: modeLabel })}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -129,8 +142,8 @@ export function FindReplaceBar({
             type="button"
             className={`find-case-btn${matchCase ? " is-active" : ""}`}
             aria-pressed={matchCase}
-            aria-label="Match case"
-            title="Match case"
+            aria-label={t("editor.find.matchCase")}
+            title={t("editor.find.matchCase")}
             onClick={() => setMatchCase((prev) => !prev)}
           >
             Aa
@@ -146,8 +159,8 @@ export function FindReplaceBar({
             type="button"
             className="toolbar-icon-btn"
             disabled={!query || summary.count === 0}
-            aria-label="Previous match"
-            title="Previous match (Shift+Enter)"
+            aria-label={t("editor.find.prevMatchAria")}
+            title={t("editor.find.prevMatchTitle")}
             onClick={() => setSummary(onFindPrev(query, matchCase))}
           >
             <span className="material-symbols-rounded" aria-hidden="true">
@@ -158,8 +171,8 @@ export function FindReplaceBar({
             type="button"
             className="toolbar-icon-btn"
             disabled={!query || summary.count === 0}
-            aria-label="Next match"
-            title="Next match (Enter)"
+            aria-label={t("editor.find.nextMatchAria")}
+            title={t("editor.find.nextMatchTitle")}
             onClick={() => setSummary(onFindNext(query, matchCase))}
           >
             <span className="material-symbols-rounded" aria-hidden="true">
@@ -169,8 +182,8 @@ export function FindReplaceBar({
           <button
             type="button"
             className="toolbar-icon-btn"
-            aria-label="Close find and replace"
-            title="Close (Escape)"
+            aria-label={t("editor.find.closeAria")}
+            title={t("editor.find.closeTitle")}
             onClick={onClose}
           >
             <span className="material-symbols-rounded" aria-hidden="true">
@@ -184,13 +197,13 @@ export function FindReplaceBar({
         <div className="find-replace-row find-replace-secondary">
           <div className="find-input-group">
             <label htmlFor="editor-replace-input" className="sr-only">
-              Replace with
+              {t("editor.find.replaceLabel")}
             </label>
             <input
               id="editor-replace-input"
               type="text"
               className="find-text-input"
-              placeholder="Replace with..."
+              placeholder={t("editor.find.replacePlaceholder")}
               value={replacement}
               onChange={(e) => setReplacement(e.target.value)}
               onKeyDown={(e) => {
@@ -211,7 +224,7 @@ export function FindReplaceBar({
                 setSummary(onReplaceCurrent(query, replacement, matchCase))
               }
             >
-              Replace
+              {t("editor.find.replaceBtn")}
             </button>
             <button
               type="button"
@@ -222,12 +235,12 @@ export function FindReplaceBar({
                 setSummary({ count: 0, currentIndex: 0 });
                 setStatusNote(
                   replaced === 1
-                    ? "Replaced 1 match"
-                    : `Replaced ${replaced} matches`,
+                    ? t("editor.find.replacedOne")
+                    : t("editor.find.replacedMany", { count: replaced }),
                 );
               }}
             >
-              Replace All
+              {t("editor.find.replaceAllBtn")}
             </button>
           </div>
         </div>

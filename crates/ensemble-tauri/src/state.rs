@@ -40,6 +40,10 @@ pub struct PluginWidgetDescriptor {
     pub callback: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,6 +93,21 @@ pub struct StagedRemoteSkillInspection {
     pub candidates: BTreeMap<String, ensemble_mcp::RemoteSkillInstallCandidate>,
 }
 
+#[derive(Debug, Clone)]
+pub struct StagedLocalSkillPackage {
+    pub inspection_id: String,
+    pub local_dev: bool,
+    pub candidates: BTreeMap<String, ensemble_mcp::StagedLocalSkillCandidate>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StagedAo3UploadInspection {
+    pub verification_token: String,
+    pub report: ensemble_to_ao3::Ao3VerificationReport,
+    pub chapter_html: String,
+    pub chapter_title: String,
+}
+
 pub struct AppState {
     pub handler: Arc<McpHandler>,
     pub mcp_server: Arc<McpServer>,
@@ -103,7 +122,12 @@ pub struct AppState {
     pub deleted_chapters_undo: Arc<Mutex<Vec<DeletedChapterEntry>>>,
     pub approved_paths: Arc<Mutex<ApprovedPathStore>>,
     pub staged_remote_skills: Arc<Mutex<Option<StagedRemoteSkillInspection>>>,
+    pub staged_local_skill_package: Arc<Mutex<Option<StagedLocalSkillPackage>>>,
+    pub staged_ao3_upload: Arc<Mutex<Option<StagedAo3UploadInspection>>>,
+    pub ao3_vault_status_cache: Arc<Mutex<Option<ensemble_to_ao3::Ao3VaultStatus>>>,
+    pub last_ao3_write_at: Arc<Mutex<Option<std::time::Instant>>>,
     pub wrangling_index: Arc<Mutex<ensemble_net::wrangling::LoadedWranglingIndex>>,
+    pub agent_registry: Arc<ensemble_third_party_agents_integration::CloudAgentRegistry>,
 }
 
 impl AppState {
@@ -126,7 +150,14 @@ impl AppState {
             deleted_chapters_undo: Arc::new(Mutex::new(Vec::new())),
             approved_paths: Arc::new(Mutex::new(ApprovedPathStore::default())),
             staged_remote_skills: Arc::new(Mutex::new(None)),
+            staged_local_skill_package: Arc::new(Mutex::new(None)),
+            staged_ao3_upload: Arc::new(Mutex::new(None)),
+            ao3_vault_status_cache: Arc::new(Mutex::new(None)),
+            last_ao3_write_at: Arc::new(Mutex::new(None)),
             wrangling_index: Arc::new(Mutex::new(wrangling_index)),
+            agent_registry: Arc::new(
+                ensemble_third_party_agents_integration::CloudAgentRegistry::with_defaults(),
+            ),
         }
     }
 

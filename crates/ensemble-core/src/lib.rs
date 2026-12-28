@@ -1,3 +1,4 @@
+pub mod agent_chats;
 pub mod agentic;
 pub mod archive;
 pub mod chapter;
@@ -12,6 +13,7 @@ pub mod paths;
 pub mod project;
 pub mod prompt_guard;
 pub mod serializer;
+pub mod snapshots;
 
 pub const APP_VERSION: &str = env!("ENSEMBLE_BUILD_VERSION");
 
@@ -32,6 +34,13 @@ pub fn is_exact_loopback_url(raw: &str, parsed_host: &str) -> bool {
     host.eq_ignore_ascii_case(parsed_host)
 }
 
+pub use agent_chats::{
+    default_haa2a_participants, default_participants_for_kind, derive_chat_title,
+    estimate_text_tokens, generate_chat_id, make_agent_stats_key, normalize_project_key,
+    validate_chat_id, AgentChatMessageRecord, AgentChatStore, AgentConversation,
+    AgentConversationKind, AgentConversationSummary, AgentParticipantConfig,
+    AgentParticipantStats, AgentTokenUsage,
+};
 pub use agentic::{AgentModelHistoryEntry, AgenticData};
 pub use archive::{ZstdArchive, EFF_MAGIC, EFF_MIME_TYPE};
 pub use chapter::Chapter;

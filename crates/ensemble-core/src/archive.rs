@@ -115,6 +115,19 @@ impl ZstdArchive {
         h4 == ZSTD_MAGIC || h4 == ZIP_MAGIC || h4 == ZIP_EMPTY_MAGIC || h4 == ZIP_SPANNED_MAGIC
     }
 
+    // A growing history must never replace the last save with an unreadable archive.
+    fn validate_output(entries: &BTreeMap<String, Vec<u8>>, raw: usize, encoded: usize) -> Result<(), String> {
+        if entries.len() > MAX_ARCHIVE_ENTRIES
+            || entries.values().any(|v| v.len() > MAX_ARCHIVE_ENTRY_BYTES)
+            || raw > MAX_DECOMPRESSED_ARCHIVE_BYTES
+            || encoded > MAX_COMPRESSED_ARCHIVE_BYTES
+            || (raw > RATIO_CHECK_MIN_BYTES && raw > encoded.saturating_mul(MAX_DECOMPRESSION_RATIO))
+        {
+            return Err("Project and history exceed archive limits. The previous file was kept.".into());
+        }
+        Ok(())
+    }
+
     fn encode_tar_zstd(file_entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
         let mut tar_buf = Vec::new();
         {
@@ -133,8 +146,11 @@ impl ZstdArchive {
                 .finish()
                 .map_err(|e| format!("Failed to finalize tar container: {}", e))?;
         }
-        zstd::stream::encode_all(Cursor::new(tar_buf), 3)
-            .map_err(|e| format!("Zstandard compression failed: {}", e))
+        let raw = tar_buf.len();
+        let encoded = zstd::stream::encode_all(Cursor::new(tar_buf), 3)
+            .map_err(|e| format!("Zstandard compression failed: {}", e))?;
+        Self::validate_output(file_entries, raw, encoded.len())?;
+        Ok(encoded)
     }
 
     fn encode_zip(file_entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
@@ -154,6 +170,8 @@ impl ZstdArchive {
             zip.finish()
                 .map_err(|e| format!("ZIP finish failed: {}", e))?;
         }
+        let raw = file_entries.values().map(Vec::len).sum();
+        Self::validate_output(file_entries, raw, zip_buf.get_ref().len())?;
         Ok(zip_buf.into_inner())
     }
 
@@ -195,6 +213,9 @@ impl ZstdArchive {
             Self::encode_zip(&eff_entries)?
         };
 
+        if inner_bytes.len() + EFF_MAGIC.len() > MAX_COMPRESSED_ARCHIVE_BYTES {
+            return Err("Project exceeds the EFF archive size limit.".into());
+        }
         let mut output = Vec::with_capacity(EFF_MAGIC.len() + inner_bytes.len());
         output.extend_from_slice(&EFF_MAGIC);
         output.extend_from_slice(&inner_bytes);

@@ -10,6 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useI18n } from "../i18n";
 import { api } from "../lib/tauri";
 import type {
   LoreGraphConnectorDto,
@@ -22,6 +23,7 @@ import { SelectField, type SelectOption } from "../components/ui/SelectField";
 import { EmptyStateCard, ErrorStateCard, LoadingStateCard } from "../components/ui/StateCards";
 
 export interface LoreScreenProps {
+  initialTab?: LoreTabId;
   hasProject: boolean;
   projectTitle?: string;
   onBack: () => void;
@@ -29,48 +31,48 @@ export interface LoreScreenProps {
   onWorkspaceDirty?: () => void;
 }
 
-const NODE_TYPE_OPTIONS: SelectOption[] = [
-  { value: "character", label: "Character" },
-  { value: "location", label: "Location" },
-  { value: "event", label: "Event" },
-  { value: "item", label: "Item" },
-  { value: "faction", label: "Faction" },
-  { value: "concept", label: "Concept" },
-  { value: "plot_point", label: "Plot Point" },
+const NODE_TYPE_VALUES = [
+  "character",
+  "location",
+  "event",
+  "item",
+  "faction",
+  "concept",
+  "plot_point",
+] as const;
+
+const ARROW_TYPE_VALUES: { value: string; key: "directional" | "mutual" | "undirected" | "severed" }[] = [
+  { value: "->", key: "directional" },
+  { value: "<->", key: "mutual" },
+  { value: "--", key: "undirected" },
+  { value: "-x", key: "severed" },
 ];
 
-const ARROW_TYPE_OPTIONS: SelectOption[] = [
-  { value: "->", label: "Directional (->)" },
-  { value: "<->", label: "Mutual (<->)" },
-  { value: "--", label: "Undirected (--)" },
-  { value: "-x", label: "Severed (-x)" },
+const NODE_COLOR_SWATCHES: { hex: string; key: "crimson" | "cobalt" | "amber" | "emerald" | "violet" | "slate" }[] = [
+  { hex: "#990000", key: "crimson" },
+  { hex: "#3b82f6", key: "cobalt" },
+  { hex: "#f59e0b", key: "amber" },
+  { hex: "#10b981", key: "emerald" },
+  { hex: "#8b5cf6", key: "violet" },
+  { hex: "#64748b", key: "slate" },
 ];
 
-const NODE_COLOR_SWATCHES: { hex: string; name: string }[] = [
-  { hex: "#990000", name: "Crimson" },
-  { hex: "#3b82f6", name: "Cobalt" },
-  { hex: "#f59e0b", name: "Amber" },
-  { hex: "#10b981", name: "Emerald" },
-  { hex: "#8b5cf6", name: "Violet" },
-  { hex: "#64748b", name: "Slate" },
+export type LoreTabId = "entities" | "timeline" | "conflicts" | "graph";
+
+export const LORE_TAB_DEFS: { id: LoreTabId; icon: string }[] = [
+  { id: "entities", icon: "category" },
+  { id: "timeline", icon: "timeline" },
+  { id: "conflicts", icon: "warning" },
+  { id: "graph", icon: "account_tree" },
 ];
 
-type LoreTabId = "entities" | "timeline" | "conflicts" | "graph";
-
-const LORE_TABS: { id: LoreTabId; label: string; icon: string }[] = [
-  { id: "entities", label: "Entities", icon: "category" },
-  { id: "timeline", label: "Timeline", icon: "timeline" },
-  { id: "conflicts", label: "Conflicts", icon: "warning" },
-  { id: "graph", label: "Lore Graph", icon: "account_tree" },
-];
-
-const ENTITY_CATEGORY_OPTIONS: SelectOption[] = [
-  { value: "Location", label: "Location" },
-  { value: "Character", label: "Character" },
-  { value: "Faction", label: "Faction" },
-  { value: "Item", label: "Item" },
-  { value: "Concept", label: "Concept" },
-  { value: "Event", label: "Event" },
+const ENTITY_CATEGORY_DEFS: { value: string; key: "location" | "character" | "faction" | "item" | "concept" | "event" }[] = [
+  { value: "Location", key: "location" },
+  { value: "Character", key: "character" },
+  { value: "Faction", key: "faction" },
+  { value: "Item", key: "item" },
+  { value: "Concept", key: "concept" },
+  { value: "Event", key: "event" },
 ];
 
 function computeConnectorEndpoints(
@@ -107,20 +109,54 @@ function computeConnectorEndpoints(
 }
 
 export function LoreScreen({
+  initialTab = "entities",
   hasProject,
   projectTitle,
   onBack,
   showHeaderBack = true,
   onWorkspaceDirty,
 }: LoreScreenProps) {
+  const { t } = useI18n();
   const baseId = useId();
+  const nodeTypeOptions = useMemo<SelectOption[]>(
+    () =>
+      NODE_TYPE_VALUES.map((value) => ({
+        value,
+        label: t(`lore.nodeType.${value}`),
+      })),
+    [t],
+  );
+  const arrowTypeOptions = useMemo<SelectOption[]>(
+    () =>
+      ARROW_TYPE_VALUES.map((item) => ({
+        value: item.value,
+        label: t(`lore.arrow.${item.key}`),
+      })),
+    [t],
+  );
+  const entityCategoryOptions = useMemo<SelectOption[]>(
+    () =>
+      ENTITY_CATEGORY_DEFS.map((item) => ({
+        value: item.value,
+        label: t(`lore.category.${item.key}`),
+      })),
+    [t],
+  );
+  const loreTabs = useMemo(
+    () =>
+      LORE_TAB_DEFS.map((tab) => ({
+        ...tab,
+        label: t(`lore.tab.${tab.id}`),
+      })),
+    [t],
+  );
   const stageRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const inspectorLabelRef = useRef<HTMLInputElement | null>(null);
   const hasAutoFittedRef = useRef(false);
   const latestDragPosRef = useRef<{ nodeId: string; x: number; y: number } | null>(null);
   const justDraggedNodeRef = useRef(false);
-  const [activeTab, setActiveTab] = useState<LoreTabId>("entities");
+  const [activeTab, setActiveTab] = useState<LoreTabId>(initialTab);
 
   const [lore, setLore] = useState<LoreWorkspaceDto | null>(null);
   const [loading, setLoading] = useState(false);
@@ -227,25 +263,25 @@ export function LoreScreen({
       }
     } catch (err) {
       setLoadError(
-        err instanceof Error ? err.message : String(err || "Could not load Lore workspace."),
+        err instanceof Error ? err.message : String(err || t("lore.loadErrorFallback")),
       );
     } finally {
       setLoading(false);
     }
-  }, [hasProject]);
+  }, [hasProject, t]);
 
   useEffect(() => {
     void loadLore();
   }, [loadLore]);
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const idx = LORE_TABS.findIndex((t) => t.id === activeTab);
+    const idx = loreTabs.findIndex((tItem) => tItem.id === activeTab);
     if (event.key === "ArrowRight") {
       event.preventDefault();
-      setActiveTab(LORE_TABS[(idx + 1) % LORE_TABS.length].id);
+      setActiveTab(loreTabs[(idx + 1) % loreTabs.length].id);
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
-      setActiveTab(LORE_TABS[(idx - 1 + LORE_TABS.length) % LORE_TABS.length].id);
+      setActiveTab(loreTabs[(idx - 1 + loreTabs.length) % loreTabs.length].id);
     }
   };
 
@@ -254,7 +290,7 @@ export function LoreScreen({
     if (addingEntity) return;
     const trimmedName = entName.trim();
     if (!trimmedName) {
-      setActionError("Entity name cannot be empty.");
+      setActionError(t("lore.err.entityNameEmpty"));
       return;
     }
 
@@ -263,7 +299,7 @@ export function LoreScreen({
     try {
       const tags = entTags
         .split(",")
-        .map((t) => t.trim())
+        .map((tag) => tag.trim())
         .filter(Boolean);
       const updated = await api.addLoreEntity(
         trimmedName,
@@ -278,7 +314,7 @@ export function LoreScreen({
       onWorkspaceDirty?.();
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : String(err || "Could not add lore entity."),
+        err instanceof Error ? err.message : String(err || t("lore.err.addEntity")),
       );
     } finally {
       setAddingEntity(false);
@@ -295,7 +331,7 @@ export function LoreScreen({
       onWorkspaceDirty?.();
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : String(err || "Could not delete lore entity."),
+        err instanceof Error ? err.message : String(err || t("lore.err.deleteEntity")),
       );
     } finally {
       setDeletingEntityId(null);
@@ -307,7 +343,7 @@ export function LoreScreen({
     if (addingEvent) return;
     const trimmedTitle = evTitle.trim();
     if (!trimmedTitle) {
-      setActionError("Timeline event title cannot be empty.");
+      setActionError(t("lore.err.eventTitleEmpty"));
       return;
     }
 
@@ -328,7 +364,7 @@ export function LoreScreen({
       onWorkspaceDirty?.();
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : String(err || "Could not add timeline event."),
+        err instanceof Error ? err.message : String(err || t("lore.err.addEvent")),
       );
     } finally {
       setAddingEvent(false);
@@ -363,7 +399,7 @@ export function LoreScreen({
       applyLoreGraphUpdate(updated);
     } catch (err) {
       setDslError(
-        err instanceof Error ? err.message : String(err || "Could not parse .grph DSL."),
+        err instanceof Error ? err.message : String(err || t("lore.err.parseDsl")),
       );
     } finally {
       setApplyingDsl(false);
@@ -596,7 +632,7 @@ export function LoreScreen({
     setActionError("");
     try {
       const updated = await api.upsertLoreGraphNode({
-        label: `Story Node ${existingCount + 1}`,
+        label: t("lore.graph.defaultNodeLabel", { num: existingCount + 1 }),
         nodeType: "concept",
         x: Math.round(spawnX),
         y: Math.round(spawnY),
@@ -618,7 +654,7 @@ export function LoreScreen({
     event?.preventDefault();
     if (!selectedNode || savingNode) return;
     if (!nodeLabel.trim()) {
-      setActionError("Node label cannot be empty.");
+      setActionError(t("lore.err.nodeLabelEmpty"));
       return;
     }
     setSavingNode(true);
@@ -907,13 +943,13 @@ export function LoreScreen({
 
   const entityLinkOptions: SelectOption[] = useMemo(
     () => [
-      { value: "", label: "None (unlinked)" },
+      { value: "", label: t("lore.graph.noneUnlinked") },
       ...(lore?.entities ?? []).map((e) => ({
         value: e.id,
         label: `${e.name} (${e.category})`,
       })),
     ],
-    [lore?.entities],
+    [lore?.entities, t],
   );
 
   const connectTargetOptions: SelectOption[] = useMemo(
@@ -925,13 +961,13 @@ export function LoreScreen({
   );
 
   return (
-    <section className="lore-screen" aria-label="Lore and Notes workspace">
+    <section className="lore-screen" aria-label={t("lore.ariaLabel")}>
       <header className="lore-screen__header">
         <div className="lore-screen__header-left">
           {showHeaderBack && (
             <>
               <Button variant="text" size="sm" icon="arrow_back" onClick={onBack}>
-                Back to Editor
+                {t("lore.backToEditor")}
               </Button>
               <span className="lore-screen__divider" aria-hidden="true" />
             </>
@@ -939,7 +975,7 @@ export function LoreScreen({
           <div className="lore-screen__title-group">
             <Icon name="account_tree" size={20} className="lore-screen__icon" />
             <div>
-              <h1 className="lore-screen__title">Lore & Notes</h1>
+              <h1 className="lore-screen__title">{t("lore.title")}</h1>
               {projectTitle && (
                 <p className="lore-screen__subtitle">{projectTitle}</p>
               )}
@@ -950,10 +986,10 @@ export function LoreScreen({
         <div
           className="editor-mode-track"
           role="tablist"
-          aria-label="Lore sections"
+          aria-label={t("lore.tabsAria")}
           onKeyDown={handleTabKeyDown}
         >
-          {LORE_TABS.map((tab) => {
+          {loreTabs.map((tab) => {
             const isSelected = activeTab === tab.id;
             const badgeCount =
               tab.id === "entities"
@@ -991,9 +1027,9 @@ export function LoreScreen({
           <div className="lore-screen__center-state">
             <EmptyStateCard
               icon="folder_off"
-              title="No active project open"
-              description="Open or create a project to manage Lore entities, timeline events, conflicts, and the Lore Graph."
-              actionLabel="Back to Editor"
+              title={t("lore.noProjectTitle")}
+              description={t("lore.noProjectDesc")}
+              actionLabel={t("lore.backToEditor")}
               actionIcon="arrow_back"
               onAction={onBack}
             />
@@ -1001,14 +1037,14 @@ export function LoreScreen({
         ) : loading && !lore ? (
           <div className="lore-screen__center-state">
             <LoadingStateCard
-              title="Loading Lore workspace..."
-              detail="Reading entities, timeline events, continuity checks, and .grph topology."
+              title={t("lore.loadingTitle")}
+              detail={t("lore.loadingDetail")}
             />
           </div>
         ) : loadError && !lore ? (
           <div className="lore-screen__center-state">
             <ErrorStateCard
-              title="Could not load Lore workspace"
+              title={t("lore.loadErrorTitle")}
               cause={loadError}
               onRetry={() => void loadLore()}
             />
@@ -1032,15 +1068,15 @@ export function LoreScreen({
                 <div className="lore-list-col">
                   <div className="lore-col-header">
                     <h2 className="lore-col-header__title">
-                      Worldbuilding Entities ({lore.entities.length})
+                      {t("lore.entities.heading", { count: lore.entities.length })}
                     </h2>
                   </div>
 
                   {lore.entities.length === 0 ? (
                     <EmptyStateCard
                       icon="category"
-                      title="No lore entities yet"
-                      description="Add characters, locations, factions, or items using the form on the right."
+                      title={t("lore.entities.emptyTitle")}
+                      description={t("lore.entities.emptyDesc")}
                     />
                   ) : (
                     <div className="lore-card-list" role="list">
@@ -1055,7 +1091,7 @@ export function LoreScreen({
                               variant="icon"
                               size="sm"
                               icon="delete"
-                              aria-label={`Delete ${entity.name}`}
+                              aria-label={t("lore.entities.deleteAria", { name: entity.name })}
                               disabled={deletingEntityId === entity.id}
                               onClick={() => void handleDeleteEntity(entity.id)}
                             />
@@ -1072,7 +1108,7 @@ export function LoreScreen({
                               ))}
                               {entity.chaptersReferenced.map((ch) => (
                                 <span key={ch} className="tag-chip is-muted">
-                                  Ch. {ch}
+                                  {t("lore.entities.chapterShort", { chapter: ch })}
                                 </span>
                               ))}
                             </div>
@@ -1083,13 +1119,13 @@ export function LoreScreen({
                   )}
                 </div>
 
-                <aside className="lore-form-col" aria-label="Add lore entity">
+                <aside className="lore-form-col" aria-label={t("lore.entities.formAria")}>
                   <form className="lore-panel-form" onSubmit={handleAddEntity}>
-                    <h2 className="lore-panel-form__title">Add Lore Entity</h2>
+                    <h2 className="lore-panel-form__title">{t("lore.entities.formTitle")}</h2>
 
                     <div className="form-field">
                       <label htmlFor={`${baseId}-ent-name`} className="form-field__label">
-                        Entity Name
+                        {t("lore.entities.nameLabel")}
                       </label>
                       <input
                         id={`${baseId}-ent-name`}
@@ -1097,23 +1133,23 @@ export function LoreScreen({
                         className="form-input"
                         value={entName}
                         onChange={(e) => setEntName(e.target.value)}
-                        placeholder="Pier 4 Boathouse"
+                        placeholder={t("lore.entities.namePlaceholder")}
                         disabled={addingEntity}
                       />
                     </div>
 
                     <SelectField
                       id={`${baseId}-ent-cat`}
-                      label="Category"
+                      label={t("lore.entities.categoryLabel")}
                       value={entCategory}
-                      options={ENTITY_CATEGORY_OPTIONS}
+                      options={entityCategoryOptions}
                       onChange={setEntCategory}
                       disabled={addingEntity}
                     />
 
                     <div className="form-field">
                       <label htmlFor={`${baseId}-ent-desc`} className="form-field__label">
-                        Description
+                        {t("lore.entities.descLabel")}
                       </label>
                       <textarea
                         id={`${baseId}-ent-desc`}
@@ -1121,14 +1157,14 @@ export function LoreScreen({
                         className="form-textarea"
                         value={entDescription}
                         onChange={(e) => setEntDescription(e.target.value)}
-                        placeholder="Key lore details, appearance, or role in the story"
+                        placeholder={t("lore.entities.descPlaceholder")}
                         disabled={addingEntity}
                       />
                     </div>
 
                     <div className="form-field">
                       <label htmlFor={`${baseId}-ent-tags`} className="form-field__label">
-                        Tags (comma-separated)
+                        {t("lore.entities.tagsLabel")}
                       </label>
                       <input
                         id={`${baseId}-ent-tags`}
@@ -1136,7 +1172,7 @@ export function LoreScreen({
                         className="form-input"
                         value={entTags}
                         onChange={(e) => setEntTags(e.target.value)}
-                        placeholder="harbor, setting, act-1"
+                        placeholder={t("lore.entities.tagsPlaceholder")}
                         disabled={addingEntity}
                       />
                     </div>
@@ -1148,7 +1184,7 @@ export function LoreScreen({
                       disabled={addingEntity}
                       fullWidth
                     >
-                      {addingEntity ? "Adding Entity..." : "Add Entity"}
+                      {addingEntity ? t("lore.entities.adding") : t("lore.entities.addBtn")}
                     </Button>
                   </form>
                 </aside>
@@ -1165,15 +1201,15 @@ export function LoreScreen({
                 <div className="lore-list-col">
                   <div className="lore-col-header">
                     <h2 className="lore-col-header__title">
-                      Story Timeline ({lore.historyEvents.length})
+                      {t("lore.timeline.heading", { count: lore.historyEvents.length })}
                     </h2>
                   </div>
 
                   {lore.historyEvents.length === 0 ? (
                     <EmptyStateCard
                       icon="timeline"
-                      title="No timeline events recorded"
-                      description="Add backstory milestones or plot events to keep story chronology consistent."
+                      title={t("lore.timeline.emptyTitle")}
+                      description={t("lore.timeline.emptyDesc")}
                     />
                   ) : (
                     <div className="lore-card-list" role="list">
@@ -1186,12 +1222,14 @@ export function LoreScreen({
                                 <span className="status-pill">{ev.eraOrDate}</span>
                               )}
                             </div>
-                            <span className="tag-chip is-muted">Chapter {ev.storyChapter}</span>
+                            <span className="tag-chip is-muted">
+                              {t("lore.timeline.chapterLabel", { chapter: ev.storyChapter })}
+                            </span>
                           </div>
                           {ev.summary && <p className="lore-card__body">{ev.summary}</p>}
                           {ev.impact && (
                             <p className="lore-card__impact">
-                              <strong>Story impact:</strong> {ev.impact}
+                              <strong>{t("lore.timeline.impactPrefix")}</strong> {ev.impact}
                             </p>
                           )}
                         </article>
@@ -1200,13 +1238,13 @@ export function LoreScreen({
                   )}
                 </div>
 
-                <aside className="lore-form-col" aria-label="Add timeline event">
+                <aside className="lore-form-col" aria-label={t("lore.timeline.formAria")}>
                   <form className="lore-panel-form" onSubmit={handleAddEvent}>
-                    <h2 className="lore-panel-form__title">Add Timeline Event</h2>
+                    <h2 className="lore-panel-form__title">{t("lore.timeline.formTitle")}</h2>
 
                     <div className="form-field">
                       <label htmlFor={`${baseId}-ev-title`} className="form-field__label">
-                        Event Title
+                        {t("lore.timeline.titleLabel")}
                       </label>
                       <input
                         id={`${baseId}-ev-title`}
@@ -1214,14 +1252,14 @@ export function LoreScreen({
                         className="form-input"
                         value={evTitle}
                         onChange={(e) => setEvTitle(e.target.value)}
-                        placeholder="The Autumn Storm"
+                        placeholder={t("lore.timeline.titlePlaceholder")}
                         disabled={addingEvent}
                       />
                     </div>
 
                     <div className="form-field">
                       <label htmlFor={`${baseId}-ev-era`} className="form-field__label">
-                        Era / Date
+                        {t("lore.timeline.eraLabel")}
                       </label>
                       <input
                         id={`${baseId}-ev-era`}
@@ -1229,14 +1267,14 @@ export function LoreScreen({
                         className="form-input"
                         value={evEra}
                         onChange={(e) => setEvEra(e.target.value)}
-                        placeholder="Three years prior"
+                        placeholder={t("lore.timeline.eraPlaceholder")}
                         disabled={addingEvent}
                       />
                     </div>
 
                     <div className="form-field">
                       <label htmlFor={`${baseId}-ev-summary`} className="form-field__label">
-                        Summary
+                        {t("lore.timeline.summaryLabel")}
                       </label>
                       <textarea
                         id={`${baseId}-ev-summary`}
@@ -1244,14 +1282,14 @@ export function LoreScreen({
                         className="form-textarea"
                         value={evSummary}
                         onChange={(e) => setEvSummary(e.target.value)}
-                        placeholder="What happened during this event?"
+                        placeholder={t("lore.timeline.summaryPlaceholder")}
                         disabled={addingEvent}
                       />
                     </div>
 
                     <div className="form-field">
                       <label htmlFor={`${baseId}-ev-impact`} className="form-field__label">
-                        Impact on Plot
+                        {t("lore.timeline.impactLabel")}
                       </label>
                       <textarea
                         id={`${baseId}-ev-impact`}
@@ -1259,7 +1297,7 @@ export function LoreScreen({
                         className="form-textarea"
                         value={evImpact}
                         onChange={(e) => setEvImpact(e.target.value)}
-                        placeholder="How does this shape current character motivations or constraints?"
+                        placeholder={t("lore.timeline.impactPlaceholder")}
                         disabled={addingEvent}
                       />
                     </div>
@@ -1271,7 +1309,7 @@ export function LoreScreen({
                       disabled={addingEvent}
                       fullWidth
                     >
-                      {addingEvent ? "Adding Event..." : "Add Event"}
+                      {addingEvent ? t("lore.timeline.adding") : t("lore.timeline.addBtn")}
                     </Button>
                   </form>
                 </aside>
@@ -1287,15 +1325,15 @@ export function LoreScreen({
               >
                 <div className="lore-col-header">
                   <h2 className="lore-col-header__title">
-                    Continuity Conflicts ({lore.conflicts.length})
+                    {t("lore.conflicts.heading", { count: lore.conflicts.length })}
                   </h2>
                 </div>
 
                 {lore.conflicts.length === 0 ? (
                   <EmptyStateCard
                     icon="verified"
-                    title="No continuity conflicts"
-                    description="No continuity conflicts recorded yet."
+                    title={t("lore.conflicts.emptyTitle")}
+                    description={t("lore.conflicts.emptyDesc")}
                   />
                 ) : (
                   <div className="lore-card-list" role="list">
@@ -1326,7 +1364,10 @@ export function LoreScreen({
                           <p className="lore-card__body">{conflict.description}</p>
                           <div className="lore-card__footer">
                             <span className="tag-chip is-muted">
-                              Chapter {conflict.chapterA} vs Chapter {conflict.chapterB}
+                              {t("lore.conflicts.chapterVs", {
+                                a: conflict.chapterA,
+                                b: conflict.chapterB,
+                              })}
                             </span>
                           </div>
                         </article>
@@ -1348,13 +1389,21 @@ export function LoreScreen({
                   <div className="lore-graph-toolbar">
                     <div className="lore-graph-toolbar__meta">
                       <h2 className="lore-col-header__title">
-                        {lore.graph.title || "Lore Graph"}
+                        {lore.graph.title || t("lore.graph.defaultTitle")}
                       </h2>
                       <span className="lore-graph-toolbar__counts">
-                        {lore.graph.nodes.length}{" "}
-                        {lore.graph.nodes.length === 1 ? "node" : "nodes"},{" "}
-                        {lore.graph.connectors.length}{" "}
-                        {lore.graph.connectors.length === 1 ? "edge" : "edges"}
+                        {t("lore.graph.counts", {
+                          nodes: lore.graph.nodes.length,
+                          nodeUnit:
+                            lore.graph.nodes.length === 1
+                              ? t("lore.graph.nodeOne")
+                              : t("lore.graph.nodeMany"),
+                          edges: lore.graph.connectors.length,
+                          edgeUnit:
+                            lore.graph.connectors.length === 1
+                              ? t("lore.graph.edgeOne")
+                              : t("lore.graph.edgeMany"),
+                        })}
                       </span>
                     </div>
                     <div className="lore-graph-toolbar__controls">
@@ -1365,7 +1414,7 @@ export function LoreScreen({
                         disabled={graphBusy}
                         onClick={() => void handleAddGraphNodeAt()}
                       >
-                        Add Node
+                        {t("lore.graph.addNode")}
                       </Button>
                       <Button
                         variant={connectMode ? "primary" : "outlined"}
@@ -1380,9 +1429,9 @@ export function LoreScreen({
                       >
                         {connectMode
                           ? connectSourceId
-                            ? "Pick Target Node"
-                            : "Pick Source Node"
-                          : "Connect"}
+                            ? t("lore.graph.pickTarget")
+                            : t("lore.graph.pickSource")
+                          : t("lore.graph.connect")}
                       </Button>
                       <Button
                         variant="outlined"
@@ -1391,13 +1440,13 @@ export function LoreScreen({
                         disabled={graphBusy || displayedNodes.length === 0}
                         onClick={() => void handleAutoLayout()}
                       >
-                        Auto Layout
+                        {t("lore.graph.autoLayout")}
                       </Button>
                       <Button
                         variant="icon"
                         size="sm"
                         icon="zoom_out"
-                        aria-label="Zoom out graph"
+                        aria-label={t("lore.graph.zoomOutAria")}
                         onClick={() => zoomAtViewportCenter(-0.15)}
                       />
                       <span className="lore-graph-zoom-pct">{Math.round(camera.zoom * 100)}%</span>
@@ -1405,7 +1454,7 @@ export function LoreScreen({
                         variant="icon"
                         size="sm"
                         icon="zoom_in"
-                        aria-label="Zoom in graph"
+                        aria-label={t("lore.graph.zoomInAria")}
                         onClick={() => zoomAtViewportCenter(0.15)}
                       />
                       <Button
@@ -1413,7 +1462,7 @@ export function LoreScreen({
                         size="sm"
                         onClick={() => fitViewToNodes(lore.graph.nodes)}
                       >
-                        Reset View
+                        {t("lore.graph.resetView")}
                       </Button>
                       <Button
                         variant="outlined"
@@ -1422,7 +1471,7 @@ export function LoreScreen({
                         aria-pressed={showDslPane}
                         onClick={() => setShowDslPane((v) => !v)}
                       >
-                        {showDslPane ? "Hide DSL" : "Show DSL"}
+                        {showDslPane ? t("lore.graph.hideDsl") : t("lore.graph.showDsl")}
                       </Button>
                     </div>
                   </div>
@@ -1432,8 +1481,10 @@ export function LoreScreen({
                       <Icon name="conversion_path" size={16} />
                       <span>
                         {connectSourceId
-                          ? `Source "${graphNodesById.get(connectSourceId)?.label ?? connectSourceId}" selected. Click a target node to connect.`
-                          : "Connect mode active. Click a source node, then a target node."}
+                          ? t("lore.graph.connectBannerSource", {
+                              source: graphNodesById.get(connectSourceId)?.label ?? connectSourceId,
+                            })
+                          : t("lore.graph.connectBannerIdle")}
                       </span>
                       <Button
                         variant="text"
@@ -1443,7 +1494,7 @@ export function LoreScreen({
                           setConnectSourceId(null);
                         }}
                       >
-                        Cancel
+                        {t("lore.graph.cancel")}
                       </Button>
                     </div>
                   )}
@@ -1451,9 +1502,9 @@ export function LoreScreen({
                   {displayedNodes.length === 0 ? (
                     <EmptyStateCard
                       icon="account_tree"
-                      title="Lore Graph is empty"
-                      description="Add nodes directly on the canvas or define your topology in the .grph DSL editor."
-                      actionLabel="Add First Node"
+                      title={t("lore.graph.emptyTitle")}
+                      description={t("lore.graph.emptyDesc")}
+                      actionLabel={t("lore.graph.addFirstNode")}
                       actionIcon="add"
                       onAction={() => void handleAddGraphNodeAt(80, 90)}
                     />
@@ -1467,7 +1518,7 @@ export function LoreScreen({
                         className="lore-svg"
                         viewBox={`${svgViewBox.minX} ${svgViewBox.minY} ${svgViewBox.width} ${svgViewBox.height}`}
                         role="region"
-                        aria-label={`Interactive Lore Graph: ${lore.graph.title}. Drag nodes to reposition, double-click canvas to add a node, or use arrow keys on a focused node.`}
+                        aria-label={t("lore.graph.canvasAria", { title: lore.graph.title })}
                         onPointerDown={handleSvgPointerDown}
                         onPointerMove={handleSvgPointerMove}
                         onPointerUp={handleSvgPointerUp}
@@ -1522,7 +1573,11 @@ export function LoreScreen({
                               className={`lore-svg-edge${isEdgeSelected ? " is-selected" : ""}`}
                               role="button"
                               tabIndex={0}
-                              aria-label={`Connection: ${fromNode.label} to ${toNode.label} (${conn.label || conn.style})`}
+                              aria-label={t("lore.graph.edgeAria", {
+                                from: fromNode.label,
+                                to: toNode.label,
+                                label: conn.label || conn.style,
+                              })}
                               aria-pressed={isEdgeSelected}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1611,7 +1666,10 @@ export function LoreScreen({
                               className={`lore-svg-node${isSelected ? " is-selected" : ""}${isConnectSrc ? " is-connect-source" : ""}`}
                               role="button"
                               tabIndex={0}
-                              aria-label={`${node.label} (${node.nodeType}). Drag to move or press Enter to edit.`}
+                              aria-label={t("lore.graph.nodeAria", {
+                                label: node.label,
+                                type: node.nodeType,
+                              })}
                               aria-pressed={isSelected}
                               onPointerDown={(e) => handleNodePointerDown(e, node)}
                               onClick={(e) => handleNodeClick(e, node)}
@@ -1670,7 +1728,7 @@ export function LoreScreen({
                     >
                       <div className="lore-node-inspector__top">
                         <span className="lore-node-inspector__heading">
-                          Editing <code>#{selectedNode.id}</code>
+                          {t("lore.graph.editing")} <code>#{selectedNode.id}</code>
                         </span>
                         <span className="lore-node-inspector__coords">
                           pos({Math.round(selectedNode.x)}, {Math.round(selectedNode.y)})
@@ -1683,7 +1741,7 @@ export function LoreScreen({
                             icon="save"
                             disabled={savingNode || graphBusy}
                           >
-                            {savingNode ? "Saving..." : "Save Node"}
+                            {savingNode ? t("lore.graph.saving") : t("lore.graph.saveNode")}
                           </Button>
                           <Button
                             type="button"
@@ -1693,7 +1751,7 @@ export function LoreScreen({
                             disabled={graphBusy}
                             onClick={() => void handleDeleteNode(selectedNode.id)}
                           >
-                            Delete
+                            {t("lore.graph.delete")}
                           </Button>
                         </div>
                       </div>
@@ -1701,7 +1759,7 @@ export function LoreScreen({
                       <div className="lore-node-inspector__grid">
                         <div className="form-field">
                           <label htmlFor={`${baseId}-insp-label`} className="form-field__label">
-                            Label
+                            {t("lore.graph.label")}
                           </label>
                           <input
                             ref={inspectorLabelRef}
@@ -1715,34 +1773,35 @@ export function LoreScreen({
 
                         <SelectField
                           id={`${baseId}-insp-type`}
-                          label="Node Type"
+                          label={t("lore.graph.nodeType")}
                           value={nodeType}
-                          options={NODE_TYPE_OPTIONS}
+                          options={nodeTypeOptions}
                           onChange={setNodeType}
                         />
 
                         <SelectField
                           id={`${baseId}-insp-entity`}
-                          label="Linked Entity"
+                          label={t("lore.graph.linkedEntity")}
                           value={nodeLoreId}
                           options={entityLinkOptions}
                           onChange={setNodeLoreId}
                         />
 
                         <div className="form-field">
-                          <span className="form-field__label">Accent Stripe</span>
-                          <div className="lore-swatch-row" role="group" aria-label="Node accent color">
+                          <span className="form-field__label">{t("lore.graph.accentStripe")}</span>
+                          <div className="lore-swatch-row" role="group" aria-label={t("lore.graph.accentGroupAria")}>
                             {NODE_COLOR_SWATCHES.map((sw) => {
                               const active = nodeColor.toLowerCase() === sw.hex;
+                              const swatchName = t(`lore.color.${sw.key}`);
                               return (
                                 <button
                                   key={sw.hex}
                                   type="button"
                                   className={`lore-swatch-btn${active ? " is-active" : ""}`}
                                   style={{ backgroundColor: sw.hex }}
-                                  aria-label={`${sw.name} (${sw.hex})`}
+                                  aria-label={`${swatchName} (${sw.hex})`}
                                   aria-pressed={active}
-                                  title={sw.name}
+                                  title={swatchName}
                                   onClick={() => setNodeColor(sw.hex)}
                                 />
                               );
@@ -1754,14 +1813,14 @@ export function LoreScreen({
                       <div className="lore-node-inspector__row2">
                         <div className="form-field lore-node-inspector__notes-field">
                           <label htmlFor={`${baseId}-insp-notes`} className="form-field__label">
-                            Notes
+                            {t("lore.graph.notes")}
                           </label>
                           <input
                             id={`${baseId}-insp-notes`}
                             type="text"
                             className="form-input"
                             value={nodeNotes}
-                            placeholder="Optional scene stakes, foreshadowing, or character notes"
+                            placeholder={t("lore.graph.notesPlaceholder")}
                             onChange={(e) => setNodeNotes(e.target.value)}
                           />
                         </div>
@@ -1770,28 +1829,28 @@ export function LoreScreen({
                           <div className="lore-connect-inline">
                             <SelectField
                               id={`${baseId}-insp-target`}
-                              label="Connect To"
+                              label={t("lore.graph.connectTo")}
                               value={connectTargetId}
                               options={connectTargetOptions}
                               onChange={setConnectTargetId}
                             />
                             <SelectField
                               id={`${baseId}-insp-arrow`}
-                              label="Arrow"
+                              label={t("lore.graph.arrow")}
                               value={connectArrow}
-                              options={ARROW_TYPE_OPTIONS}
+                              options={arrowTypeOptions}
                               onChange={setConnectArrow}
                             />
                             <div className="form-field">
                               <label htmlFor={`${baseId}-insp-rel`} className="form-field__label">
-                                Relation
+                                {t("lore.graph.relation")}
                               </label>
                               <input
                                 id={`${baseId}-insp-rel`}
                                 type="text"
                                 className="form-input"
                                 value={connectLabel}
-                                placeholder="triggers"
+                                placeholder={t("lore.graph.relationPlaceholder")}
                                 onChange={(e) => setConnectLabel(e.target.value)}
                               />
                             </div>
@@ -1810,7 +1869,7 @@ export function LoreScreen({
                                 )
                               }
                             >
-                              Link
+                              {t("lore.graph.link")}
                             </Button>
                           </div>
                         )}
@@ -1819,10 +1878,10 @@ export function LoreScreen({
                   )}
 
                   {selectedConnector && !selectedNode && (
-                    <div className="lore-node-inspector" role="region" aria-label="Selected connection">
+                    <div className="lore-node-inspector" role="region" aria-label={t("lore.graph.selectedConnAria")}>
                       <div className="lore-node-inspector__top">
                         <span className="lore-node-inspector__heading">
-                          Edge: <code>{selectedConnector.fromId}</code>{" "}
+                          {t("lore.graph.edgeLabel")} <code>{selectedConnector.fromId}</code>{" "}
                           <strong>{selectedConnector.style}</strong>{" "}
                           <code>{selectedConnector.toId}</code>
                           {selectedConnector.label ? ` ("${selectedConnector.label}")` : ""}
@@ -1836,7 +1895,7 @@ export function LoreScreen({
                             disabled={graphBusy}
                             onClick={() => void handleDeleteConnector(selectedConnector.id)}
                           >
-                            Remove Connection
+                            {t("lore.graph.removeConn")}
                           </Button>
                         </div>
                       </div>
@@ -1845,10 +1904,10 @@ export function LoreScreen({
                 </div>
 
                 {showDslPane && (
-                  <aside className="lore-dsl-pane" aria-label="Lore Graph DSL editor">
+                  <aside className="lore-dsl-pane" aria-label={t("lore.graph.dslAria")}>
                     <div className="lore-dsl-pane__header">
                       <label htmlFor={`${baseId}-grph-dsl`} className="form-field__label">
-                        Lore Graph DSL (.grph)
+                        {t("lore.graph.dslLabel")}
                       </label>
                       <div className="lore-dsl-pane__actions">
                         <Button
@@ -1860,7 +1919,7 @@ export function LoreScreen({
                           }}
                           disabled={applyingDsl}
                         >
-                          Revert
+                          {t("lore.graph.revert")}
                         </Button>
                         <Button
                           variant="primary"
@@ -1869,7 +1928,7 @@ export function LoreScreen({
                           onClick={() => void handleApplyDsl()}
                           disabled={applyingDsl}
                         >
-                          {applyingDsl ? "Applying..." : "Apply Graph DSL"}
+                          {applyingDsl ? t("lore.graph.applying") : t("lore.graph.applyDsl")}
                         </Button>
                       </div>
                     </div>
@@ -1891,8 +1950,11 @@ export function LoreScreen({
                     />
 
                     <p id={`${baseId}-grph-help`} className="form-field__helper">
-                      Syntax: <code>node id [label=&quot;Name&quot;, type=&quot;location&quot;, pos(80, 90)]</code> and{" "}
-                      <code>from_id -&gt; to_id [label=&quot;relation&quot;]</code>. Dragging nodes updates coordinates automatically.
+                      {t("lore.graph.dslHelpPrefix")}{" "}
+                      <code>node id [label=&quot;Name&quot;, type=&quot;location&quot;, pos(80, 90)]</code>{" "}
+                      {t("lore.graph.dslHelpMid")}{" "}
+                      <code>from_id -&gt; to_id [label=&quot;relation&quot;]</code>.{" "}
+                      {t("lore.graph.dslHelpSuffix")}
                     </p>
                   </aside>
                 )}

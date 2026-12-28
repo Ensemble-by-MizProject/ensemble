@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { useI18n } from "../../i18n";
 import type { ProjectMetadataDto } from "../../types/ipc";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -12,6 +13,7 @@ export interface ProjectPropertiesModalProps {
   onClose: () => void;
   metadata: ProjectMetadataDto | null;
   autocompleteEnabled?: boolean;
+  allowAo3UrlEdit?: boolean;
   onSave: (updated: Partial<ProjectMetadataDto>) => Promise<void> | void;
 }
 
@@ -52,12 +54,15 @@ export function ProjectPropertiesModal({
   onClose,
   metadata,
   autocompleteEnabled = true,
+  allowAo3UrlEdit = false,
   onSave,
 }: ProjectPropertiesModalProps) {
+  const { t } = useI18n();
   const baseId = useId();
   const formId = `${baseId}-form`;
   const titleInputId = `${baseId}-title`;
   const authorInputId = `${baseId}-author`;
+  const ao3UrlInputId = `${baseId}-ao3-url`;
   const ratingSelectId = `${baseId}-rating`;
   const fandomsInputId = `${baseId}-fandoms`;
   const relationshipsInputId = `${baseId}-relationships`;
@@ -66,6 +71,8 @@ export function ProjectPropertiesModal({
 
   const [title, setTitle] = useState("");
   const [author, setAuthor] = useState("");
+  const [ao3WorkUrl, setAo3WorkUrl] = useState("");
+  const [ao3UrlError, setAo3UrlError] = useState("");
   const [rating, setRating] = useState("Not Rated");
   const [archiveWarnings, setArchiveWarnings] = useState<string[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -81,6 +88,8 @@ export function ProjectPropertiesModal({
     if (!open || !metadata) return;
     setTitle(metadata.title);
     setAuthor(metadata.author);
+    setAo3WorkUrl(metadata.ao3WorkUrl ?? "");
+    setAo3UrlError("");
     setRating(
       AO3_RATING_OPTIONS.some((opt) => opt.value === metadata.rating)
         ? metadata.rating
@@ -103,17 +112,26 @@ export function ProjectPropertiesModal({
 
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
-      setTitleError("Work title cannot be empty.");
+      setTitleError(t("props.titleRequired"));
       return;
     }
 
     setTitleError("");
+    setAo3UrlError("");
+    const trimmedUrl = ao3WorkUrl.trim();
+    if (allowAo3UrlEdit && trimmedUrl.length > 0) {
+      if (!/^https:\/\/archiveofourown\.org\/works\/\d+(?:\/(?:navigate|edit|chapters\/\d+))?(?:[?#].*)?$/i.test(trimmedUrl)) {
+        setAo3UrlError(t("props.ao3WorkUrlInvalid"));
+        return;
+      }
+    }
     setSubmitError("");
     setSaving(true);
     try {
       await onSave({
         title: trimmedTitle,
         author: author.trim() || "Anonymous",
+        ...(allowAo3UrlEdit ? { ao3WorkUrl: trimmedUrl } : {}),
         rating,
         archiveWarnings,
         categories,
@@ -125,7 +143,7 @@ export function ProjectPropertiesModal({
       onClose();
     } catch (err) {
       setSubmitError(
-        err instanceof Error ? err.message : String(err || "Could not save project properties."),
+        err instanceof Error ? err.message : String(err || t("props.saveError")),
       );
     } finally {
       setSaving(false);
@@ -136,15 +154,15 @@ export function ProjectPropertiesModal({
     <ModalDialog
       open={open}
       onClose={onClose}
-      title="Project Properties"
-      subtitle="Edit AO3 work metadata, content warnings, categories, and tags"
+      title={t("props.modalTitle")}
+      subtitle={t("props.modalSubtitle")}
       icon="description"
       size="lg"
       footer={
         metadata ? (
           <>
             <Button variant="text" onClick={onClose} disabled={saving}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               type="submit"
@@ -153,12 +171,12 @@ export function ProjectPropertiesModal({
               icon="save"
               disabled={saving}
             >
-              {saving ? "Saving Properties..." : "Save Properties"}
+              {saving ? t("props.saving") : t("props.save")}
             </Button>
           </>
         ) : (
           <Button variant="outlined" onClick={onClose}>
-            Close
+            {t("common.close")}
           </Button>
         )
       }
@@ -166,8 +184,8 @@ export function ProjectPropertiesModal({
       {!metadata ? (
         <EmptyStateCard
           icon="folder_off"
-          title="No active project open"
-          description="Create or open a project before editing its AO3 work properties."
+          title={t("props.emptyTitle")}
+          description={t("props.emptyDesc")}
         />
       ) : (
         <form id={formId} className="modal-form" onSubmit={handleSubmit} noValidate>
@@ -181,12 +199,12 @@ export function ProjectPropertiesModal({
           <div className="modal-meta-strip">
             <span className="modal-meta-chip">
               <Icon name="article" size={14} />
-              <span>{metadata.totalWords.toLocaleString()} words</span>
+              <span>{t("props.wordsCount", { count: metadata.totalWords.toLocaleString() })}</span>
             </span>
             <span className="modal-meta-chip">
               <Icon name="folder" size={14} />
               <span className="modal-meta-chip__path">
-                {metadata.filePath || "Unsaved draft"}
+                {metadata.filePath || t("props.unsavedDraft")}
               </span>
             </span>
           </div>
@@ -194,7 +212,7 @@ export function ProjectPropertiesModal({
           <div className="modal-grid-2">
             <div className={`form-field${titleError ? " has-error" : ""}`}>
               <label htmlFor={titleInputId} className="form-field__label">
-                Work Title
+                {t("props.workTitle")}
               </label>
               <input
                 id={titleInputId}
@@ -205,7 +223,7 @@ export function ProjectPropertiesModal({
                   setTitle(e.target.value);
                   if (titleError) setTitleError("");
                 }}
-                placeholder="Enter your work title"
+                placeholder={t("props.workTitlePlaceholder")}
                 aria-invalid={Boolean(titleError) || undefined}
                 aria-describedby={titleError ? `${titleInputId}-err` : undefined}
                 required
@@ -220,7 +238,7 @@ export function ProjectPropertiesModal({
 
             <div className="form-field">
               <label htmlFor={authorInputId} className="form-field__label">
-                Author / Pseud
+                {t("props.authorPseud")}
               </label>
               <input
                 id={authorInputId}
@@ -228,22 +246,53 @@ export function ProjectPropertiesModal({
                 className="form-input"
                 value={author}
                 onChange={(e) => setAuthor(e.target.value)}
-                placeholder="Anonymous"
+                placeholder={t("props.authorPlaceholder")}
               />
             </div>
           </div>
 
           <SelectField
             id={ratingSelectId}
-            label="AO3 Rating"
+            label={t("props.ao3Rating")}
             value={rating}
             options={AO3_RATING_OPTIONS}
             onChange={setRating}
           />
 
+          <div className={`form-field${ao3UrlError ? " has-error" : ""}`}>
+            <label htmlFor={ao3UrlInputId} className="form-field__label">
+              {t("props.ao3WorkUrl")}
+            </label>
+            <input
+              id={ao3UrlInputId}
+              type="url"
+              className="form-input"
+              value={ao3WorkUrl}
+              readOnly={!allowAo3UrlEdit}
+              disabled={!allowAo3UrlEdit}
+              onChange={(e) => {
+                setAo3WorkUrl(e.target.value);
+                if (ao3UrlError) setAo3UrlError("");
+              }}
+              placeholder={t("props.ao3WorkUrlPlaceholder")}
+              aria-invalid={Boolean(ao3UrlError) || undefined}
+            />
+            <span className="form-field__hint">
+              {allowAo3UrlEdit
+                ? t("props.ao3WorkUrlHintEnabled")
+                : t("props.ao3WorkUrlHintLocked")}
+            </span>
+            {ao3UrlError && (
+              <div className="form-field__error" role="alert">
+                <Icon name="error" size={14} />
+                <span>{ao3UrlError}</span>
+              </div>
+            )}
+          </div>
+
           <div className="modal-grid-2">
             <fieldset className="checkbox-fieldset">
-              <legend className="checkbox-fieldset__legend">Archive Warnings</legend>
+              <legend className="checkbox-fieldset__legend">{t("props.archiveWarnings")}</legend>
               <div className="checkbox-list">
                 {AO3_ARCHIVE_WARNINGS.map((warning, idx) => {
                   const cbId = `${baseId}-warn-${idx}`;
@@ -267,7 +316,7 @@ export function ProjectPropertiesModal({
             </fieldset>
 
             <fieldset className="checkbox-fieldset">
-              <legend className="checkbox-fieldset__legend">Categories</legend>
+              <legend className="checkbox-fieldset__legend">{t("props.categories")}</legend>
               <div className="checkbox-list checkbox-list--compact">
                 {AO3_CATEGORIES.map((category, idx) => {
                   const cbId = `${baseId}-cat-${idx}`;
@@ -294,51 +343,51 @@ export function ProjectPropertiesModal({
           <div className="modal-grid-2">
             <TagAutocompleteInput
               id={fandomsInputId}
-              label="Fandoms"
+              label={t("props.fandoms")}
               kind="fandom"
               values={fandoms}
               onChange={setFandoms}
               autocompleteEnabled={autocompleteEnabled}
-              placeholder="Original Work, Fandom Name"
-              hint="Press Enter or comma to add custom fandoms."
+              placeholder={t("props.fandomsPlaceholder")}
+              hint={t("props.fandomsHint")}
             />
 
             <TagAutocompleteInput
               id={relationshipsInputId}
-              label="Relationships"
+              label={t("props.relationships")}
               kind="relationship"
               values={relationships}
               onChange={setRelationships}
               fandomContext={fandoms}
               characterContext={characters}
               autocompleteEnabled={autocompleteEnabled}
-              placeholder="Character A/Character B, Character C & Character D"
-              hint="Use / for romantic and & for platonic. Typing / or & suggests any character from the wrangling index."
+              placeholder={t("props.relationshipsPlaceholder")}
+              hint={t("props.relationshipsHint")}
             />
           </div>
 
           <div className="modal-grid-2">
             <TagAutocompleteInput
               id={charactersInputId}
-              label="Characters"
+              label={t("props.characters")}
               kind="character"
               values={characters}
               onChange={setCharacters}
               fandomContext={fandoms}
               autocompleteEnabled={autocompleteEnabled}
-              placeholder="Character A, Character B"
-              hint="Prioritizes characters from selected fandoms."
+              placeholder={t("props.charactersPlaceholder")}
+              hint={t("props.charactersHint")}
             />
 
             <TagAutocompleteInput
               id={tagsInputId}
-              label="Additional Tags"
+              label={t("props.additionalTags")}
               kind="freeform"
               values={tags}
               onChange={setTags}
               autocompleteEnabled={autocompleteEnabled}
-              placeholder="Slow Burn, Alternate Universe"
-              hint="Press Enter or comma to add freeform tags."
+              placeholder={t("props.additionalTagsPlaceholder")}
+              hint={t("props.additionalTagsHint")}
             />
           </div>
         </form>

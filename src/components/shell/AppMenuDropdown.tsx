@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { useI18n } from "../../i18n";
 import { PopoverMenu, type PopoverMenuItem } from "../ui/PopoverMenu";
 
 export interface AppMenuDropdownProps {
@@ -42,24 +43,25 @@ export function AppMenuDropdown({
   onOpenHelp,
   onReturnToWelcome,
 }: AppMenuDropdownProps) {
+  const { t } = useI18n();
   const items: PopoverMenuItem[] = [
     {
       id: "new-project",
-      label: "New Project",
+      label: t("menu.newProject"),
       icon: "note_add",
       shortcut: "Ctrl+N",
       onSelect: onNewProject,
     },
     {
       id: "open-project",
-      label: "Open Project...",
+      label: t("menu.openProject"),
       icon: "folder_open",
       shortcut: "Ctrl+O",
       onSelect: onOpenProject,
     },
     {
       id: "save-project",
-      label: "Save Project",
+      label: t("menu.saveProject"),
       icon: "save",
       shortcut: "Ctrl+S",
       disabled: !hasProject,
@@ -69,7 +71,7 @@ export function AppMenuDropdown({
       ? [
           {
             id: "save-as",
-            label: "Save Project As...",
+            label: t("menu.saveProjectAs"),
             icon: "save_as",
             shortcut: "Ctrl+Shift+S",
             disabled: !hasProject,
@@ -82,7 +84,7 @@ export function AppMenuDropdown({
       ? [
           {
             id: "project-properties",
-            label: "Project Properties",
+            label: t("menu.projectProperties"),
             icon: "description",
             disabled: !hasProject,
             onSelect: onOpenProperties,
@@ -93,7 +95,7 @@ export function AppMenuDropdown({
       ? [
           {
             id: "ao3-import",
-            label: "Import from AO3...",
+            label: t("menu.importAo3"),
             icon: "cloud_download",
             onSelect: onOpenAo3Import,
           } satisfies PopoverMenuItem,
@@ -103,7 +105,7 @@ export function AppMenuDropdown({
       ? [
           {
             id: "lore-graph",
-            label: "Lore & Graph",
+            label: t("menu.loreGraph"),
             icon: "account_tree",
             disabled: !hasProject,
             onSelect: onOpenLore,
@@ -114,7 +116,7 @@ export function AppMenuDropdown({
       ? [
           {
             id: "task-manager",
-            label: "Task Manager",
+            label: t("menu.taskManager"),
             icon: "monitoring",
             onSelect: onOpenTaskManager,
           } satisfies PopoverMenuItem,
@@ -124,7 +126,7 @@ export function AppMenuDropdown({
       ? [
           {
             id: "plugins",
-            label: "Plugins",
+            label: t("menu.plugins"),
             icon: "extension",
             onSelect: onOpenPlugins,
           } satisfies PopoverMenuItem,
@@ -134,7 +136,7 @@ export function AppMenuDropdown({
       ? [
           {
             id: "skills",
-            label: "Skills",
+            label: t("menu.skills"),
             icon: "menu_book",
             onSelect: onOpenSkills,
           } satisfies PopoverMenuItem,
@@ -144,7 +146,7 @@ export function AppMenuDropdown({
       ? [
           {
             id: "marketplace",
-            label: "Marketplace",
+            label: t("menu.marketplace"),
             icon: "storefront",
             onSelect: onOpenMarketplace,
           } satisfies PopoverMenuItem,
@@ -153,7 +155,7 @@ export function AppMenuDropdown({
     { type: "divider", id: "div-system" },
     {
       id: "preferences",
-      label: "Preferences",
+      label: t("menu.preferences"),
       icon: "tune",
       shortcut: "Ctrl+,",
       onSelect: onOpenSettings,
@@ -162,7 +164,7 @@ export function AppMenuDropdown({
       ? [
           {
             id: "help-guide",
-            label: "Help Guide",
+            label: t("menu.helpGuide"),
             icon: "help",
             shortcut: "F1",
             onSelect: onOpenHelp,
@@ -173,7 +175,7 @@ export function AppMenuDropdown({
       ? [
           {
             id: "return-welcome",
-            label: "Welcome Screen",
+            label: t("menu.welcomeScreen"),
             icon: "home",
             onSelect: onReturnToWelcome,
           } satisfies PopoverMenuItem,
@@ -189,7 +191,7 @@ export function AppMenuDropdown({
       items={items}
       width={244}
       align="left"
-      ariaLabel="Application menu"
+      ariaLabel={t("menu.ariaLabel")}
       className="app-menu-dropdown"
     />
   );

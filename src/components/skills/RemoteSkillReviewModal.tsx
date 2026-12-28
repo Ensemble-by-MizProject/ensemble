@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { useI18n } from "../../i18n";
 import type { RemoteSkillInspectionDto } from "../../types/ipc";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -24,6 +25,7 @@ export function RemoteSkillReviewModal({
   onClose,
   onConfirm,
 }: RemoteSkillReviewModalProps) {
+  const { t } = useI18n();
   const overwriteCheckboxId = useId();
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
   const [allowOverwrite, setAllowOverwrite] = useState(false);
@@ -68,26 +70,30 @@ export function RemoteSkillReviewModal({
       onClose={() => {
         if (!submitting) onClose();
       }}
-      title="Review Community Skills Before Install"
+      title={t("skillModal.remote.title")}
       subtitle={
         inspection
           ? `${inspection.repo} (${inspection.releaseTag || inspection.branch} @ ${inspection.commitSha.slice(0, 7)})`
-          : "Inspecting fetched Markdown skills in memory"
+          : t("skillModal.remote.subtitleDefault")
       }
       icon="verified_user"
       size="lg"
+      protectedModal
       footer={
         <div className="security-review-footer">
           <span className="security-review-footer__meta">
             {inspection && (
               <span>
-                {selectedSlugs.length} of {selectableCount} passing skill(s) selected
+                {t("skillModal.remote.selectedCount", {
+                  selected: selectedSlugs.length,
+                  total: selectableCount,
+                })}
               </span>
             )}
           </span>
           <div className="security-review-footer__actions">
             <Button variant="text" onClick={onClose} disabled={submitting}>
-              Cancel
+              {t("skillModal.remote.cancel")}
             </Button>
             <Button
               variant="primary"
@@ -100,7 +106,9 @@ export function RemoteSkillReviewModal({
               }
               onClick={handleConfirm}
             >
-              {submitting ? "Installing..." : `Install Selected (${selectedSlugs.length})`}
+              {submitting
+                ? t("skillModal.remote.installing")
+                : t("skillModal.remote.installSelected", { count: selectedSlugs.length })}
             </Button>
           </div>
         </div>
@@ -126,8 +134,7 @@ export function RemoteSkillReviewModal({
           <div className="plugins-inline-banner is-info" role="note">
             <Icon name="shield" size={16} />
             <span className="plugins-inline-banner__text">
-              Files were inspected strictly in memory with zero disk writes. Only clean, non-revoked
-              skills with strict SemVer versions can be selected.
+              {t("skillModal.remote.memoryBanner")}
             </span>
           </div>
 
@@ -164,14 +171,14 @@ export function RemoteSkillReviewModal({
                         />
                         <span>
                           {skill.revoked
-                            ? "Revoked"
+                            ? t("skillModal.remote.statusRevoked")
                             : !skill.passedSecurity
-                              ? "Blocked"
+                              ? t("skillModal.remote.statusBlocked")
                               : skill.shaMismatch
-                                ? "Hash Mismatch"
+                                ? t("skillModal.remote.statusHashMismatch")
                                 : skill.versionError
-                                  ? "Invalid SemVer"
-                                  : "Passed"}
+                                  ? t("skillModal.remote.statusInvalidSemver")
+                                  : t("skillModal.remote.statusPassed")}
                         </span>
                       </span>
                     </div>
@@ -183,15 +190,17 @@ export function RemoteSkillReviewModal({
                     <code>{skill.author}/{skill.slug}</code>
                     <span>{formatByteSize(skill.byteSize)}</span>
                     <code>sha256: {skill.sha256Hex.slice(0, 12)}</code>
-                    {skill.fandom && <span>Fandom: {skill.fandom}</span>}
+                    {skill.fandom && <span>{t("skillModal.remote.fandom", { fandom: skill.fandom })}</span>}
                   </div>
 
                   {skill.revoked && (
                     <div className="plugins-inline-banner is-danger" role="alert">
                       <Icon name="gpp_bad" size={16} />
                       <span className="plugins-inline-banner__text">
-                        Revoked by {skill.revocationAdvisoryId ?? "security advisory"}:{" "}
-                        {skill.revocationReason ?? "Blocked globally."}
+                        {t("skillModal.remote.revokedBanner", {
+                          advisory: skill.revocationAdvisoryId ?? t("skillModal.remote.advisoryFallback"),
+                          reason: skill.revocationReason ?? t("skillModal.remote.revokedReasonFallback"),
+                        })}
                       </span>
                     </div>
                   )}
@@ -200,8 +209,9 @@ export function RemoteSkillReviewModal({
                     <div className="plugins-inline-banner is-warning" role="alert">
                       <Icon name="warning" size={16} />
                       <span className="plugins-inline-banner__text">
-                        Content changed without a version bump (still v
-                        {skill.previousVersion ?? skill.version}). Inspect carefully before updating.
+                        {t("skillModal.remote.noBumpBanner", {
+                          version: skill.previousVersion ?? skill.version ?? "",
+                        })}
                       </span>
                     </div>
                   )}
@@ -217,7 +227,7 @@ export function RemoteSkillReviewModal({
                     <div className="plugins-inline-banner is-danger" role="alert">
                       <Icon name="fingerprint" size={16} />
                       <span className="plugins-inline-banner__text">
-                        Downloaded SHA-256 did not match the catalog checksum. Import blocked.
+                        {t("skillModal.remote.shaMismatch")}
                       </span>
                     </div>
                   )}
@@ -235,8 +245,9 @@ export function RemoteSkillReviewModal({
                     <div className="plugins-inline-banner is-warning" role="note">
                       <Icon name="folder_zip" size={16} />
                       <span className="plugins-inline-banner__text">
-                        Ignored extra non-Markdown files inside folder:{" "}
-                        {skill.extraNonMdFiles.slice(0, 5).join(", ")}
+                        {t("skillModal.remote.extraFiles", {
+                          files: skill.extraNonMdFiles.slice(0, 5).join(", "),
+                        })}
                       </span>
                     </div>
                   )}
@@ -246,7 +257,7 @@ export function RemoteSkillReviewModal({
                       {skill.report.findings.map((finding, idx) => (
                         <li key={`${finding.code}-${idx}`}>
                           <strong>[{finding.code}]</strong>{" "}
-                          {finding.line ? `line ${finding.line}: ` : ""}
+                          {finding.line ? `${t("skillModal.remote.linePrefix", { line: finding.line })} ` : ""}
                           {finding.message}
                         </li>
                       ))}
@@ -266,7 +277,7 @@ export function RemoteSkillReviewModal({
                 onChange={(e) => setAllowOverwrite(e.target.checked)}
               />
               <span>
-                I confirm overwriting the existing local or sibling-repository skill(s) listed above.
+                {t("skillModal.remote.overwriteConfirm")}
               </span>
             </label>
           )}

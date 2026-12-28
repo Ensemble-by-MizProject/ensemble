@@ -1,3 +1,4 @@
+import type { SearchHit } from "../../lib/projectSearch";
 import {
   forwardRef,
   useEffect,
@@ -24,6 +25,12 @@ import Link from "@tiptap/extension-link";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
 import CharacterCount from "@tiptap/extension-character-count";
+import { useI18n } from "../../i18n";
+import {
+  formatChapterHtml,
+  isEquivalentChapterHtml,
+  prepareHtmlForRichEditor,
+} from "../../lib/htmlFormat";
 import type { PluginOverlayDescriptorDto } from "../../types/ipc";
 import type { EditorSyncAnchor } from "./Ao3LivePreview";
 
@@ -256,6 +263,7 @@ export interface RichTextEditorHandle {
   insertImageHtml: (html: string) => void;
   insertSceneBreak: () => void;
   insertLink: (url: string, label?: string) => void;
+  selectSearchHit: (hit: SearchHit) => boolean;
   findMatches: (query: string, matchCase: boolean) => SearchResultSummary;
   findNext: (query: string, matchCase: boolean) => SearchResultSummary;
   findPrev: (query: string, matchCase: boolean) => SearchResultSummary;
@@ -392,6 +400,13 @@ export const RichTextEditor = forwardRef<
   },
   ref,
 ) {
+  const { t, locale } = useI18n();
+  const placeholderText = t("editor.rich.placeholder");
+  const placeholderRef = useRef(placeholderText);
+  placeholderRef.current = placeholderText;
+  const styledTextRef = useRef(t("editor.rich.styledText"));
+  styledTextRef.current = t("editor.rich.styledText");
+  const richAriaLabel = t("editor.rich.ariaLabel");
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef(0);
   const lastChapterIdRef = useRef<string>(chapterId);
@@ -444,6 +459,7 @@ export const RichTextEditor = forwardRef<
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3, 4, 5, 6] },
+        hardBreak: { keepMarks: true },
       }),
       Underline,
       Link.configure({
@@ -459,24 +475,24 @@ export const RichTextEditor = forwardRef<
         allowBase64: false,
       }),
       Placeholder.configure({
-        placeholder: "Begin drafting your chapter...",
+        placeholder: () => placeholderRef.current,
       }),
       CharacterCount,
       WorkSkinSpan,
       WorkSkinDiv,
       PluginOverlaysExtension,
     ],
-    content: html || "<p></p>",
+    content: prepareHtmlForRichEditor(html || "<p></p>"),
     editorProps: {
       attributes: {
         class: "rich-manuscript-prose",
         role: "textbox",
         "aria-multiline": "true",
-        "aria-label": "Rich text chapter editor",
+        "aria-label": richAriaLabel,
       },
     },
     onUpdate({ editor: instance }) {
-      const nextHtml = instance.getHTML();
+      const nextHtml = formatChapterHtml(instance.getHTML());
       lastEmittedHtmlRef.current = nextHtml;
       onChangeRef.current(nextHtml);
       const { line, col } = computeLineCol(instance);
@@ -508,7 +524,7 @@ export const RichTextEditor = forwardRef<
       lastChapterIdRef.current = chapterId;
       lastEmittedHtmlRef.current = html;
       searchCursorIndexRef.current = -1;
-      editor.commands.setContent(html || "<p></p>", false);
+      editor.commands.setContent(prepareHtmlForRichEditor(html || "<p></p>"), false);
       savedScrollTopRef.current = 0;
       if (scrollRef.current) {
         scrollRef.current.scrollTop = 0;
@@ -517,10 +533,10 @@ export const RichTextEditor = forwardRef<
     }
 
     if (html !== lastEmittedHtmlRef.current) {
-      const currentEditorHtml = editor.getHTML();
-      if (html !== currentEditorHtml) {
-        editor.commands.setContent(html || "<p></p>", false);
-        lastEmittedHtmlRef.current = editor.getHTML();
+      const currentEditorHtml = formatChapterHtml(editor.getHTML());
+      if (!isEquivalentChapterHtml(html, currentEditorHtml)) {
+        editor.commands.setContent(prepareHtmlForRichEditor(html || "<p></p>"), false);
+        lastEmittedHtmlRef.current = formatChapterHtml(editor.getHTML());
       } else {
         lastEmittedHtmlRef.current = html;
       }
@@ -532,6 +548,16 @@ export const RichTextEditor = forwardRef<
       scrollRef.current.scrollTop = savedScrollTopRef.current;
     }
   }, [active]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dom.setAttribute("aria-label", richAriaLabel);
+  }, [editor, richAriaLabel]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dispatch(editor.state.tr.setMeta("i18nLocale", locale));
+  }, [editor, locale]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -565,6 +591,32 @@ export const RichTextEditor = forwardRef<
     ref,
     () => ({
       getEditor: () => editor,
+      selectSearchHit(hit: SearchHit) {
+        if (!editor) return false;
+        let line = 0;
+        let from = -1;
+        editor.state.doc.descendants((node, pos) => {
+          if (from >= 0 || line >= hit.line) return false;
+          if (!node.isTextblock) return true;
+          // A hard break or inline image takes one ProseMirror position.
+          const text = node.textBetween(0, node.content.size, "", "\u0000");
+          let offset = 0;
+          for (const part of text.split("\u0000")) {
+            const visible = node.type.spec.code ? part : part.replace(/^ +| +$/g, "");
+            if (visible && ++line === hit.line) {
+              if (visible.startsWith(hit.match, hit.column - 1)) {
+                from = pos + offset + part.indexOf(visible) + hit.column;
+              }
+              break;
+            }
+            offset += part.length + 1;
+          }
+          return false;
+        });
+        if (from < 0) return false;
+        editor.chain().focus().setTextSelection({ from, to: from + hit.match.length }).scrollIntoView().run();
+        return true;
+      },
 
       applyWorkSkinClass(className: string, mode: "span" | "div") {
         if (!editor || !className.trim()) return;
@@ -572,7 +624,7 @@ export const RichTextEditor = forwardRef<
 
         if (mode === "span") {
           if (editor.state.selection.empty) {
-            const label = "styled text";
+            const label = styledTextRef.current;
             const from = editor.state.selection.from;
             editor
               .chain()
@@ -876,14 +928,14 @@ export const RichTextEditor = forwardRef<
         <div
           className="plugin-overlays-bar"
           role="region"
-          aria-label="Active plugin overlays"
+          aria-label={t("editor.rich.overlaysAria")}
         >
           <div className="plugin-overlays-bar__title">
             <span className="material-symbols-rounded" aria-hidden="true">
               layers
             </span>
             <span>
-              Overlays ({pluginOverlays.length})
+              {t("editor.rich.overlaysCount", { count: pluginOverlays.length })}
             </span>
           </div>
 
@@ -899,7 +951,9 @@ export const RichTextEditor = forwardRef<
                 <span className="plugin-overlay-chip__label">{overlay.label}</span>
                 {overlay.paragraphIndex !== null && (
                   <span className="plugin-overlay-chip__meta">
-                    P{overlay.paragraphIndex + 1}
+                    {t("editor.rich.paragraphShort", {
+                      num: overlay.paragraphIndex + 1,
+                    })}
                   </span>
                 )}
               </button>
@@ -915,7 +969,7 @@ export const RichTextEditor = forwardRef<
               <span className="material-symbols-rounded" aria-hidden="true">
                 close
               </span>
-              <span>Clear overlays</span>
+              <span>{t("editor.rich.clearOverlays")}</span>
             </button>
           )}
         </div>

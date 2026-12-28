@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { useI18n } from "../../i18n";
 import { Icon } from "./Icon";
 
 export interface SelectOption {
@@ -38,13 +39,15 @@ export function SelectField({
   value,
   options,
   onChange,
-  placeholder = "Select an option",
+  placeholder,
   helperText,
   error,
   disabled = false,
   hideLabel = false,
   className = "",
 }: SelectFieldProps) {
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholder ?? t("ui.selectOption");
   const autoId = useId();
   const fieldId = id ?? `select-${autoId}`;
   const labelId = `${fieldId}-label`;
@@ -229,7 +232,7 @@ export function SelectField({
           onKeyDown={handleKeyDown}
         >
           <span className={`select-field__value${!selectedOption ? " is-placeholder" : ""}`}>
-            {selectedOption ? selectedOption.label : placeholder}
+            {selectedOption ? selectedOption.label : resolvedPlaceholder}
           </span>
           <Icon
             name={open ? "keyboard_arrow_up" : "keyboard_arrow_down"}

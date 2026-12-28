@@ -59,6 +59,10 @@ pub struct AppSettings {
     pub mcp_require_chapter_revision: bool,
     #[serde(default)]
     pub mcp_http_enabled: bool,
+    #[serde(default = "default_mcp_chapter_read_limit")]
+    pub mcp_chapter_read_limit: u32,
+    #[serde(default)]
+    pub mcp_allow_full_chapter_read: bool,
     #[serde(default)]
     pub experimental_flags_acknowledged: bool,
     #[serde(default)]
@@ -90,11 +94,77 @@ pub struct AppSettings {
     #[serde(default)]
     pub flag_eff_format_preview: bool,
     #[serde(default)]
-    pub flag_user_generated_themes: bool,
+    pub flag_ao3_direct_upload: bool,
+    #[serde(default)]
+    pub custom_accent_hex: Option<String>,
+    #[serde(default = "default_surface_tint")]
+    pub custom_surface_tint: String,
+    #[serde(default = "default_ui_texture")]
+    pub ui_texture: String,
+    #[serde(default = "default_ui_corner_style")]
+    pub ui_corner_style: String,
+    #[serde(default = "default_ui_density")]
+    pub ui_density: String,
+    #[serde(default = "default_ui_button_feel")]
+    pub ui_button_feel: String,
+    #[serde(default)]
+    pub antigravity_enabled: bool,
+    #[serde(default = "default_antigravity_execution_mode")]
+    pub antigravity_execution_mode: String,
+    #[serde(default)]
+    pub antigravity_default_model: String,
+    #[serde(default = "default_antigravity_effort")]
+    pub antigravity_default_effort: String,
+    #[serde(default)]
+    pub antigravity_chromium_path: String,
+    #[serde(default)]
+    pub antigravity_show_thoughts: bool,
+    #[serde(default = "default_true")]
+    pub antigravity_auto_compact: bool,
+    #[serde(default = "default_auto_compact_threshold")]
+    pub antigravity_auto_compact_threshold: u8,
+    #[serde(default)]
+    pub editor_agent_panel_open: bool,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_surface_tint() -> String {
+    "neutral".to_string()
+}
+
+fn default_ui_texture() -> String {
+    "none".to_string()
+}
+
+fn default_ui_corner_style() -> String {
+    "editorial".to_string()
+}
+
+fn default_ui_density() -> String {
+    "comfortable".to_string()
+}
+
+fn default_ui_button_feel() -> String {
+    "standard".to_string()
+}
+
+fn default_antigravity_execution_mode() -> String {
+    "safe-mode".to_string()
+}
+
+fn default_antigravity_effort() -> String {
+    "medium".to_string()
+}
+
+fn default_mcp_chapter_read_limit() -> u32 {
+    3
+}
+
+fn default_auto_compact_threshold() -> u8 {
+    85
 }
 
 impl Default for AppSettings {
@@ -117,6 +187,8 @@ impl Default for AppSettings {
             mcp_allow_disk_reload: false,
             mcp_require_chapter_revision: false,
             mcp_http_enabled: false,
+            mcp_chapter_read_limit: default_mcp_chapter_read_limit(),
+            mcp_allow_full_chapter_read: false,
             experimental_flags_acknowledged: false,
             flag_skills_marketplace_live: false,
             flag_community_github_skills: false,
@@ -132,7 +204,22 @@ impl Default for AppSettings {
             flag_zstd_project_compression: false,
             flag_legacy_json_ao3proj: false,
             flag_eff_format_preview: false,
-            flag_user_generated_themes: false,
+            flag_ao3_direct_upload: false,
+            custom_accent_hex: None,
+            custom_surface_tint: default_surface_tint(),
+            ui_texture: default_ui_texture(),
+            ui_corner_style: default_ui_corner_style(),
+            ui_density: default_ui_density(),
+            ui_button_feel: default_ui_button_feel(),
+            antigravity_enabled: false,
+            antigravity_execution_mode: default_antigravity_execution_mode(),
+            antigravity_default_model: String::new(),
+            antigravity_default_effort: default_antigravity_effort(),
+            antigravity_chromium_path: String::new(),
+            antigravity_show_thoughts: false,
+            antigravity_auto_compact: true,
+            antigravity_auto_compact_threshold: default_auto_compact_threshold(),
+            editor_agent_panel_open: false,
         }
     }
 }

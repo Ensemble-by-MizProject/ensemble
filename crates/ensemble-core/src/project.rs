@@ -15,6 +15,19 @@ static NON_ALNUM_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[^a-zA-Z0-9_]").unw
 pub const DEFAULT_WORK_SKIN_CSS: &str =
     include_str!("../../../resources/default-work-skin.css");
 
+const LEGACY_INDENTED_WORK_SKIN_CSS: &str = "/* Default work skin \u{2014} readable typography baseline */\n#chapter-content {\n  max-width: 45em;\n}\n\n#chapter-content p {\n  margin: 0 0 1em 0;\n  text-indent: 1.5em;\n}\n\n#chapter-content p:first-child,\n#chapter-content h1 + p,\n#chapter-content h2 + p,\n#chapter-content h3 + p,\n#chapter-content h4 + p,\n#chapter-content h5 + p,\n#chapter-content h6 + p,\n#chapter-content blockquote + p,\n#chapter-content hr + p {\n  text-indent: 0;\n}\n\n#chapter-content h1, #chapter-content h2, #chapter-content h3,\n#chapter-content h4, #chapter-content h5, #chapter-content h6 {\n  font-family: \"Lucida Grande\", \"Lucida Sans Unicode\", Helvetica, Arial, sans-serif;\n  margin: 1.5em 0 0.5em 0;\n}\n\n#chapter-content em {\n  font-style: italic;\n}\n\n#chapter-content strong {\n  font-weight: bold;\n}";
+
+/// Upgrades only the exact unmodified legacy default Work Skin CSS that injected
+/// `text-indent: 1.5em` on paragraphs; leaves any author-customized stylesheet untouched.
+pub fn migrate_legacy_default_work_skin_css(css: &str) -> String {
+    let normalized = css.replace("\r\n", "\n").replace('\r', "\n");
+    if normalized.trim() == LEGACY_INDENTED_WORK_SKIN_CSS.trim() {
+        DEFAULT_WORK_SKIN_CSS.to_string()
+    } else {
+        css.to_string()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Ao3Project {
     pub title: String,
@@ -32,6 +45,7 @@ pub struct Ao3Project {
     pub last_modified_at: Option<DateTime<Utc>>,
     pub history_log: String,
     pub snapshot_diffs: BTreeMap<String, String>,
+    pub(crate) snapshot_stories: BTreeMap<String, std::sync::Arc<[u8]>>,
     pub last_snapshot_state: BTreeMap<String, String>,
     pub work_skin_css: String,
     pub agentic_data: AgenticData,
@@ -42,6 +56,7 @@ pub struct Ao3Project {
     pub dirty: bool,
     pub is_legacy_format: bool,
     pub file_path: String,
+    pub ao3_work_url: String,
 }
 
 impl Default for Ao3Project {
@@ -69,6 +84,7 @@ impl Ao3Project {
             last_modified_at: None,
             history_log: String::new(),
             snapshot_diffs: BTreeMap::new(),
+            snapshot_stories: BTreeMap::new(),
             last_snapshot_state: BTreeMap::new(),
             work_skin_css: DEFAULT_WORK_SKIN_CSS.to_string(),
             agentic_data: AgenticData::new(),
@@ -79,6 +95,7 @@ impl Ao3Project {
             dirty: false,
             is_legacy_format: false,
             file_path: String::new(),
+            ao3_work_url: String::new(),
         };
         p.reset_to_new();
         p
@@ -101,8 +118,10 @@ impl Ao3Project {
         self.last_modified_at = None;
         self.history_log.clear();
         self.snapshot_diffs.clear();
+        self.snapshot_stories.clear();
         self.last_snapshot_state.clear();
         self.file_path.clear();
+        self.ao3_work_url.clear();
         self.dirty = false;
         self.is_legacy_format = false;
         self.active_chapter_index = 0;
@@ -315,22 +334,30 @@ impl Ao3Project {
 
     pub fn current_project_state(&self) -> BTreeMap<String, String> {
         let mut state = BTreeMap::new();
+        // A single tag containing a comma must remain distinguishable from two tags.
+        fn list(items: &[String]) -> String {
+            if items.iter().any(|item| item.contains([',', '\n', '"']) || item.is_empty()) {
+                return serde_json::to_string(items).unwrap_or_else(|_| items.join(", "));
+            }
+            items.join(", ")
+        }
+
         let mut meta_text = String::new();
         meta_text.push_str(&format!("Title: {}\n", self.title));
         meta_text.push_str(&format!("Author: {}\n", self.author));
         meta_text.push_str(&format!("Rating: {}\n", self.rating));
         meta_text.push_str(&format!(
             "Archive Warnings: {}\n",
-            self.archive_warnings.join(", ")
+            list(&self.archive_warnings)
         ));
-        meta_text.push_str(&format!("Categories: {}\n", self.categories.join(", ")));
-        meta_text.push_str(&format!("Fandoms: {}\n", self.fandoms.join(", ")));
+        meta_text.push_str(&format!("Categories: {}\n", list(&self.categories)));
+        meta_text.push_str(&format!("Fandoms: {}\n", list(&self.fandoms)));
         meta_text.push_str(&format!(
             "Relationships: {}\n",
-            self.relationships.join(", ")
+            list(&self.relationships)
         ));
-        meta_text.push_str(&format!("Characters: {}\n", self.characters.join(", ")));
-        meta_text.push_str(&format!("Tags: {}\n", self.tags.join(", ")));
+        meta_text.push_str(&format!("Characters: {}\n", list(&self.characters)));
+        meta_text.push_str(&format!("Tags: {}\n", list(&self.tags)));
         state.insert("metadata.txt".to_string(), meta_text);
 
         state.insert(
@@ -450,6 +477,9 @@ impl Ao3Project {
         let mut metadata_and_snapshots_bytes = self.title.len()
             + self.author.len()
             + self.history_log.len();
+        for (k, v) in &self.snapshot_stories {
+            metadata_and_snapshots_bytes += k.len() + v.len();
+        }
         for (k, v) in &self.snapshot_diffs {
             metadata_and_snapshots_bytes += k.len() + v.len();
         }
@@ -474,6 +504,14 @@ impl Ao3Project {
     }
 
     pub fn append_history_commit(&mut self, author: &str, message: &str) -> String {
+        self.try_append_history_commit(author, message).unwrap_or_else(|error| {
+            log::warn!("Could not record snapshot: {error}");
+            String::new()
+        })
+    }
+
+    pub fn try_append_history_commit(&mut self, author: &str, message: &str) -> Result<String, String> {
+        let story = self.encode_story()?;
         let parent_hash = self.latest_commit_hash();
         let full_uuid = Uuid::new_v4().hyphenated().to_string();
         let commit_hash = full_uuid.chars().take(12).collect::<String>();
@@ -492,6 +530,8 @@ impl Ao3Project {
             author.trim().to_string()
         };
 
+        let commit_author = commit_author.replace(['\r', '\n'], " ");
+        let message = message.replace(['\r', '\n'], " ");
         let current_state = self.current_project_state();
         let diff_body = if self.last_snapshot_state.is_empty() && self.snapshot_diffs.is_empty() {
             let empty_state = BTreeMap::new();
@@ -505,11 +545,13 @@ impl Ao3Project {
         if !parent_hash.is_empty() {
             full_diff.push_str(&format!("# Parent:   {}\n", parent_hash));
         }
+        full_diff.push_str("# Format:   story-v1\n");
         full_diff.push_str(&format!("# Author:   {}\n", commit_author));
         full_diff.push_str(&format!("# Date:     {}\n", timestamp));
         full_diff.push_str(&format!("# Message:  {}\n\n", message.trim()));
         full_diff.push_str(&diff_body);
 
+        self.snapshot_stories.insert(commit_hash.clone(), story.into());
         self.snapshot_diffs.insert(commit_hash.clone(), full_diff);
         self.last_snapshot_state = current_state;
 
@@ -521,7 +563,7 @@ impl Ao3Project {
             message.trim()
         );
         self.history_log = format!("{}{}", entry, self.history_log);
-        commit_hash
+        Ok(commit_hash)
     }
 
     pub fn snapshot_diff(&self, hash: &str) -> String {
@@ -540,7 +582,7 @@ impl Ao3Project {
             return None;
         }
         let msg = format!("Baseline before {}: {}", actor_label, action_summary);
-        Some(self.append_history_commit("Baseline", &msg))
+        self.try_append_history_commit("Baseline", &msg).ok()
     }
 
     /// Captures a post-mutation commit after an automated plugin or MCP edit
@@ -554,7 +596,7 @@ impl Ao3Project {
         if self.last_snapshot_state == current {
             return None;
         }
-        Some(self.append_history_commit(actor, message))
+        self.try_append_history_commit(actor, message).ok()
     }
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useI18n } from "../../i18n";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 
@@ -14,6 +15,8 @@ export interface ModalDialogProps {
   footer?: ReactNode;
   children: ReactNode;
   className?: string;
+  protectedModal?: boolean;
+  asPage?: boolean;
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -37,7 +40,10 @@ export function ModalDialog({
   footer,
   children,
   className = "",
+  protectedModal = false,
+  asPage = false,
 }: ModalDialogProps) {
+  const { t } = useI18n();
   const titleId = useId();
   const subtitleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -58,13 +64,14 @@ export function ModalDialog({
     });
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (asPage && (event.defaultPrevented || document.querySelector('[aria-modal="true"], [role="menu"]'))) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
         return;
       }
 
-      if (event.key === "Tab" && dialogRef.current) {
+      if (!asPage && event.key === "Tab" && dialogRef.current) {
         const focusables = Array.from(
           dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
         ).filter((el) => el.offsetParent !== null || el === document.activeElement);
@@ -95,25 +102,26 @@ export function ModalDialog({
         previousFocusRef.current.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open, onClose, asPage]);
 
   if (!open) return null;
 
   return (
     <div
-      className="modal-backdrop"
+      className={asPage ? "workspace-page" : "modal-backdrop"}
       onMouseDown={(event) => {
-        if (closeOnBackdrop && event.target === event.currentTarget) {
+        if (!asPage && closeOnBackdrop && event.target === event.currentTarget) {
           onClose();
         }
       }}
     >
       <div
         ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
+        role={asPage ? "region" : protectedModal ? "alertdialog" : "dialog"}
+        aria-modal={asPage ? undefined : true}
         aria-labelledby={titleId}
         aria-describedby={subtitle ? subtitleId : undefined}
+        data-protected-modal={protectedModal ? "true" : undefined}
         tabIndex={-1}
         className={`modal-dialog modal-dialog--${size}${className ? ` ${className}` : ""}`}
       >
@@ -133,13 +141,13 @@ export function ModalDialog({
           </div>
           <div className="modal-dialog__header-actions">
             {headerActions}
-            <Button
+            {!asPage && <Button
               variant="icon"
               size="sm"
               icon="close"
-              aria-label={`Close ${title}`}
+              aria-label={t("ui.closeTitle", { title })}
               onClick={onClose}
-            />
+            />}
           </div>
         </div>
 

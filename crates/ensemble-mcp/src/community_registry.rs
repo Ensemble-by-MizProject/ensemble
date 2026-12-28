@@ -30,6 +30,10 @@ pub struct CatalogPackDto {
     pub content_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ci_verdict: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subcategory: Option<String>,
     pub commit_sha: String,
     pub skill_count: usize,
     pub skill_ids: Vec<String>,
@@ -56,6 +60,10 @@ pub struct CatalogSkillDto {
     pub title: String,
     pub description: String,
     pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subcategory: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,6 +169,10 @@ pub struct CommunitySkillProvenance {
     pub sha256: String,
     pub installed_at: String,
     pub install_mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subcategory: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -212,6 +224,8 @@ pub struct RemoteSkillInstallCandidate {
     pub version: String,
     pub install_mode: String,
     pub markdown: String,
+    pub category: Option<String>,
+    pub subcategory: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -534,6 +548,8 @@ pub fn install_remote_skill_bytes(
             sha256: report.sha256_hex.clone(),
             installed_at: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
             install_mode: candidate.install_mode.clone(),
+            category: candidate.category.clone(),
+            subcategory: candidate.subcategory.clone(),
         },
     );
     save_community_sources(skills_root, &manifest)?;

@@ -521,8 +521,11 @@
   color: var(--color-text-secondary);
 }
 
-.settings-search__input:focus {
+.settings-search__input:focus,
+.settings-search__input:focus-visible {
   border-color: var(--color-focus-ring);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -1px;
 }
 
 .settings-search__clear {
@@ -875,6 +878,42 @@
 
 .settings-switch-list .switch-control + .switch-control {
   border-top: 1px solid var(--color-border-subtle);
+}
+
+.settings-note-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-base);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.settings-note-banner .material-symbols-rounded {
+  color: var(--color-accent-text);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.settings-size-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-size-input {
+  max-width: 96px;
+  padding-right: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-size-row .m3-btn {
+  height: 36px;
 }
 
 /* MCP Endpoint Box */
@@ -1761,4 +1800,34 @@
   .settings-content {
     padding: var(--space-md);
   }
+}
+
+/* Welcome Screen Quick Language Switcher */
+.welcome-lang-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.welcome-lang-switcher__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.welcome-lang-switcher__label {
+  font-weight: 500;
+}
+
+.welcome-lang-switcher__select {
+  min-width: 196px;
+  max-width: 240px;
+  flex: 0 1 220px;
 }

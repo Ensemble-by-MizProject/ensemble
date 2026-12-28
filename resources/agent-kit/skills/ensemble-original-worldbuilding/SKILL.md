@@ -1,6 +1,8 @@
 ---
 name: ensemble-original-worldbuilding
 version: 1.0.0
+category: lore
+subcategory: descriptive-world
 description: Original fiction worldbuilding, magic/tech systems, factions, and lore graph authoring in Ensemble. Use when building non-fanfic original works or deep AU cosmologies, persisting structured lore into `.grph` and Lore Database entries, and checking that worldbuilding resists preachiness or treating personal/centrist beliefs as the story's sole moral default.
 ---
 

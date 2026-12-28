@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { useI18n } from "../../i18n";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { ModalDialog } from "../ui/ModalDialog";
@@ -20,6 +21,7 @@ export function InsecureHttpWarningModal({
   onCancel,
   onConfirm,
 }: InsecureHttpWarningModalProps) {
+  const { t } = useI18n();
   const ackCheckboxId = useId();
   const [step, setStep] = useState<1 | 2>(1);
   const [secondsLeft, setSecondsLeft] = useState(COUNTDOWN_SECONDS);
@@ -69,14 +71,15 @@ export function InsecureHttpWarningModal({
       onClose={onCancel}
       closeOnBackdrop={false}
       size="md"
+      protectedModal
       icon="gpp_bad"
-      title={step === 1 ? "Warning: Unencrypted HTTP Traffic" : "Final Warning: Unsafe Network Override"}
-      subtitle={`Step ${step} of 2: ${flagLabel}`}
+      title={step === 1 ? t("httpWarn.step1Title") : t("httpWarn.step2Title")}
+      subtitle={t("httpWarn.subtitle", { step, flagLabel })}
       className="http-warning-modal"
       footer={
         <div className="http-warning-modal__footer">
           <Button variant="outlined" className="m3-btn--elevated-outline" onClick={onCancel}>
-            Cancel (Keep OFF)
+            {t("httpWarn.cancelKeepOff")}
           </Button>
           {step === 1 ? (
             <Button
@@ -88,8 +91,8 @@ export function InsecureHttpWarningModal({
               onClick={handleContinueToFinal}
             >
               {secondsLeft > 0
-                ? `Continue to Final Warning (${secondsLeft}s)`
-                : "Continue to Final Warning"}
+                ? t("httpWarn.continueCountdown", { seconds: secondsLeft })
+                : t("httpWarn.continueBtn")}
             </Button>
           ) : (
             <Button
@@ -99,7 +102,9 @@ export function InsecureHttpWarningModal({
               disabled={secondsLeft > 0 || !riskAccepted}
               onClick={handleFinalConfirm}
             >
-              {secondsLeft > 0 ? `Enable Unencrypted HTTP (${secondsLeft}s)` : "Enable Unencrypted HTTP"}
+              {secondsLeft > 0
+                ? t("httpWarn.enableCountdown", { seconds: secondsLeft })
+                : t("httpWarn.enableBtn")}
             </Button>
           )}
         </div>
@@ -111,19 +116,19 @@ export function InsecureHttpWarningModal({
           <div className="http-warning-modal__step-copy">
             <p className="http-warning-modal__step-title">
               {step === 1
-                ? "Enabling unencrypted http:// traffic is a bad idea"
-                : "Second and final warning: only enable this if you understand exactly what you are doing"}
+                ? t("httpWarn.banner1Title")
+                : t("httpWarn.banner2Title")}
             </p>
             <p className="http-warning-modal__step-desc">
               {step === 1
-                ? "Requests and pages sent over plain HTTP travel in plaintext with no TLS encryption or server identity verification. Anyone on the same Wi-Fi network, router, or ISP path can read or modify the traffic, which can risk your accounts, drafts, and device."
-                : "Allowing unencrypted HTTP can expose your traffic and put your device and data at risk. Proceed only for a trusted local test server or known legacy endpoint."}
+                ? t("httpWarn.banner1Desc")
+                : t("httpWarn.banner2Desc")}
             </p>
           </div>
         </div>
 
         <div className="http-warning-modal__scope">
-          <span className="http-warning-modal__scope-label">Target override</span>
+          <span className="http-warning-modal__scope-label">{t("httpWarn.targetOverride")}</span>
           <strong className="http-warning-modal__scope-title">{flagLabel}</strong>
           <p className="http-warning-modal__scope-desc">{flagScopeDescription}</p>
         </div>
@@ -132,10 +137,12 @@ export function InsecureHttpWarningModal({
           <div className="http-warning-modal__timer-head">
             <span className="http-warning-modal__timer-label">
               {secondsLeft > 0
-                ? `Review warning (${secondsLeft}s remaining)`
-                : "Countdown complete"}
+                ? t("httpWarn.timerRunning", { seconds: secondsLeft })
+                : t("httpWarn.timerDone")}
             </span>
-            <span className="http-warning-modal__timer-step">Step {step} of 2</span>
+            <span className="http-warning-modal__timer-step">
+              {t("httpWarn.stepBadge", { step })}
+            </span>
           </div>
           <div
             className="http-warning-modal__progress-track"
@@ -143,7 +150,7 @@ export function InsecureHttpWarningModal({
             aria-valuemin={0}
             aria-valuemax={COUNTDOWN_SECONDS}
             aria-valuenow={elapsedSeconds}
-            aria-label={`Warning review countdown, step ${step} of 2`}
+            aria-label={t("httpWarn.timerAria", { step })}
           >
             <div
               className="http-warning-modal__progress-fill"
@@ -161,7 +168,7 @@ export function InsecureHttpWarningModal({
               onChange={(event) => setRiskAccepted(event.target.checked)}
             />
             <span>
-              I understand this is a bad idea, I know what I am doing, and I accept the risk to my device.
+              {t("httpWarn.ackLabel")}
             </span>
           </label>
         )}

@@ -4,7 +4,7 @@ use parking_lot::Mutex;
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_chapter_read_limit() -> u32 {
+    3
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpSecurityConfig {
@@ -44,6 +48,10 @@ pub struct McpSecurityConfig {
     pub http_enabled: bool,
     #[serde(default = "default_true")]
     pub auto_snapshot_on_write: bool,
+    #[serde(default = "default_chapter_read_limit")]
+    pub chapter_read_limit: u32,
+    #[serde(default)]
+    pub allow_full_chapter_read: bool,
 }
 
 impl Default for McpSecurityConfig {
@@ -55,6 +63,8 @@ impl Default for McpSecurityConfig {
             require_chapter_revision: false,
             http_enabled: false,
             auto_snapshot_on_write: true,
+            chapter_read_limit: default_chapter_read_limit(),
+            allow_full_chapter_read: false,
         }
     }
 }
@@ -140,6 +150,9 @@ struct PendingEntry {
 struct BrokerState {
     tool_grants: HashMap<(String, String), ToolGrantEntry>,
     session_grants: HashMap<String, String>,
+    chapter_read_session_grants: HashMap<String, String>,
+    chapter_read_10m_grants: HashMap<String, ToolGrantEntry>,
+    session_read_chapters: HashMap<String, HashSet<usize>>,
     pending: HashMap<String, PendingEntry>,
 }
 
@@ -214,9 +227,72 @@ impl ApprovalBroker {
 
     fn prune_expired_locked(st: &mut BrokerState) -> bool {
         let now = Instant::now();
-        let before = st.tool_grants.len();
+        let before = st.tool_grants.len() + st.chapter_read_10m_grants.len();
         st.tool_grants.retain(|_, entry| entry.expires_at > now);
-        st.tool_grants.len() != before
+        st.chapter_read_10m_grants
+            .retain(|_, entry| entry.expires_at > now);
+        (st.tool_grants.len() + st.chapter_read_10m_grants.len()) != before
+    }
+
+    pub fn has_chapter_read_grant(&self, session_id: &str) -> Option<&'static str> {
+        let mut st = self.state.lock();
+        let pruned = Self::prune_expired_locked(&mut st);
+        if st.chapter_read_session_grants.contains_key(session_id) {
+            if pruned {
+                drop(st);
+                self.emit_grants_changed();
+            }
+            return Some("read_session");
+        }
+        if st
+            .chapter_read_10m_grants
+            .get(session_id)
+            .is_some_and(|e| e.expires_at > Instant::now())
+        {
+            if pruned {
+                drop(st);
+                self.emit_grants_changed();
+            }
+            return Some("read_10m");
+        }
+        if pruned {
+            drop(st);
+            self.emit_grants_changed();
+        }
+        None
+    }
+
+    pub fn is_chapter_read_within_limit(
+        &self,
+        session_id: &str,
+        chapter_index: usize,
+        is_active_chapter: bool,
+        limit: u32,
+    ) -> (bool, usize) {
+        let mut st = self.state.lock();
+        let set = st
+            .session_read_chapters
+            .entry(session_id.to_string())
+            .or_default();
+        if is_active_chapter || set.contains(&chapter_index) {
+            set.insert(chapter_index);
+            return (true, set.len());
+        }
+        let max_allowed = limit.max(1) as usize;
+        if set.len() < max_allowed {
+            set.insert(chapter_index);
+            return (true, set.len());
+        }
+        (false, set.len())
+    }
+
+    pub fn record_chapter_read(&self, session_id: &str, chapter_index: usize) {
+        self.state
+            .lock()
+            .session_read_chapters
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(chapter_index);
     }
 
     pub fn has_active_grant(&self, session_id: &str, tool_name: &str) -> Option<&'static str> {
@@ -262,7 +338,12 @@ impl ApprovalBroker {
         cancel_token: CancellationToken,
         timeout_duration: Duration,
     ) -> Result<ApprovalDecision, String> {
-        if let Some(_scope) = self.has_active_grant(&spec.session_id, &spec.tool_name) {
+        let is_read_expansion = spec.tool_name == "get_chapter";
+        if is_read_expansion {
+            if self.has_chapter_read_grant(&spec.session_id).is_some() {
+                return Ok(ApprovalDecision::AllowOnce);
+            }
+        } else if let Some(_scope) = self.has_active_grant(&spec.session_id, &spec.tool_name) {
             return Ok(ApprovalDecision::AllowOnce);
         }
 
@@ -348,21 +429,33 @@ impl ApprovalBroker {
             let mut st = self.state.lock();
             let entry = st.pending.remove(request_id);
             if let Some(ref e) = entry {
+                let is_read_expansion = e.request.tool_name == "get_chapter";
                 match decision {
                     ApprovalDecision::AllowToolFor10Minutes => {
                         let expires_at = Instant::now() + TEN_MINUTE_GRANT_DURATION;
-                        st.tool_grants.insert(
-                            (e.request.session_id.clone(), e.request.tool_name.clone()),
-                            ToolGrantEntry {
-                                expires_at,
-                                agent_name: e.request.agent_name.clone(),
-                                plain_label: e.request.plain_action_summary.clone(),
-                            },
-                        );
+                        let grant_entry = ToolGrantEntry {
+                            expires_at,
+                            agent_name: e.request.agent_name.clone(),
+                            plain_label: e.request.plain_action_summary.clone(),
+                        };
+                        if is_read_expansion {
+                            st.chapter_read_10m_grants
+                                .insert(e.request.session_id.clone(), grant_entry);
+                        } else {
+                            st.tool_grants.insert(
+                                (e.request.session_id.clone(), e.request.tool_name.clone()),
+                                grant_entry,
+                            );
+                        }
                     }
                     ApprovalDecision::AllowSession => {
-                        st.session_grants
-                            .insert(e.request.session_id.clone(), e.request.agent_name.clone());
+                        if is_read_expansion {
+                            st.chapter_read_session_grants
+                                .insert(e.request.session_id.clone(), e.request.agent_name.clone());
+                        } else {
+                            st.session_grants
+                                .insert(e.request.session_id.clone(), e.request.agent_name.clone());
+                        }
                     }
                     ApprovalDecision::AllowOnce | ApprovalDecision::Deny => {}
                 }
@@ -391,6 +484,10 @@ impl ApprovalBroker {
             Self::prune_expired_locked(&mut st);
             if let Some(session_id) = grant_id.strip_prefix("session:") {
                 st.session_grants.remove(session_id).is_some()
+            } else if let Some(session_id) = grant_id.strip_prefix("read-session:") {
+                st.chapter_read_session_grants.remove(session_id).is_some()
+            } else if let Some(session_id) = grant_id.strip_prefix("read-10m:") {
+                st.chapter_read_10m_grants.remove(session_id).is_some()
             } else if let Some(rest) = grant_id.strip_prefix("tool:") {
                 if let Some((session_id, tool_name)) = rest.split_once(':') {
                     st.tool_grants
@@ -417,6 +514,13 @@ impl ApprovalBroker {
             if st.session_grants.remove(session_id).is_some() {
                 changed = true;
             }
+            if st.chapter_read_session_grants.remove(session_id).is_some() {
+                changed = true;
+            }
+            if st.chapter_read_10m_grants.remove(session_id).is_some() {
+                changed = true;
+            }
+            st.session_read_chapters.remove(session_id);
             let tool_len_before = st.tool_grants.len();
             st.tool_grants.retain(|(sid, _), _| sid != session_id);
             if st.tool_grants.len() != tool_len_before {
@@ -448,11 +552,18 @@ impl ApprovalBroker {
         let mut changed = false;
         {
             let mut st = self.state.lock();
-            if !st.session_grants.is_empty() || !st.tool_grants.is_empty() {
+            if !st.session_grants.is_empty()
+                || !st.tool_grants.is_empty()
+                || !st.chapter_read_session_grants.is_empty()
+                || !st.chapter_read_10m_grants.is_empty()
+            {
                 changed = true;
             }
             st.session_grants.clear();
             st.tool_grants.clear();
+            st.chapter_read_session_grants.clear();
+            st.chapter_read_10m_grants.clear();
+            st.session_read_chapters.clear();
             let all_pending: Vec<String> = st.pending.keys().cloned().collect();
             for pid in all_pending {
                 if let Some(entry) = st.pending.remove(&pid) {
@@ -496,6 +607,31 @@ impl ApprovalBroker {
                 scope_kind: "tool_10m".to_string(),
                 tool_name: Some(tool_name.clone()),
                 plain_label: entry.plain_label.clone(),
+                remaining_seconds: Some(rem),
+            });
+        }
+
+        for (session_id, agent_name) in &st.chapter_read_session_grants {
+            out.push(ActiveGrantInfo {
+                id: format!("read-session:{}", session_id),
+                session_id: session_id.clone(),
+                agent_name: agent_name.clone(),
+                scope_kind: "read_session".to_string(),
+                tool_name: Some("get_chapter".to_string()),
+                plain_label: format!("Full chapter read access for {} (read-only)", agent_name),
+                remaining_seconds: None,
+            });
+        }
+
+        for (session_id, entry) in &st.chapter_read_10m_grants {
+            let rem = entry.expires_at.saturating_duration_since(now).as_secs();
+            out.push(ActiveGrantInfo {
+                id: format!("read-10m:{}", session_id),
+                session_id: session_id.clone(),
+                agent_name: entry.agent_name.clone(),
+                scope_kind: "read_10m".to_string(),
+                tool_name: Some("get_chapter".to_string()),
+                plain_label: format!("Extended chapter read for {} (read-only)", entry.agent_name),
                 remaining_seconds: Some(rem),
             });
         }
@@ -585,10 +721,22 @@ pub fn sanitize_audit_detail(detail: &str) -> String {
     }
 }
 
+pub struct ChapterWriteGuard {
+    in_flight: Arc<Mutex<HashMap<String, String>>>,
+    session_id: String,
+}
+
+impl Drop for ChapterWriteGuard {
+    fn drop(&mut self) {
+        self.in_flight.lock().remove(&self.session_id);
+    }
+}
+
 pub struct McpSecurityManager {
     config: Mutex<McpSecurityConfig>,
     pub broker: ApprovalBroker,
     pub audit: McpAuditLog,
+    chapter_writes_in_flight: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl Default for McpSecurityManager {
@@ -603,6 +751,130 @@ impl McpSecurityManager {
             config: Mutex::new(config),
             broker: ApprovalBroker::new(),
             audit: McpAuditLog::new(),
+            chapter_writes_in_flight: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn try_acquire_chapter_write_slot(
+        &self,
+        session_id: &str,
+        actor: &str,
+        tool_name: &str,
+        target_label: &str,
+    ) -> Result<ChapterWriteGuard, String> {
+        let mut active = self.chapter_writes_in_flight.lock();
+        if let Some(current_target) = active.get(session_id) {
+            let detail = format!(
+                "Blocked concurrent chapter write '{}' while '{}' is still in flight",
+                target_label, current_target
+            );
+            self.audit
+                .record("bulk_write_blocked", actor, tool_name, &detail);
+            return Err(format!(
+                "Bulk or parallel chapter writes are blocked. Only one chapter change is allowed at a time (currently modifying {}). Finish the active chapter change before submitting the next.",
+                current_target
+            ));
+        }
+        active.insert(session_id.to_string(), target_label.to_string());
+        Ok(ChapterWriteGuard {
+            in_flight: Arc::clone(&self.chapter_writes_in_flight),
+            session_id: session_id.to_string(),
+        })
+    }
+
+    pub async fn authorize_chapter_read_with_timeout(
+        &self,
+        chapter_index: usize,
+        is_active_chapter: bool,
+        prompt: ApprovalPromptSpec,
+        cancel_token: CancellationToken,
+        approval_timeout: Duration,
+    ) -> Result<(), String> {
+        let cfg = self.config();
+        if !cfg.allow_mcp_access {
+            self.audit.record(
+                "policy_blocked",
+                &prompt.agent_name,
+                "get_chapter",
+                "MCP workspace access is disabled",
+            );
+            return Err("MCP workspace access is disabled in Ensemble Settings.".to_string());
+        }
+
+        if cfg.allow_full_chapter_read || cfg.access_mode == McpAccessMode::AlwaysAllow {
+            self.broker.record_chapter_read(&prompt.session_id, chapter_index);
+            return Ok(());
+        }
+
+        let (within_limit, seen_count) = self.broker.is_chapter_read_within_limit(
+            &prompt.session_id,
+            chapter_index,
+            is_active_chapter,
+            cfg.chapter_read_limit,
+        );
+        if within_limit {
+            return Ok(());
+        }
+
+        if let Some(scope) = self.broker.has_chapter_read_grant(&prompt.session_id) {
+            self.broker.record_chapter_read(&prompt.session_id, chapter_index);
+            self.audit.record(
+                "read_grant_used",
+                &prompt.agent_name,
+                "get_chapter",
+                &format!("Matched {} grant for {}", scope, prompt.target_label),
+            );
+            return Ok(());
+        }
+
+        self.audit.record(
+            "chapter_read_prompted",
+            &prompt.agent_name,
+            "get_chapter",
+            &format!(
+                "Requested {} beyond limit ({}/{})",
+                prompt.target_label,
+                seen_count,
+                cfg.chapter_read_limit.max(1)
+            ),
+        );
+
+        match self
+            .broker
+            .request_approval_with_timeout(prompt.clone(), cancel_token, approval_timeout)
+            .await
+        {
+            Ok(ApprovalDecision::Deny) => {
+                self.audit.record(
+                    "chapter_read_denied",
+                    &prompt.agent_name,
+                    "get_chapter",
+                    &prompt.target_label,
+                );
+                Err(format!(
+                    "Denied by author in Ensemble. Agent reached the {}-chapter read allowance.",
+                    cfg.chapter_read_limit.max(1)
+                ))
+            }
+            Ok(dec) => {
+                self.broker.record_chapter_read(&prompt.session_id, chapter_index);
+                self.audit.record(
+                    "chapter_read_allowed",
+                    &prompt.agent_name,
+                    "get_chapter",
+                    &format!("Decision {:?} for {}", dec, prompt.target_label),
+                );
+                Ok(())
+            }
+            Err(reason) => {
+                self.audit.record(
+                    "chapter_read_failed",
+                    &prompt.agent_name,
+                    "get_chapter",
+                    &reason,
+                );
+                Err(reason)
+            }
         }
     }
 

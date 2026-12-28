@@ -30,13 +30,15 @@ Community and local custom skills are standalone Markdown files imported by user
 
 ### 2. Frontmatter & Starter Template
 
-Every `SKILL.md` should start with clean YAML frontmatter (`name`, `version`, optional `author`, `description`, and optional discovery fields `tags` and `fandom`) followed by direct Markdown sections:
+Every `SKILL.md` package imported offline (`.tar.gz`, `.tgz`, `.zip`, or standalone `.md`) **must** start with clean YAML frontmatter declaring `name`, `author`, `version`, and `description` (plus recommended `category`, `subcategory`, `tags`, and `fandom`) so Ensemble can assign a deterministic canonical MCP URI (`ensemble://skills/community/<author>/<name>`):
 
 ```markdown
 ---
 name: slow-burn-pacing
 version: 1.0.0
 author: alice-writes
+category: craft
+subcategory: pacing-and-structure
 description: Track emotional beats, unspoken tension, and scene transitions across multi-chapter slow-burn drafts in Ensemble.
 tags: [romance, slow-burn, pacing]
 fandom: Original Fiction
@@ -55,9 +57,16 @@ Query `ensemble://project/summary` and recent chapters before planning a beat so
 - **`name`:** Short lowercase slug matching your skill folder name.
 - **`version`:** Strict SemVer (`MAJOR.MINOR.PATCH`, e.g. `1.0.0`, matching `^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`). **Required** for remote GitHub and marketplace registry skills to prevent version overlap and clarify updates. Recommended (optional for backward compatibility) for local `.md` imports. Cryptographic `commitSha` + `sha256` remain the security truth even if a maintainer forgets to bump `version`.
 - **`author`:** Optional normalized handle used as the default `<author>` namespace during local `.md` import when the user leaves the Author field blank (defaults to `local` if omitted). For remote GitHub repositories, the lowercased repository `<owner>` always acts as `<author>`.
-- **`description`:** One or two plain sentences stating *what* the skill covers and *when* an AI agent should read it.
+- **`description`:** One or two plain sentences (minimum `10` characters for local package imports) stating *what* the skill covers and *when* an AI agent should read it.
+- **`category` / `subcategory` (recommended):** Canonical taxonomy fields used for filtering in Ensemble Desktop and the Marketplace (`craft`: `prose-and-dialogue`, `pacing-and-structure`, `character-and-relationships`, `genre-and-tone`; `canon`: `fandom-mechanics`, `fandom-dossier`, `timeline-and-continuity`, `crossover-integration`; `lore`: `descriptive-world`, `magic-and-power-systems`, `factions-and-politics`, `lore-graph-templates`; `publishing`: `workskin-and-layout`, `tagging-and-metadata`, `html-and-accessibility`; `utility`: `beta-and-proofing`, `research-and-intake`, `localization-and-scripts`). Unknown or mismatched values produce non-blocking warnings in `ensemble-ci-checks` v1.2.0+.
 - **`tags` (optional):** Array of lowercase slug tags for client-side search and filtering in `mizproject-web` and Ensemble Marketplace.
 - **`fandom` (optional):** Plain-text fandom or genre label (for example `Original Fiction` or a canonical fandom name) used for catalog filtering.
+
+### 2.1 Descriptive World-Mechanics Skills, Offline Fallback & Author-Directive Primacy
+
+- For evolving live-service games or ongoing series whose mechanics change past LLM training cutoffs, document hard world rules (such as elemental reaction tables, regional systems, or power limits) and list curated HTTPS wiki references using Ensemble's transparent pre-visit VirusTotal / Google Safe Browsing audit.
+- Always include a **No-Browser / Offline Fallback** telling agents without browser MCP or an integrated browser to communicate clearly and ask the writer to fetch or paste excerpts rather than fabricating lore.
+- Always affirm **Author-Directive Primacy**: if the writer specifies custom rules, AU divergences, or prefers to skip lookup, follow the writer's directive and tag divergences as `[AU / Twist Divergence]`.
 
 ### 3. Mandatory Dual-Pass Static Security Rules
 
@@ -245,6 +254,7 @@ To publish community skills quickly with pre-configured static checks and immuta
 
 - **Single-skill template:** `Ensemble-by-MizProject/ensemble-skill-community-template` (one standalone `<skill-slug>/SKILL.md` repository).
 - **Bundled multi-skill template:** `Ensemble-by-MizProject/ensemble-skill-community-template-bundled` (multiple `<skill-slug>/SKILL.md` folders in one pack where users can cherry-pick individual skills in Ensemble).
-- **Skill CI action:** `Ensemble-by-MizProject/ensemble-skillchecks-ci` (indexes Markdown skills, runs static security verification, seals immutable `v<base>-<YYYYMMDD>.<12-hex>` tags, and publishes GitHub Releases containing `bundle-manifest.json`).
+- **Descriptive world-mechanics template:** `Ensemble-by-MizProject/ensemble-skill-community-descriptive-template` (deep fandom/world mechanics reference with evolving-canon verification, offline author fallback, and author-directive primacy).
+- **Skill CI action:** `Ensemble-by-MizProject/ensemble-skillchecks-ci` (indexes Markdown skills with canonical `category`/`subcategory` taxonomy, runs static security verification, seals immutable `v<base>-<YYYYMMDD>.<12-hex>` tags, and publishes GitHub Releases containing `bundle-manifest.json`, `.tar.gz`, and `.zip`).
 
 **How Skills Differ from Plugins (`.er`):** Unlike skills (which are pure Markdown guidance files and may be distributed as single or bundled repositories), executable plugins (`.er`) must be released via GitHub Releases and pass behavioral runtime CI via `Ensemble-by-MizProject/ensemble-plugin-scan-ci` (starter template: `Ensemble-by-MizProject/ensemble-plugin-template-sample`). See [PLUGIN-DISTRIBUTION.md](../plugins/PLUGIN-DISTRIBUTION.md) for plugin packaging, release, and scanning requirements.

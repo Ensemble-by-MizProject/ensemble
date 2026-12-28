@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { M3LoadingIndicator } from "./M3LoadingIndicator";
@@ -93,13 +94,15 @@ export interface ErrorStateCardProps {
 export function ErrorStateCard({
   title,
   cause,
-  retryLabel = "Retry",
+  retryLabel,
   onRetry,
   secondaryLabel,
   onSecondary,
   compact = false,
   className = "",
 }: ErrorStateCardProps) {
+  const { t } = useI18n();
+  const resolvedRetryLabel = retryLabel ?? t("common.retry");
   return (
     <div
       className={`state-card state-card--error${compact ? " is-compact" : ""}${className ? ` ${className}` : ""}`}
@@ -116,7 +119,7 @@ export function ErrorStateCard({
         <div className="state-card__actions">
           {onRetry && (
             <Button variant="tonal" size={compact ? "sm" : "md"} icon="refresh" onClick={onRetry}>
-              {retryLabel}
+              {resolvedRetryLabel}
             </Button>
           )}
           {secondaryLabel && onSecondary && (

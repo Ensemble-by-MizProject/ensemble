@@ -303,63 +303,17 @@ pub fn compute_snapshot_diff(
             }
             d
         }
-        Some(base) if base.eq_ignore_ascii_case("live") || base.eq_ignore_ascii_case("working") => {
-            if !proj.snapshot_diffs.contains_key(commit_id) {
-                return Err(format!("Commit '{}' not found in project history.", commit_id));
-            }
-            let live_state = proj.current_project_state();
-            if commit_id == proj.latest_commit_hash() {
-                let d = DiffUtil::create_project_diff(&proj.last_snapshot_state, &live_state, 3);
-                if d.is_empty() {
-                    "# No changes between latest snapshot and live working state.\n".to_string()
-                } else {
-                    d
-                }
-            } else {
-                proj.snapshot_diff(commit_id)
-            }
-        }
         Some(base) => {
-            if !proj.snapshot_diffs.contains_key(commit_id) {
-                return Err(format!("Commit '{}' not found in project history.", commit_id));
-            }
-            if !proj.snapshot_diffs.contains_key(base) {
-                return Err(format!(
-                    "Base commit '{}' not found in project history.",
-                    base
-                ));
-            }
-            if base == commit_id {
-                "# Identical commits: no diff.\n".to_string()
+            let target = proj.snapshot_state(commit_id)?;
+            let diff = if base.eq_ignore_ascii_case("live") || base.eq_ignore_ascii_case("working") {
+                DiffUtil::create_project_diff(&target, &proj.current_project_state(), 3)
             } else {
-                // history_log stores newest commits first; reverse to chronological order.
-                let chronological: Vec<String> = parse_history_commits(proj)
-                    .into_iter()
-                    .filter_map(|v| v.get("id").and_then(|s| s.as_str()).map(String::from))
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect();
-
-                let base_pos = chronological.iter().position(|id| id == base);
-                let target_pos = chronological.iter().position(|id| id == commit_id);
-
-                match (base_pos, target_pos) {
-                    (Some(b), Some(t)) if b < t => {
-                        let mut combined = String::new();
-                        for id in &chronological[(b + 1)..=t] {
-                            let d = proj.snapshot_diff(id);
-                            if !d.is_empty() {
-                                combined.push_str(&d);
-                                if !combined.ends_with('\n') {
-                                    combined.push('\n');
-                                }
-                            }
-                        }
-                        combined
-                    }
-                    _ => proj.snapshot_diff(commit_id),
-                }
+                DiffUtil::create_project_diff(&proj.snapshot_state(base)?, &target, 3)
+            };
+            if diff.is_empty() {
+                "# No changes.\n".to_string()
+            } else {
+                diff
             }
         }
     };
@@ -505,4 +459,30 @@ pub fn normalize_agentic_filename(file: &str) -> String {
 
 pub fn default_new_project_title_or_now(proj: &mut Ao3Project) {
     proj.modified_date = Utc::now();
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn compares_revisions_in_either_direction_without_transient_edits() -> Result<(), String> {
+        let mut p = Ao3Project::new();
+        p.chapters[0].set_html_modified("opening".into());
+        let first = p.try_append_history_commit("A", "First")?;
+        p.chapters[0].set_html_modified("transient".into());
+        p.try_append_history_commit("A", "Middle")?;
+        p.chapters[0].set_html_modified("ending".into());
+        let last = p.try_append_history_commit("A", "Last")?;
+        let forward = compute_snapshot_diff(&p, &last, Some(&first))?;
+        let forward = forward["rawDiff"].as_str().unwrap();
+        assert!(forward.contains("+ending") && forward.contains("-opening"));
+        assert!(!forward.contains("transient"));
+        let reverse = compute_snapshot_diff(&p, &first, Some(&last))?;
+        assert!(reverse["rawDiff"].as_str().unwrap().contains("+opening"));
+        p.chapters[0].set_html_modified("unsaved".into());
+        let live = compute_snapshot_diff(&p, &first, Some("live"))?;
+        assert!(live["rawDiff"].as_str().unwrap().contains("+unsaved"));
+        Ok(())
+    }
 }

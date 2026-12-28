@@ -47,6 +47,7 @@ export interface ProjectMetadataDto {
   isLegacyFormat: boolean;
   workSkinCss: string;
   totalWords: number;
+  ao3WorkUrl?: string;
 }
 
 export interface WorkspaceStateDto {
@@ -90,6 +91,369 @@ export interface CssLintResponseDto {
   summaryText: string;
 }
 
+export interface ChromiumBrowserStatusDto {
+  configured: boolean;
+  detectedBinary: string | null;
+  configuredSource: string | null;
+  setupGuidance: string;
+}
+
+export interface AgentProviderStatusDto {
+  providerId: string;
+  displayName: string;
+  cloudOnly: boolean;
+  cliInstalled: boolean;
+  cliPath: string | null;
+  cliVersion: string | null;
+  signedIn: boolean;
+  signInCommand: string;
+  integrationInstalled: boolean;
+  mcpRegistered: boolean;
+  pluginInstalled: boolean;
+  syncedSkillCount: number;
+  chromiumStatus: ChromiumBrowserStatusDto;
+  notes: string[];
+}
+
+export interface AgentModelInfoDto {
+  id: string;
+  displayName: string;
+  providerId: string;
+  group: string | null;
+  isOrchestrator: boolean;
+}
+
+export interface QuotaBucketDto {
+  id: string;
+  name: string;
+  window: string;
+  remainingFraction: number;
+  remainingPercent: number;
+  resetTime: string | null;
+  description: string | null;
+}
+
+export interface QuotaGroupDto {
+  name: string;
+  description: string | null;
+  buckets: QuotaBucketDto[];
+}
+
+export interface AgentUsageReportDto {
+  providerId: string;
+  displayName: string;
+  available: boolean;
+  fetchedAt: string;
+  description: string | null;
+  groups: QuotaGroupDto[];
+  minRemainingPercent: number | null;
+  rawSummary: string;
+  error: string | null;
+}
+
+export interface PeerQuotaEntryDto {
+  providerId: string;
+  displayName: string;
+  cliInstalled: boolean;
+  signedIn: boolean;
+  minRemainingPercent: number | null;
+  groups: QuotaGroupDto[];
+  statusSummary: string;
+}
+
+export interface PeerQuotaBoardDto {
+  generatedAt: string;
+  cloudOnlyNotice: string;
+  entries: PeerQuotaEntryDto[];
+}
+
+export interface TokenUsageCountsDto {
+  inputTokens: number;
+  outputTokens: number;
+  thinkingTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+}
+
+export type AgentConversationKind = "direct" | "orchestrate" | "haa2a";
+export type ReviewVerdict = "approved" | "revise" | "needs-human-review";
+export type Haa2aTurnOrder = "in-order" | "all-at-once";
+
+export interface AgentParticipantConfigDto {
+  alias: string;
+  providerId: string;
+  model?: string | null;
+  role: string;
+  enabled: boolean;
+}
+
+export interface AgentParticipantStatsDto {
+  agentKey: string;
+  alias: string;
+  providerId: string;
+  model: string;
+  role: string;
+  turnsCompleted: number;
+  inputTokens: number;
+  outputTokens: number;
+  thinkingTokens: number;
+  cacheReadTokens?: number;
+  totalTokens: number;
+  totalDurationSeconds: number;
+  avgDurationSeconds: number;
+  reviewsApproved: number;
+  revisionsRequested: number;
+  errorsCount: number;
+  lastStatus: string;
+  lastActiveAt: string;
+}
+
+export interface AgentChatMessageDto {
+  id: string;
+  chatId?: string;
+  role: "user" | "assistant" | "system" | "error";
+  senderAlias?: string;
+  providerId: string;
+  model: string;
+  turnKind?: string;
+  reviewVerdict?: ReviewVerdict | null;
+  text: string;
+  thinkingText?: string | null;
+  durationSeconds?: number;
+  usageTokens?: TokenUsageCountsDto;
+  createdAt: string;
+  orchestratorTrace?: string[] | null;
+  browserWarning?: string | null;
+}
+
+export interface AgentConversationSummaryDto {
+  chatId: string;
+  projectKey: string;
+  title: string;
+  titleLockedByUser?: boolean;
+  agentTitled?: boolean;
+  forkedFrom?: string | null;
+  kind: AgentConversationKind;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+  participants: AgentParticipantConfigDto[];
+  agentStats: AgentParticipantStatsDto[];
+}
+
+export interface AgentConversationDto {
+  chatId: string;
+  projectKey: string;
+  title: string;
+  titleLockedByUser?: boolean;
+  agentTitled?: boolean;
+  forkedFrom?: string | null;
+  kind: AgentConversationKind;
+  createdAt: string;
+  updatedAt: string;
+  participants: AgentParticipantConfigDto[];
+  providerSessions: Record<string, string>;
+  messages: AgentChatMessageDto[];
+  agentStats: Record<string, AgentParticipantStatsDto>;
+  compactedSummary?: string | null;
+  compactedUpToCount?: number;
+  compactionCount?: number;
+  compactedTokensSaved?: number;
+  lastCallInputTokens?: number;
+  lastCallCacheReadTokens?: number;
+  toolCallCounts?: Record<string, number>;
+  toolEstimatedTokens?: Record<string, number>;
+}
+
+export interface ContextToolBreakdownDto {
+  name: string;
+  calls: number;
+  estimatedTokens: number;
+}
+
+export interface ContextDiagnosticsDto {
+  chatId: string;
+  modelId: string;
+  modelDisplayName: string;
+  contextLimitTokens: number;
+  usedTokens: number;
+  percentUsed: number;
+  conversationMessagesTokens: number;
+  agentRepliesTokens: number;
+  toolCallsTokens: number;
+  systemAndExtensionsTokens: number;
+  lastCallInputTokens: number;
+  lastCallCacheReadTokens: number;
+  lastCallCacheHitPercent: number | null;
+  compactionCount: number;
+  compactedTokensSaved: number;
+  compactedMessagesCount: number;
+  activeMessagesCount: number;
+  enabledSkillsCount: number;
+  mcpToolsCount: number;
+  toolBreakdown: ContextToolBreakdownDto[];
+  totalInputTokens: number;
+  totalUncachedInputTokens: number;
+  totalCacheReadTokens: number;
+  totalCacheHitPercent: number | null;
+  totalOutputTokens: number;
+  totalThinkingTokens: number;
+  totalTokens: number;
+  turnsCompleted: number;
+  autoCompactEnabled: boolean;
+  autoCompactThresholdPercent: number;
+  nearAutoCompact: boolean;
+}
+
+export interface CompactProjectChatPayload {
+  projectKey: string;
+  chatId?: string;
+  focusInstructions?: string;
+  providerId?: string;
+  model?: string;
+}
+
+export interface CompactProjectChatResponseDto {
+  conversation: AgentConversationDto;
+  summaryText: string;
+  messagesCompacted: number;
+  tokensSaved: number;
+  compactionCount: number;
+  diagnostics: ContextDiagnosticsDto;
+}
+
+export interface OrchestratorStepOutputDto {
+  stage: string;
+  senderAlias: string;
+  providerId: string;
+  model: string;
+  text: string;
+  thinkingText?: string | null;
+  durationSeconds: number;
+  usageTokens: TokenUsageCountsDto;
+  reviewVerdict?: ReviewVerdict | null;
+  isError?: boolean;
+}
+
+export interface AgentTurnResultDto {
+  conversationId: string;
+  responseText: string;
+  thinkingText: string;
+  model: string;
+  providerId: string;
+  durationSeconds: number;
+  usageTokens: TokenUsageCountsDto;
+  browserWarning: string | null;
+  orchestratorTrace: string[] | null;
+  reviewVerdict?: ReviewVerdict | null;
+  stepMessages?: OrchestratorStepOutputDto[];
+}
+
+export interface SendAgentMessageResponseDto {
+  conversation: AgentConversationDto;
+  result: AgentTurnResultDto;
+}
+
+export interface Haa2aTurnResultDto {
+  stepMessages: OrchestratorStepOutputDto[];
+  totalUsage: TokenUsageCountsDto;
+  totalDurationSeconds: number;
+  reviewVerdict?: ReviewVerdict | null;
+  orchestratorTrace: string[];
+}
+
+export interface RunHaa2aTurnResponseDto {
+  conversation: AgentConversationDto;
+  result: Haa2aTurnResultDto;
+}
+
+export type AgentStreamEventDto =
+  | { kind: "init"; turn_id: string; provider_id: string; conversation_id: string; model: string }
+  | { kind: "phase"; turn_id: string; phase: string; label: string }
+  | { kind: "thinking-delta"; turn_id: string; text: string }
+  | { kind: "text-delta"; turn_id: string; text: string }
+  | { kind: "tool-call"; turn_id: string; tool_name: string; state: string }
+  | { kind: "usage"; turn_id: string; counts: TokenUsageCountsDto }
+  | {
+      kind: "step-message";
+      turn_id: string;
+      sender_alias: string;
+      provider_id: string;
+      model: string;
+      turn_kind: string;
+      text: string;
+      thinking_text?: string | null;
+      review_verdict: ReviewVerdict | null;
+      duration_seconds: number;
+      usage_tokens: TokenUsageCountsDto;
+    }
+  | { kind: "browser-setup-required"; turn_id: string; message: string }
+  | { kind: "done"; turn_id: string; result: AgentTurnResultDto }
+  | { kind: "error"; turn_id: string; message: string };
+
+export interface IntegrationInstallReportDto {
+  providerId: string;
+  success: boolean;
+  pluginDir: string | null;
+  mcpConfigUpdated: boolean;
+  agyMcpRegistered: boolean;
+  bundledSkillsSynced: number;
+  communitySkillsSynced: number;
+  validationOutput: string;
+  warnings: string[];
+  errors: string[];
+}
+
+export interface SendAgentMessagePayload {
+  turnId: string;
+  projectKey: string;
+  chatId?: string;
+  providerId: string;
+  prompt: string;
+  model?: string;
+  effort?: AgentEffortLevel;
+  executionMode?: AgentExecutionMode;
+  chapterContext?: string;
+  orchestrate?: boolean;
+  plannerProvider?: string;
+  plannerModel?: string;
+  plannerAlias?: string;
+  workerProvider?: string;
+  workerModel?: string;
+  workerAlias?: string;
+  maxReviewRounds?: number;
+  requirePlannerReview?: boolean;
+  referencedChatIds?: string[];
+}
+
+export interface RunHaa2aTurnPayload {
+  turnId: string;
+  projectKey: string;
+  chatId?: string;
+  prompt: string;
+  order?: Haa2aTurnOrder;
+  executionMode?: AgentExecutionMode;
+  participants: AgentParticipantConfigDto[];
+  planAndExecute?: boolean;
+  leadAlias?: string;
+  leadProvider?: string;
+  leadModel?: string;
+  executorAlias?: string;
+  executorProvider?: string;
+  executorModel?: string;
+  maxReviewRounds?: number;
+  referencedChatIds?: string[];
+}
+
+export interface SideQuestionPayload {
+  turnId: string;
+  providerId: string;
+  question: string;
+  model?: string;
+  effort?: AgentEffortLevel;
+  contextSummary?: string;
+}
+
 export interface ThemeTokensDto {
   themeAttribute: "reversi" | "paper-light" | "darker";
   surfaceBase: string;
@@ -117,6 +481,14 @@ export type McpAccessMode = "ask-before-write" | "always-allow" | "read-only";
 export type ApprovalDecision = "deny" | "allow-once" | "allow-tool-10m" | "allow-session";
 export type ApprovalRiskLevel = "normal" | "destructive";
 
+export type UiSurfaceTint = "neutral" | "warm-paper" | "slate-ink" | "sage-mist" | "midnight-plum";
+export type UiTextureStyle = "none" | "paper-grain" | "linen-weave" | "soft-matte";
+export type UiCornerStyle = "sharp" | "editorial" | "rounded";
+export type UiDensityStyle = "compact" | "comfortable" | "spacious";
+export type UiButtonFeel = "flat" | "standard" | "tactile";
+export type AgentExecutionMode = "safe-mode" | "full-power";
+export type AgentEffortLevel = "low" | "medium" | "high" | "xhigh";
+
 export interface AppSettingsDto {
   theme: string;
   skinFlavor: string;
@@ -135,6 +507,8 @@ export interface AppSettingsDto {
   mcpAllowDiskReload: boolean;
   mcpRequireChapterRevision: boolean;
   mcpHttpEnabled: boolean;
+  mcpChapterReadLimit?: number;
+  mcpAllowFullChapterRead?: boolean;
   experimentalFlagsAcknowledged: boolean;
   flagSkillsMarketplaceLive: boolean;
   flagCommunityGithubSkills: boolean;
@@ -150,13 +524,168 @@ export interface AppSettingsDto {
   flagZstdProjectCompression: boolean;
   flagLegacyJsonAo3proj: boolean;
   flagEffFormatPreview: boolean;
-  flagUserGeneratedThemes: boolean;
+  flagAo3DirectUpload: boolean;
+  customAccentHex?: string | null;
+  customSurfaceTint: UiSurfaceTint;
+  uiTexture: UiTextureStyle;
+  uiCornerStyle: UiCornerStyle;
+  uiDensity: UiDensityStyle;
+  uiButtonFeel: UiButtonFeel;
+  antigravityEnabled: boolean;
+  antigravityExecutionMode: AgentExecutionMode;
+  antigravityDefaultModel: string;
+  antigravityDefaultEffort: AgentEffortLevel;
+  antigravityChromiumPath: string;
+  antigravityShowThoughts?: boolean;
+  antigravityAutoCompact?: boolean;
+  antigravityAutoCompactThreshold?: number;
+  editorAgentPanelOpen: boolean;
+  uiLanguage?: "en" | "fil-PH";
   proseFont: string;
   codeFont: string;
   proseFontSize: number;
   preserveTabState: boolean;
   contextMenuStyle: ContextMenuStyle;
   pinnedPluginIds: string[];
+  browserDisableGifRender?: boolean;
+  browserRejectOversizedImages?: boolean;
+  browserMaxImageDownloadMb?: number;
+  browserSendDoNotTrack?: boolean;
+  browserDisableJavascript?: boolean;
+}
+
+export interface BrowserClearDataResultDto {
+  clearedCache: boolean;
+  clearedCookies: boolean;
+  clearedWebviews: number;
+  clearedCookiesCount: number;
+  clearedTempFiles: number;
+  message: string;
+}
+
+export type Ao3UploadMode = "draft" | "ask" | "publish";
+
+export type Ao3UploadStage =
+  | "idle"
+  | "decrypting"
+  | "encrypting"
+  | "verifying"
+  | "inspecting"
+  | "uploading";
+
+export type Ao3UploadErrorKind =
+  | "cloudflare_challenge"
+  | "cloudflare_blocked"
+  | "rate_limited"
+  | "ao3_maintenance"
+  | "not_authenticated"
+  | "session_expired"
+  | "invalid_work_url"
+  | "author_mismatch"
+  | "work_mismatch"
+  | "structure_conflict"
+  | "submission_rejected"
+  | "validation"
+  | "storage"
+  | "network";
+
+export interface Ao3VaultStatusDto {
+  authenticated: boolean;
+  username: string;
+  pseuds: string[];
+  cookieCount: number;
+  hasSessionCookie: boolean;
+  hasCfClearance: boolean;
+  capturedAt?: string | null;
+  lastVerifiedAt?: string | null;
+  uploadMode: Ao3UploadMode;
+  vaultEncrypted: boolean;
+  vaultLocation: string;
+}
+
+export interface Ao3UploadStatusDto {
+  flagEnabled: boolean;
+  vault: Ao3VaultStatusDto;
+  browserOpen: boolean;
+}
+
+export interface Ao3SessionCheckDto {
+  ok: boolean;
+  username: string;
+  errorKind?: Ao3UploadErrorKind | null;
+  cfRay?: string | null;
+  retryAfterSecs?: number | null;
+  message: string;
+  vault: Ao3VaultStatusDto;
+}
+
+export interface Ao3SafetyCheckDto {
+  id: string;
+  label: string;
+  status: "pass" | "fail" | "warn";
+  detail: string;
+}
+
+export interface Ao3ChapterDiffDto {
+  position: number;
+  localTitle?: string | null;
+  remoteTitle?: string | null;
+  remoteChapterId?: number | null;
+  reason: string;
+}
+
+export type Ao3PlannedActionDto =
+  | {
+      kind: "append_new_chapter";
+      position: number;
+      chapterIndex: number;
+      chapterTitle: string;
+    }
+  | {
+      kind: "update_existing_chapter";
+      chapterId: number;
+      position: number;
+      chapterIndex: number;
+      chapterTitle: string;
+    };
+
+export interface Ao3VerificationReportDto {
+  ok: boolean;
+  workId: number;
+  workUrl: string;
+  signedInUser: string;
+  remoteTitle: string;
+  remoteAuthors: string[];
+  remoteChapterCount: number;
+  localChapterCount: number;
+  unpostedDraftCount: number;
+  checks: Ao3SafetyCheckDto[];
+  conflicts: Ao3ChapterDiffDto[];
+  plannedAction?: Ao3PlannedActionDto | null;
+  verificationToken: string;
+  blockingError?: string | null;
+}
+
+export interface Ao3InspectResultDto {
+  ok: boolean;
+  errorKind?: Ao3UploadErrorKind | null;
+  cfRay?: string | null;
+  retryAfterSecs?: number | null;
+  message: string;
+  report?: Ao3VerificationReportDto | null;
+  uploadMode: Ao3UploadMode;
+}
+
+export interface Ao3UploadExecuteResultDto {
+  ok: boolean;
+  errorKind?: Ao3UploadErrorKind | null;
+  cfRay?: string | null;
+  retryAfterSecs?: number | null;
+  chapterId?: number | null;
+  resultUrl: string;
+  isDraft: boolean;
+  actionKind: string;
+  message: string;
 }
 
 export interface ThemeStateDto {
@@ -178,6 +707,12 @@ export interface SnapshotSummaryDto {
   author: string;
   date: string;
   message: string;
+}
+
+export interface SnapshotRestorePreviewDto {
+  revision: string;
+  chaptersOnly: boolean;
+  diffText: string;
 }
 
 export interface SnapshotDiffDto {
@@ -380,6 +915,8 @@ export interface PluginWidgetDescriptorDto {
   value: string;
   callback: string | null;
   accept?: string | null;
+  variant?: "primary" | "tonal" | "outlined" | "text" | "chip" | null;
+  readOnly?: boolean | null;
 }
 
 export interface PluginVfsEntryDto {
@@ -421,6 +958,8 @@ export interface PluginExecutionResultDto {
   overlaysUpdated: boolean;
   diagnosticsUpdated: boolean;
   browserSessionOpened: string | null;
+  pendingSelectionReplacement?: string | null;
+  pendingCursorInsertHtml?: string | null;
   quarantines: { pluginId: string; pluginName: string; reason: string; targetUrl: string }[];
   errors: string[];
 }
@@ -499,6 +1038,8 @@ export interface McpStatusDto {
   accessMode: McpAccessMode;
   allowDiskReload: boolean;
   requireChapterRevision: boolean;
+  chapterReadLimit?: number;
+  allowFullChapterRead?: boolean;
   httpEnabled: boolean;
   port: number;
   endpoint: string;
@@ -562,6 +1103,8 @@ export interface InstalledSkillInfoDto {
   securityFindingsCount: number;
   markdownPreview: string;
   version?: string | null;
+  category?: string | null;
+  subcategory?: string | null;
   tags?: string[];
   fandom?: string | null;
   repo?: string | null;
@@ -640,6 +1183,8 @@ export interface EnrichedCatalogSkillDto {
   title: string;
   description: string;
   version: string;
+  category?: string | null;
+  subcategory?: string | null;
   tags: string[];
   fandom: string | null;
   byteSize: number;
@@ -714,6 +1259,8 @@ export interface RemoteSkillCandidateDto {
   title: string;
   description: string;
   version: string | null;
+  category?: string | null;
+  subcategory?: string | null;
   tags: string[];
   fandom: string | null;
   byteSize: number;
@@ -746,6 +1293,51 @@ export interface RemoteSkillInspectionDto {
 
 export interface RemoteSkillInstallResultDto {
   installedSlugs: string[];
+  skippedMessages: string[];
+  skills: InstalledSkillInfoDto[];
+}
+
+export interface LocalSkillPackageCandidateDto {
+  slug: string;
+  author: string;
+  uri: string;
+  title: string;
+  description: string;
+  version: string | null;
+  category: string | null;
+  subcategory: string | null;
+  tags: string[];
+  fandom: string | null;
+  byteSize: number;
+  sha256Hex: string;
+  selectable: boolean;
+  passedSecurity: boolean;
+  metadataValid: boolean;
+  metadataErrors: string[];
+  metadataWarnings: string[];
+  revoked: boolean;
+  revocationAdvisoryId: string | null;
+  revocationReason: string | null;
+  shaMismatch: boolean;
+  collisionMessage: string | null;
+  report: SkillSecurityReportDto;
+}
+
+export interface LocalSkillPackageInspectionDto {
+  inspectionId: string;
+  sourceName: string;
+  packageFormat: string;
+  archiveVerifiedCi: boolean;
+  archiveVersionId: string | null;
+  archiveRepository: string | null;
+  archiveVerdict: string | null;
+  archiveErrors: string[];
+  candidates: LocalSkillPackageCandidateDto[];
+}
+
+export interface LocalSkillPackageInstallResultDto {
+  installedSlugs: string[];
+  installedUris: string[];
   skippedMessages: string[];
   skills: InstalledSkillInfoDto[];
 }
@@ -827,6 +1419,15 @@ export interface SyncedSkillRecordDto {
   updatedAt: string;
 }
 
+export interface ConnectedDeviceSessionDto {
+  familyId: string;
+  deviceLabel: string;
+  scope: string;
+  createdAt: string;
+  lastSeenAt?: string | null;
+  isCurrent: boolean;
+}
+
 export interface MizProjectAccountStatusDto {
   signedIn: boolean;
   user: MizProjectUserDto | null;
@@ -837,6 +1438,11 @@ export interface MizProjectAccountStatusDto {
   syncedSkills: SyncedSkillRecordDto[];
   missingSkillsCount: number;
   offlineWarning: string | null;
+  revocationConfirmed?: boolean | null;
+  revocationWarning?: string | null;
+  remoteSignOutNotice?: string | null;
+  currentFamilyId?: string | null;
+  lastDeviceCheckAt?: string | null;
 }
 
 export interface AccountSkillSyncResultDto {
@@ -966,27 +1572,44 @@ export interface Ao3WebviewStatusDto {
 export interface OsProcessTelemetryDto {
   pid: number;
   name: string;
-  status: string;
-  cpuPercent: number;
-  memoryBytes: number;
+  startId: string;
+  cpuTimeMs: number;
+  residentBytes: number;
+}
+
+export interface PluginTelemetryDto {
+  id: string;
+  name: string;
+  enabled: boolean;
+  quarantined: boolean;
+  hasError: boolean;
+  successfulRuns: number;
+  peakMemoryBytes: number;
+  lastExecMs: number;
 }
 
 export interface TaskManagerTelemetryDto {
-  appVersion: string;
-  osName: string;
-  cpuCount: number;
+  sampledAtMs: number;
+  mainPid: number;
   totalMemoryBytes: number;
   usedMemoryBytes: number;
-  processMemoryBytes: number;
-  loadedChapters: number;
-  offloadedChapters: number;
-  autosavedDirtyChapters: number;
-  activeChapterRamBytes: number;
-  offloadedDiskBytes: number;
-  workSkinCssBytes: number;
-  metadataAndSnapshotsBytes: number;
-  loreAndAgenticBytes: number;
   processes: OsProcessTelemetryDto[];
+  plugins: PluginTelemetryDto[] | null;
+  mcpRunning: boolean;
+  mcpClients: number;
+  ao3BrowserOpen: boolean;
+  pluginBrowsers: number;
+  pluginWindows: number;
+  project: {
+    loadedChapters: number;
+    offloadedChapters: number;
+    dirtyChapters: number;
+    chapterBufferBytes: number;
+    offloadedDiskBytes: number;
+    workSkinCssBytes: number;
+    metadataAndSnapshotsBytes: number;
+    loreAndAgenticBytes: number;
+  } | null;
 }
 
 export interface HelpTopicDto {

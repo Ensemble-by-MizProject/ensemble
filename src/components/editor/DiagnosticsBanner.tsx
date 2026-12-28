@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "../../i18n";
 import type {
   DiagnosticItemDto,
   PluginDiagnosticDescriptorDto,
@@ -37,6 +38,7 @@ export function DiagnosticsBanner({
   onClose,
   onJumpToLine,
 }: DiagnosticsBannerProps) {
+  const { t } = useI18n();
   const popupRef = useRef<HTMLElement | null>(null);
   const [filter, setFilter] = useState<DiagnosticsFilter>("all");
 
@@ -118,20 +120,37 @@ export function DiagnosticsBanner({
   const hasErrors = errorCount > 0;
   const statusClass = isClean ? "is-clean" : hasErrors ? "is-error" : "is-warning";
 
+  const summaryParts: string[] = [];
+  if (errorCount > 0) {
+    summaryParts.push(
+      errorCount === 1
+        ? t("editor.diagnostics.errorOne", { count: errorCount })
+        : t("editor.diagnostics.errorMany", { count: errorCount }),
+    );
+  }
+  if (warningCount > 0) {
+    summaryParts.push(
+      warningCount === 1
+        ? t("editor.diagnostics.warningOne", { count: warningCount })
+        : t("editor.diagnostics.warningMany", { count: warningCount }),
+    );
+  }
+
   const summaryText = isClean
-    ? "0 AO3 HTML, Work Skin CSS, or plugin problems found."
-    : `${combined.length} ${combined.length === 1 ? "issue" : "issues"}: ${
-        errorCount > 0 ? `${errorCount} ${errorCount === 1 ? "error" : "errors"}` : ""
-      }${errorCount > 0 && warningCount > 0 ? ", " : ""}${
-        warningCount > 0
-          ? `${warningCount} ${warningCount === 1 ? "warning" : "warnings"}`
-          : ""
-      }`;
+    ? t("editor.diagnostics.cleanSummary")
+    : t("editor.diagnostics.summaryFormat", {
+        total: combined.length,
+        issueWord:
+          combined.length === 1
+            ? t("editor.diagnostics.issueOne")
+            : t("editor.diagnostics.issueMany"),
+        details: summaryParts.join(", "),
+      });
 
   const targetChipLabel = (target: "html" | "css" | "prose") => {
-    if (target === "css") return "CSS";
-    if (target === "prose") return "Prose";
-    return "HTML";
+    if (target === "css") return t("editor.diagnostics.chipCss");
+    if (target === "prose") return t("editor.diagnostics.chipProse");
+    return t("editor.diagnostics.chipHtml");
   };
 
   return (
@@ -139,7 +158,7 @@ export function DiagnosticsBanner({
       ref={popupRef}
       className={`diagnostics-popup ${statusClass}`}
       role="dialog"
-      aria-label="AO3 HTML, Work Skin CSS, and plugin diagnostics"
+      aria-label={t("editor.diagnostics.ariaLabel")}
     >
       <header className="diagnostics-popup__header">
         <div className="diagnostics-banner-summary">
@@ -155,8 +174,8 @@ export function DiagnosticsBanner({
         <button
           type="button"
           className="diagnostics-dismiss-btn"
-          aria-label="Close diagnostics popup"
-          title="Close (Escape)"
+          aria-label={t("editor.diagnostics.closeAria")}
+          title={t("editor.find.closeTitle")}
           onClick={onClose}
         >
           <span className="material-symbols-rounded" aria-hidden="true">
@@ -165,7 +184,11 @@ export function DiagnosticsBanner({
         </button>
       </header>
 
-      <div className="diagnostics-popup__filters" role="tablist" aria-label="Filter diagnostics source">
+      <div
+        className="diagnostics-popup__filters"
+        role="tablist"
+        aria-label={t("editor.diagnostics.filterAria")}
+      >
         <button
           type="button"
           role="tab"
@@ -173,7 +196,7 @@ export function DiagnosticsBanner({
           className={`diagnostics-filter-pill${filter === "all" ? " is-active" : ""}`}
           onClick={() => setFilter("all")}
         >
-          All ({combined.length})
+          {t("editor.diagnostics.filterAll", { count: combined.length })}
         </button>
         <button
           type="button"
@@ -182,7 +205,7 @@ export function DiagnosticsBanner({
           className={`diagnostics-filter-pill${filter === "html" ? " is-active" : ""}`}
           onClick={() => setFilter("html")}
         >
-          HTML ({htmlIssues.length})
+          {t("editor.diagnostics.filterHtml", { count: htmlIssues.length })}
         </button>
         <button
           type="button"
@@ -191,7 +214,7 @@ export function DiagnosticsBanner({
           className={`diagnostics-filter-pill${filter === "css" ? " is-active" : ""}`}
           onClick={() => setFilter("css")}
         >
-          Work Skin CSS ({cssIssues.length})
+          {t("editor.diagnostics.filterCss", { count: cssIssues.length })}
         </button>
         <button
           type="button"
@@ -200,7 +223,9 @@ export function DiagnosticsBanner({
           className={`diagnostics-filter-pill${filter === "plugins" ? " is-active" : ""}`}
           onClick={() => setFilter("plugins")}
         >
-          Plugins ({pluginDiagnostics.length})
+          {t("editor.diagnostics.filterPlugins", {
+            count: pluginDiagnostics.length,
+          })}
         </button>
 
         {pluginDiagnostics.length > 0 && onClearPluginDiagnostics && (
@@ -209,7 +234,7 @@ export function DiagnosticsBanner({
             className="diagnostics-clear-btn"
             onClick={() => onClearPluginDiagnostics()}
           >
-            Clear plugins
+            {t("editor.diagnostics.clearPlugins")}
           </button>
         )}
       </div>
@@ -221,12 +246,12 @@ export function DiagnosticsBanner({
           </span>
           <span>
             {filter === "all"
-              ? "Chapter HTML, Work Skin CSS, and plugins report no active issues."
+              ? t("editor.diagnostics.emptyAll")
               : filter === "html"
-                ? "No HTML issues detected in this chapter."
+                ? t("editor.diagnostics.emptyHtml")
                 : filter === "css"
-                  ? "No Work Skin CSS issues detected."
-                  : "No plugin diagnostics reported."}
+                  ? t("editor.diagnostics.emptyCss")
+                  : t("editor.diagnostics.emptyPlugins")}
           </span>
         </div>
       ) : (
@@ -250,13 +275,21 @@ export function DiagnosticsBanner({
                   {entry.pluginName && (
                     <>
                       <span className="diagnostics-plugin-chip">
-                        Plugin: {entry.pluginName}
+                        {t("editor.diagnostics.pluginBadge", {
+                          name: entry.pluginName,
+                        })}
                       </span>{" "}
                     </>
                   )}
                   <strong>
-                    {entry.severity === "error" ? "Error" : "Warning"} at line {entry.line}, col{" "}
-                    {entry.col}:
+                    {t("editor.diagnostics.location", {
+                      severity:
+                        entry.severity === "error"
+                          ? t("editor.diagnostics.severityError")
+                          : t("editor.diagnostics.severityWarning"),
+                      line: entry.line,
+                      col: entry.col,
+                    })}
                   </strong>{" "}
                   <span>{entry.message}</span>
                 </div>
@@ -271,8 +304,8 @@ export function DiagnosticsBanner({
                 }}
               >
                 {entry.target === "prose"
-                  ? `Jump to paragraph ${entry.line}`
-                  : `Jump to line ${entry.line}`}
+                  ? t("editor.diagnostics.jumpParagraph", { line: entry.line })
+                  : t("editor.diagnostics.jumpLine", { line: entry.line })}
               </button>
             </li>
           ))}

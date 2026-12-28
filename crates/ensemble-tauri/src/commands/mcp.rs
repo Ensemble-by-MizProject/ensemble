@@ -1,11 +1,12 @@
 use crate::error::{AppError, AppResult};
 use crate::path_guard::validate_skill_file_path;
-use crate::state::AppState;
+use crate::state::{AppState, StagedLocalSkillPackage};
 use ensemble_mcp::{
-    import_validated_community_skill, inspect_skill_file, ActiveGrantInfo, AgentActivityEvent,
-    AgentInstallResult, ApprovalDecision, InstalledSkillInfo, McpAccessMode, McpAgentInstaller,
-    McpAgentSession, McpSecurityConfig, McpServer, McpTestResult, PendingApprovalRequest,
-    SkillImportResult, SkillSecurityReport,
+    import_validated_community_skill, inspect_local_skill_package, inspect_skill_file,
+    install_local_skill_package_candidates, ActiveGrantInfo, AgentActivityEvent,
+    AgentInstallResult, ApprovalDecision, InstalledSkillInfo, LocalSkillPackageCandidate,
+    McpAccessMode, McpAgentInstaller, McpAgentSession, McpSecurityConfig, McpServer, McpTestResult,
+    PendingApprovalRequest, SkillImportResult, SkillSecurityReport,
 };
 use ensemble_theme::{AppSettings, McpAccessMode as ThemeMcpAccessMode, ThemeManager};
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,8 @@ pub struct McpStatusDto {
     pub access_mode: McpAccessMode,
     pub allow_disk_reload: bool,
     pub require_chapter_revision: bool,
+    pub chapter_read_limit: u32,
+    pub allow_full_chapter_read: bool,
     pub http_enabled: bool,
     pub port: u16,
     pub endpoint: String,
@@ -84,6 +87,8 @@ pub(crate) fn security_config_from_settings(s: &AppSettings) -> McpSecurityConfi
         require_chapter_revision: s.mcp_require_chapter_revision,
         http_enabled: s.allow_mcp_access && s.mcp_http_enabled,
         auto_snapshot_on_write: s.flag_auto_snapshot_automation,
+        chapter_read_limit: s.mcp_chapter_read_limit.clamp(1, 50),
+        allow_full_chapter_read: s.mcp_allow_full_chapter_read,
     }
 }
 
@@ -98,6 +103,8 @@ pub(crate) fn build_mcp_status(state: &AppState) -> McpStatusDto {
         access_mode: sec_cfg.access_mode,
         allow_disk_reload: sec_cfg.allow_disk_reload,
         require_chapter_revision: sec_cfg.require_chapter_revision,
+        chapter_read_limit: sec_cfg.chapter_read_limit,
+        allow_full_chapter_read: sec_cfg.allow_full_chapter_read,
         http_enabled,
         port: state.mcp_server.actual_port(),
         endpoint: if http_enabled {
@@ -127,7 +134,9 @@ pub(crate) fn sync_mcp_runtime_from_settings(
     let cfg = security_config_from_settings(s);
     let security_policy_changed = prev_cfg.access_mode != cfg.access_mode
         || prev_cfg.allow_disk_reload != cfg.allow_disk_reload
-        || prev_cfg.require_chapter_revision != cfg.require_chapter_revision;
+        || prev_cfg.require_chapter_revision != cfg.require_chapter_revision
+        || prev_cfg.chapter_read_limit != cfg.chapter_read_limit
+        || prev_cfg.allow_full_chapter_read != cfg.allow_full_chapter_read;
 
     state.handler.update_security_config(cfg.clone());
     if cfg.allow_mcp_access {
@@ -288,7 +297,12 @@ pub async fn pick_skill_file(
     app_handle
         .dialog()
         .file()
+        .add_filter(
+            "Agent Skill Packages (.md, .tar.gz, .tgz, .zip)",
+            &["md", "gz", "tgz", "zip"],
+        )
         .add_filter("Agent Skill Markdown (.md)", &["md"])
+        .add_filter("Agent Skill Archive (.tar.gz, .tgz, .zip)", &["gz", "tgz", "zip"])
         .pick_file(move |picked| {
             let _ = tx.send(picked);
         });
@@ -316,6 +330,101 @@ pub fn inspect_skill_import(
         validate_skill_file_path(&path, &approved)?
     };
     inspect_skill_file(&validated).map_err(AppError::Validation)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSkillPackageInspectionDto {
+    pub inspection_id: String,
+    pub source_name: String,
+    pub package_format: String,
+    pub archive_verified_ci: bool,
+    pub archive_version_id: Option<String>,
+    pub archive_repository: Option<String>,
+    pub archive_verdict: Option<String>,
+    pub archive_errors: Vec<String>,
+    pub candidates: Vec<LocalSkillPackageCandidate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSkillPackageInstallResultDto {
+    pub installed_slugs: Vec<String>,
+    pub installed_uris: Vec<String>,
+    pub skipped_messages: Vec<String>,
+    pub skills: Vec<InstalledSkillInfo>,
+}
+
+#[tauri::command]
+pub fn inspect_skill_package(
+    path: String,
+    state: State<'_, AppState>,
+) -> AppResult<LocalSkillPackageInspectionDto> {
+    let validated = {
+        let approved = state.approved_paths.lock();
+        validate_skill_file_path(&path, &approved)?
+    };
+    let local_dev = ensemble_net::MarketplaceEndpointsConfig::from_env().dev_override_active;
+    let skills_root = McpAgentInstaller::local_skills_root();
+    let inspected = inspect_local_skill_package(&validated, &skills_root, local_dev)
+        .map_err(AppError::Validation)?;
+    let inspection_id = uuid::Uuid::new_v4().to_string();
+    *state.staged_local_skill_package.lock() = Some(StagedLocalSkillPackage {
+        inspection_id: inspection_id.clone(),
+        local_dev,
+        candidates: inspected.staged_candidates,
+    });
+    Ok(LocalSkillPackageInspectionDto {
+        inspection_id,
+        source_name: inspected.source_name,
+        package_format: inspected.package_format,
+        archive_verified_ci: inspected.archive_verified_ci,
+        archive_version_id: inspected.archive_version_id,
+        archive_repository: inspected.archive_repository,
+        archive_verdict: inspected.archive_verdict,
+        archive_errors: inspected.archive_errors,
+        candidates: inspected.candidates,
+    })
+}
+
+#[tauri::command]
+pub fn install_staged_skill_package(
+    inspection_id: String,
+    selected_slugs: Vec<String>,
+    allow_overwrite: bool,
+    state: State<'_, AppState>,
+) -> AppResult<LocalSkillPackageInstallResultDto> {
+    let staged = {
+        let guard = state.staged_local_skill_package.lock();
+        match guard.as_ref() {
+            Some(s) if s.inspection_id == inspection_id => s.clone(),
+            _ => {
+                return Err(AppError::Validation(
+                    "Staged local skill package expired or does not match. Select the file again."
+                        .to_string(),
+                ));
+            }
+        }
+    };
+    let skills_root = McpAgentInstaller::local_skills_root();
+    let outcome = install_local_skill_package_candidates(
+        &skills_root,
+        staged.local_dev,
+        &staged.candidates,
+        &selected_slugs,
+        allow_overwrite,
+    )
+    .map_err(AppError::Validation)?;
+    if !outcome.installed_slugs.is_empty() {
+        *state.staged_local_skill_package.lock() = None;
+    }
+    let skills = ensemble_mcp::list_available_skills_with_revocations(&skills_root, staged.local_dev);
+    Ok(LocalSkillPackageInstallResultDto {
+        installed_slugs: outcome.installed_slugs,
+        installed_uris: outcome.installed_uris,
+        skipped_messages: outcome.skipped_messages,
+        skills,
+    })
 }
 
 #[tauri::command]

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useI18n } from "../../i18n";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { ModalDialog } from "../ui/ModalDialog";
@@ -17,6 +18,7 @@ export function McpApprovalReviewModal({
   onClose,
   onDecision,
 }: McpApprovalReviewModalProps) {
+  const { t } = useI18n();
   const diffLines = useMemo(() => {
     if (!request?.diffPreview) return [];
     return request.diffPreview.split("\n");
@@ -29,18 +31,23 @@ export function McpApprovalReviewModal({
   const actorLabel =
     request.agentModel && request.agentModel !== "unknown" && request.agentModel !== request.agentName
       ? `${request.agentName} (${request.agentModel})`
-      : request.agentName || "MCP Agent";
+      : request.agentName || t("mcpReview.defaultAgent");
 
   const isDestructive = request.riskLevel === "destructive";
+  const transportLabel =
+    request.transport === "streamable-http"
+      ? t("mcpReview.transportHttp")
+      : t("mcpReview.transportIpc");
 
   return (
     <ModalDialog
       open={Boolean(request)}
       onClose={onClose}
       size="lg"
+      protectedModal
       icon={isDestructive ? "warning" : "shield_person"}
-      title="Review Agent Action"
-      subtitle={`${actorLabel} via ${request.transport === "streamable-http" ? "Local Streamable HTTP" : "Local OS IPC"}`}
+      title={t("mcpReview.modalTitle")}
+      subtitle={t("mcpReview.subtitle", { actor: actorLabel, transport: transportLabel })}
       className="mcp-review-modal"
       footer={
         <div className="mcp-review-modal__footer">
@@ -51,7 +58,7 @@ export function McpApprovalReviewModal({
             disabled={submitting}
             onClick={() => onDecision(request.requestId, "deny")}
           >
-            Deny
+            {t("mcpReview.deny")}
           </Button>
           <div className="mcp-review-modal__allow-group">
             <Button
@@ -60,7 +67,7 @@ export function McpApprovalReviewModal({
               disabled={submitting}
               onClick={() => onDecision(request.requestId, "allow-session")}
             >
-              Always allow this session
+              {t("mcpReview.allowSession")}
             </Button>
             <Button
               variant="tonal"
@@ -68,7 +75,7 @@ export function McpApprovalReviewModal({
               disabled={submitting}
               onClick={() => onDecision(request.requestId, "allow-tool-10m")}
             >
-              Allow this action for 10 min
+              {t("mcpReview.allow10m")}
             </Button>
             <Button
               variant="primary"
@@ -76,7 +83,7 @@ export function McpApprovalReviewModal({
               disabled={submitting}
               onClick={() => onDecision(request.requestId, "allow-once")}
             >
-              Allow once
+              {t("mcpReview.allowOnce")}
             </Button>
           </div>
         </div>
@@ -84,13 +91,13 @@ export function McpApprovalReviewModal({
     >
       <div className="mcp-review-modal__body">
         <div className="modal-meta-strip">
-          <span className="modal-meta-chip" title="Server-assigned MCP session identifier">
+          <span className="modal-meta-chip" title={t("mcpReview.sessionIdTitle")}>
             <Icon name="badge" size={14} />
-            <span>Session ID: <code>{request.sessionId}</code></span>
+            <span>{t("mcpReview.sessionIdLabel")} <code>{request.sessionId}</code></span>
           </span>
           <span className="modal-meta-chip">
             <Icon name="smart_toy" size={14} />
-            <span>Client-reported: {actorLabel}</span>
+            <span>{t("mcpReview.clientReported", { actor: actorLabel })}</span>
           </span>
           <span className="modal-meta-chip">
             <Icon name="build" size={14} />
@@ -115,13 +122,13 @@ export function McpApprovalReviewModal({
             <div className="modal-alert__body">
               <p className="modal-alert__title">
                 {isDestructive
-                  ? "This action removes or overwrites existing project content"
-                  : "Target chapter has unsaved edits in memory"}
+                  ? t("mcpReview.destructiveTitle")
+                  : t("mcpReview.unsavedTitle")}
               </p>
               <p className="modal-alert__desc">
                 {isDestructive
-                  ? "Ensemble saves a chapter snapshot or undo checkpoint before applying changes, so you can undo if needed."
-                  : "Review the diff below to make sure it does not replace prose you have not saved yet."}
+                  ? t("mcpReview.destructiveDesc")
+                  : t("mcpReview.unsavedDesc")}
               </p>
             </div>
           </div>
@@ -129,11 +136,11 @@ export function McpApprovalReviewModal({
 
         <div className="mcp-review-diff">
           <div className="mcp-review-diff__header">
-            <span>Proposed change preview</span>
-            <span className="mcp-review-diff__hint">10-minute allowance is fixed per tool in this session</span>
+            <span>{t("mcpReview.diffHeader")}</span>
+            <span className="mcp-review-diff__hint">{t("mcpReview.diffHint")}</span>
           </div>
           {diffLines.length > 0 ? (
-            <pre className="mcp-review-diff__code" aria-label="Proposed change diff">
+            <pre className="mcp-review-diff__code" aria-label={t("mcpReview.diffAria")}>
               {diffLines.map((line, i) => {
                 const cls = line.startsWith("+")
                   ? "is-add"
@@ -151,14 +158,14 @@ export function McpApprovalReviewModal({
               })}
             </pre>
           ) : (
-            <p className="mcp-review-diff__empty">No text diff available for this operation.</p>
+            <p className="mcp-review-diff__empty">{t("mcpReview.diffEmpty")}</p>
           )}
         </div>
 
         <details className="mcp-review-details">
           <summary className="mcp-review-details__summary">
             <Icon name="code" size={15} />
-            <span>Technical payload (JSON)</span>
+            <span>{t("mcpReview.jsonSummary")}</span>
           </summary>
           <pre className="mcp-review-details__json">
             <code>{request.rawParamsJson}</code>

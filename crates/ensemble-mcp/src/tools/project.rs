@@ -428,7 +428,10 @@ impl EnsembleMcpService {
             let Some(proj) = guard.project.as_mut() else {
                 return err_text("No project is currently open in Ensemble.");
             };
-            let id = proj.append_history_commit(&author, &message);
+            let id = match proj.try_append_history_commit(&author, &message) {
+                Ok(id) => id,
+                Err(error) => return err_text(error),
+            };
             proj.mark_dirty_by(&author);
             let commits = parse_history_commits(proj);
             (id, commits.len(), commits.first().cloned())

@@ -27,8 +27,17 @@ pub struct PluginMetadata {
     pub last_error: String,
     pub peak_memory_bytes: usize,
     pub last_exec_ms: u64,
+    pub successful_runs: u64,
     pub permissions: PluginPermissions,
     pub scan_report: PluginScanReport,
+}
+
+impl PluginMetadata {
+    fn record_success(&mut self, guard: &ResourceGuard) {
+        self.successful_runs = self.successful_runs.saturating_add(1);
+        self.last_exec_ms = guard.elapsed_ms();
+        self.peak_memory_bytes = self.peak_memory_bytes.max(guard.peak_memory_bytes());
+    }
 }
 
 impl Default for PluginMetadata {
@@ -46,6 +55,7 @@ impl Default for PluginMetadata {
             last_error: String::new(),
             peak_memory_bytes: 0,
             last_exec_ms: 0,
+            successful_runs: 0,
             permissions: PluginPermissions::default(),
             scan_report: PluginScanReport::default(),
         }
@@ -438,8 +448,7 @@ impl PluginManager {
 
         match init_result {
             Ok((evaluator, program)) => {
-                meta.peak_memory_bytes = guard.peak_memory_bytes();
-                meta.last_exec_ms = guard.elapsed_ms();
+                meta.record_success(&guard);
                 meta.last_error.clear();
 
                 let inst = LoadedPluginInstance {
@@ -556,7 +565,11 @@ impl PluginManager {
     }
 
     pub fn plugins(&self) -> Vec<PluginMetadata> {
-        self.instances.values().map(|i| i.meta.clone()).collect()
+        self.plugin_metadata().cloned().collect()
+    }
+
+    pub fn plugin_metadata(&self) -> impl Iterator<Item = &PluginMetadata> {
+        self.instances.values().map(|instance| &instance.meta)
     }
 
     pub fn plugin_secret_uidp(&self, plugin_id: &str) -> Option<String> {
@@ -650,11 +663,7 @@ impl PluginManager {
                         trap_err = Some(trap.to_string());
                         break;
                     }
-                    inst.meta.peak_memory_bytes = inst
-                        .meta
-                        .peak_memory_bytes
-                        .max(inst.guard.peak_memory_bytes());
-                    inst.meta.last_exec_ms = inst.guard.elapsed_ms();
+                    inst.meta.record_success(&inst.guard);
                 }
 
                 let pending = inst.sandbox.take_pending_actions();
@@ -728,11 +737,7 @@ impl PluginManager {
                     if let Err(trap) = eval.invoke_function(&fn_node, &[], &mut inst.guard) {
                         trap_err = Some(trap.to_string());
                     } else {
-                        inst.meta.peak_memory_bytes = inst
-                            .meta
-                            .peak_memory_bytes
-                            .max(inst.guard.peak_memory_bytes());
-                        inst.meta.last_exec_ms = inst.guard.elapsed_ms();
+                        inst.meta.record_success(&inst.guard);
                         inst.meta.last_error.clear();
                     }
                 }
@@ -791,11 +796,7 @@ impl PluginManager {
                         if let Err(trap) = eval.invoke_function(&fn_node, &args, &mut inst.guard) {
                             trap_err = Some(trap.to_string());
                         } else {
-                            inst.meta.peak_memory_bytes = inst
-                                .meta
-                                .peak_memory_bytes
-                                .max(inst.guard.peak_memory_bytes());
-                            inst.meta.last_exec_ms = inst.guard.elapsed_ms();
+                            inst.meta.record_success(&inst.guard);
                             inst.meta.last_error.clear();
                         }
                     }
@@ -858,6 +859,7 @@ impl PluginManager {
                         trap_err = Some(trap.to_string());
                         break;
                     }
+                    inst.meta.record_success(&inst.guard);
                 }
                 follow_up = inst.sandbox.take_pending_actions();
             }

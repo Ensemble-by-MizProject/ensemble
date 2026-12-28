@@ -308,6 +308,8 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::plugins::install_local_plugin",
         "commands::mcp::pick_skill_file",
         "commands::mcp::inspect_skill_import",
+        "commands::mcp::inspect_skill_package",
+        "commands::mcp::install_staged_skill_package",
         "commands::mcp::import_local_skill",
         // Workspace & chapter editing
         "commands::project::get_workspace_state",
@@ -316,6 +318,8 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::project::update_project_metadata",
         "commands::project::update_work_skin_css",
         "commands::project::select_chapter",
+        "commands::project::read_search_chapter",
+        "commands::project::apply_search_edits",
         "commands::project::add_chapter",
         "commands::project::rename_chapter",
         "commands::project::update_chapter_html",
@@ -326,6 +330,8 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::project::list_snapshots",
         "commands::project::create_snapshot",
         "commands::project::get_snapshot_diff",
+        "commands::project::preview_snapshot_restore",
+        "commands::project::restore_snapshot",
         // HTML/CSS diagnostics
         "commands::html::lint_html",
         "commands::html::lint_css",
@@ -396,6 +402,10 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::account::account_get_status",
         "commands::account::account_begin_oauth_sign_in",
         "commands::account::account_sign_out",
+        "commands::account::account_sign_out_all_devices",
+        "commands::account::account_list_device_sessions",
+        "commands::account::account_revoke_device_session",
+        "commands::account::account_check_device_session",
         "commands::account::account_refresh_sync",
         "commands::account::account_update_skill_sync_mode",
         "commands::account::account_remove_synced_skill",
@@ -444,6 +454,16 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::browser::browser_update_session_settings",
         "commands::browser::browser_inspect_ssl",
         "commands::browser::browser_set_chrome_panel_height",
+        "commands::browser::browser_clear_browsing_data",
+        // Direct AO3 Upload (Beta)
+        "commands::ao3_upload::ao3_upload_get_status",
+        "commands::ao3_upload::ao3_upload_set_mode",
+        "commands::ao3_upload::ao3_upload_open_auth_browser",
+        "commands::ao3_upload::ao3_upload_capture_browser_auth",
+        "commands::ao3_upload::ao3_upload_verify_session",
+        "commands::ao3_upload::ao3_upload_clear_auth",
+        "commands::ao3_upload::ao3_upload_inspect_project",
+        "commands::ao3_upload::ao3_upload_execute",
         // System telemetry & help
         "commands::system::get_task_manager_telemetry",
         "commands::system::get_local_ai_readiness",
@@ -457,6 +477,26 @@ fn app_commands_match_manifest_and_enforce_path_guards() {
         "commands::wrangling::sync_wrangling_cache",
         "commands::wrangling::clear_wrangling_cache",
         "commands::wrangling::search_wrangling_tags",
+        // Third-party cloud agent integrations (Antigravity + Orchestrator)
+        "commands::agents::agents_get_status",
+        "commands::agents::agents_list_models",
+        "commands::agents::agents_get_usage",
+        "commands::agents::agents_get_peer_quota_board",
+        "commands::agents::agents_install_integration",
+        "commands::agents::agents_set_antigravity_enabled",
+        "commands::agents::agents_list_project_chats",
+        "commands::agents::agents_create_project_chat",
+        "commands::agents::agents_load_project_chat",
+        "commands::agents::agents_delete_project_chat",
+        "commands::agents::agents_rename_project_chat",
+        "commands::agents::agents_fork_project_chat",
+        "commands::agents::agents_clear_project_chat",
+        "commands::agents::agents_get_context_diagnostics",
+        "commands::agents::agents_compact_project_chat",
+        "commands::agents::agents_send_message",
+        "commands::agents::agents_run_haa2a_turn",
+        "commands::agents::agents_ask_side_question",
+        "commands::agents::agents_cancel_turn",
     ]
     .into_iter()
     .map(str::to_string)
@@ -659,7 +699,65 @@ fn experimental_flags_default_to_false_for_legacy_settings_json() {
     assert!(!parsed.flag_zstd_project_compression);
     assert!(!parsed.flag_legacy_json_ao3proj);
     assert!(!parsed.flag_eff_format_preview);
-    assert!(!parsed.flag_user_generated_themes);
+    assert!(parsed.custom_accent_hex.is_none());
+    assert_eq!(parsed.custom_surface_tint, "neutral");
+    assert_eq!(parsed.ui_texture, "none");
+    assert_eq!(parsed.ui_corner_style, "editorial");
+    assert_eq!(parsed.ui_density, "comfortable");
+    assert_eq!(parsed.ui_button_feel, "standard");
+    assert!(!parsed.antigravity_enabled);
+    assert_eq!(parsed.antigravity_execution_mode, "safe-mode");
+    assert_eq!(parsed.antigravity_default_effort, "medium");
+    assert!(!parsed.editor_agent_panel_open);
+}
+
+#[test]
+fn custom_accent_and_surface_tints_preserve_wcag_aa_contrast() {
+    use ensemble_core::RgbColor;
+    use ensemble_tauri_lib::commands::theme::compute_tokens_for_options;
+
+    fn lum(hex: &str) -> f64 {
+        let c = RgbColor::from_css_str(hex).expect("valid hex");
+        let ch = |v: u8| {
+            let s = (v as f64) / 255.0;
+            if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+    }
+    fn ratio(a: &str, b: &str) -> f64 {
+        let (hi, lo) = (lum(a).max(lum(b)), lum(a).min(lum(b)));
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    for theme in ["reversi", "paper-light", "darker"] {
+        for tint in ["neutral", "warm-paper", "slate-ink", "sage-mist", "midnight-plum"] {
+            for accent in [None, Some("#990000"), Some("#1e6b52"), Some("#2556a6"), Some("#9c6214")] {
+                let tok = compute_tokens_for_options(theme, accent, tint, None);
+                assert!(
+                    ratio(&tok.text_primary, &tok.surface_base) >= 4.5,
+                    "primary text contrast failed for {theme}/{tint}/{accent:?}"
+                );
+                assert!(
+                    ratio(&tok.text_secondary, &tok.surface_container) >= 4.5,
+                    "secondary text contrast failed for {theme}/{tint}/{accent:?}"
+                );
+                if accent.is_some() {
+                    assert!(
+                        ratio(&tok.accent_on_primary, &tok.accent_primary) >= 4.5,
+                        "button contrast failed for {theme}/{tint}/{accent:?}"
+                    );
+                    assert!(
+                        ratio(&tok.accent_text, &tok.surface_container) >= 4.5,
+                        "accent text contrast failed for {theme}/{tint}/{accent:?}"
+                    );
+                    assert!(
+                        ratio(&tok.accent_on_tonal, &tok.accent_tonal_bg) >= 4.5,
+                        "tonal contrast failed for {theme}/{tint}/{accent:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -667,21 +765,21 @@ fn classify_ao3_page_kind_suggests_entire_work_for_chapter_one_and_excludes_subp
     use ensemble_tauri_lib::commands::net::classify_ao3_page_kind;
 
     assert_eq!(
-        classify_ao3_page_kind("https://archiveofourown.org/works/83195556"),
+        classify_ao3_page_kind("https://archiveofourown.org/works/12345678"),
         ("work", true, true, true)
     );
     assert_eq!(
-        classify_ao3_page_kind("https://archiveofourown.org/works/83195556?view_full_work=true"),
+        classify_ao3_page_kind("https://archiveofourown.org/works/12345678?view_full_work=true"),
         ("work", true, true, false)
     );
     assert_eq!(
-        classify_ao3_page_kind("https://archiveofourown.org/works/83195556/chapters/12345"),
+        classify_ao3_page_kind("https://archiveofourown.org/works/12345678/chapters/12345"),
         ("work", true, true, true)
     );
     for excluded in [
-        "https://archiveofourown.org/works/83195556/edit",
-        "https://archiveofourown.org/works/83195556/navigate",
-        "https://archiveofourown.org/works/83195556/bookmarks",
+        "https://archiveofourown.org/works/12345678/edit",
+        "https://archiveofourown.org/works/12345678/navigate",
+        "https://archiveofourown.org/works/12345678/bookmarks",
         "https://archiveofourown.org/works/new",
         "https://archiveofourown.org/works/search",
         "https://archiveofourown.org/works",
@@ -753,8 +851,10 @@ fn external_reference_url_restricts_to_allowlisted_https_hosts() {
 }
 
 #[test]
-fn cli_args_parse_plugin_subcommands_and_project_file() {
-    use ensemble_tauri_lib::cli_plugins::{CliCommand, PluginCliAction};
+fn cli_args_parse_separated_plugin_skill_and_agent_subcommands() {
+    use ensemble_tauri_lib::cli_plugins::{
+        AgentCliAction, CliCommand, PluginCliAction, SkillCliAction,
+    };
     use ensemble_tauri_lib::parse_cli_args_from;
 
     let open_proj = parse_cli_args_from(["ensemble", "story.ao3proj"]).expect("parse project file");
@@ -770,85 +870,78 @@ fn cli_args_parse_plugin_subcommands_and_project_file() {
         prompt: "-".into(),
     }));
 
-    let single = parse_cli_args_from([
-        "ensemble",
-        "plugin",
-        "install",
-        "https://github.com/alice/skills",
-        "neutral-lover",
-    ])
-    .expect("parse single slug install");
-    match single.command {
+    // Plugin marketplace default
+    let plugin_mp = parse_cli_args_from(["ensemble", "plugin", "install", "dictionary-thesaurus"])
+        .expect("parse plugin marketplace install");
+    match plugin_mp.command {
         Some(CliCommand::Plugin {
             action: PluginCliAction::Install(args),
         }) => {
-            assert_eq!(args.source.as_deref(), Some("https://github.com/alice/skills"));
-            assert_eq!(args.slugs.as_deref(), Some("neutral-lover"));
-            assert!(args.local.is_none());
+            assert_eq!(args.source.as_deref(), Some("dictionary-thesaurus"));
+            assert!(!args.github);
+            assert!(!args.allow_unverified_plugins);
         }
         other => panic!("unexpected parsed command: {:?}", other),
     }
 
-    let multi = parse_cli_args_from([
+    // Plugin direct GitHub via -gh (rewritten to --gh so it never triggers -h) + unverified bypass flag
+    let plugin_gh = parse_cli_args_from([
         "ensemble",
         "plugin",
         "install",
-        "https://github.com/alice/skills",
-        "neutral-lover,slow-burn-pacing",
+        "-gh",
+        "Mizumo-prjkt/dictionary-ensemble-plugin",
+        "--allow-unverified-plugins",
     ])
-    .expect("parse multi slug install");
-    match multi.command {
+    .expect("parse plugin -gh install");
+    match plugin_gh.command {
         Some(CliCommand::Plugin {
             action: PluginCliAction::Install(args),
         }) => {
+            assert!(args.github);
+            assert!(args.allow_unverified_plugins);
+            assert_eq!(
+                args.source.as_deref(),
+                Some("Mizumo-prjkt/dictionary-ensemble-plugin")
+            );
+        }
+        other => panic!("unexpected parsed command: {:?}", other),
+    }
+
+    // Separated skill subcommand with -gh + slugs + unverified bypass flag
+    let skill_gh = parse_cli_args_from([
+        "ensemble",
+        "skill",
+        "install",
+        "-gh",
+        "https://github.com/alice/skills",
+        "neutral-lover,slow-burn-pacing",
+        "--allow-unverified-skills",
+    ])
+    .expect("parse skill -gh install");
+    match skill_gh.command {
+        Some(CliCommand::Skill {
+            action: SkillCliAction::Install(args),
+        }) => {
+            assert!(args.github);
+            assert!(args.allow_unverified_skills);
+            assert_eq!(args.source.as_deref(), Some("https://github.com/alice/skills"));
             assert_eq!(args.slugs.as_deref(), Some("neutral-lover,slow-burn-pacing"));
         }
         other => panic!("unexpected parsed command: {:?}", other),
     }
 
-    let bundle_all = parse_cli_args_from([
+    let skill_local_win = parse_cli_args_from([
         "ensemble",
         "skill",
-        "install",
-        "https://github.com/alice/skills",
-    ])
-    .expect("parse skill alias bundle install");
-    match bundle_all.command {
-        Some(CliCommand::Plugin {
-            action: PluginCliAction::Install(args),
-        }) => {
-            assert_eq!(args.source.as_deref(), Some("https://github.com/alice/skills"));
-            assert!(args.slugs.is_none());
-        }
-        other => panic!("unexpected parsed command: {:?}", other),
-    }
-
-    let local_linux = parse_cli_args_from(["ensemble", "plugin", "install", "--local", "/tmp/my-skills"])
-        .expect("parse local linux path");
-    match local_linux.command {
-        Some(CliCommand::Plugin {
-            action: PluginCliAction::Install(args),
-        }) => {
-            assert_eq!(
-                args.local.as_deref(),
-                Some(std::path::Path::new("/tmp/my-skills"))
-            );
-            assert!(args.source.is_none());
-        }
-        other => panic!("unexpected parsed command: {:?}", other),
-    }
-
-    let local_win = parse_cli_args_from([
-        "ensemble",
-        "plugin",
         "install",
         "--local",
         r"C:\Users\writer\Desktop\my-skills",
     ])
     .expect("parse local windows path");
-    match local_win.command {
-        Some(CliCommand::Plugin {
-            action: PluginCliAction::Install(args),
+    match skill_local_win.command {
+        Some(CliCommand::Skill {
+            action: SkillCliAction::Install(args),
         }) => {
             assert_eq!(
                 args.local.as_deref(),
@@ -858,13 +951,40 @@ fn cli_args_parse_plugin_subcommands_and_project_file() {
         other => panic!("unexpected parsed command: {:?}", other),
     }
 
-    let uninstall = parse_cli_args_from(["ensemble", "plugin", "uninstall", "neutral-lover"])
-        .expect("parse uninstall");
-    match uninstall.command {
-        Some(CliCommand::Plugin {
-            action: PluginCliAction::Uninstall(args),
+    let skill_uninstall = parse_cli_args_from(["ensemble", "skill", "uninstall", "neutral-lover"])
+        .expect("parse skill uninstall");
+    match skill_uninstall.command {
+        Some(CliCommand::Skill {
+            action: SkillCliAction::Uninstall(args),
         }) => {
             assert_eq!(args.target.as_deref(), Some("neutral-lover"));
+        }
+        other => panic!("unexpected parsed command: {:?}", other),
+    }
+
+    let agent_side = parse_cli_args_from([
+        "ensemble",
+        "agent",
+        "ask",
+        "--side-question",
+        "--model",
+        "gemini-helium-low",
+        "Quick canon check",
+    ])
+    .expect("parse agent ask --side-question");
+    match agent_side.command {
+        Some(CliCommand::Agent {
+            action:
+                AgentCliAction::Ask {
+                    side_question,
+                    model,
+                    prompt,
+                    ..
+                },
+        }) => {
+            assert!(side_question);
+            assert_eq!(model, "gemini-helium-low");
+            assert_eq!(prompt, "Quick canon check");
         }
         other => panic!("unexpected parsed command: {:?}", other),
     }
@@ -957,4 +1077,43 @@ fn auto_snapshot_helpers_skip_empty_commits_and_track_lore_changes() {
         .commit_post_automation_snapshot("MCP (Agent)", "[Auto · MCP] Agent: Added lore node")
         .expect("lore change should create snapshot");
     assert!(proj.snapshot_diff(&lore_commit).contains("lore/graphs/data.grph"));
+}
+
+#[test]
+fn browser_preferences_clamp_max_image_mb_and_detect_image_targets() {
+    use ensemble_tauri_lib::commands::browser::{
+        build_browser_media_guard_script, is_gif_download_target, is_image_download_target,
+    };
+    use ensemble_tauri_lib::commands::theme::normalize_browser_max_image_mb;
+    use std::path::Path;
+    use url::Url;
+
+    assert_eq!(normalize_browser_max_image_mb(0), 5);
+    assert_eq!(normalize_browser_max_image_mb(1), 1);
+    assert_eq!(normalize_browser_max_image_mb(5), 5);
+    assert_eq!(normalize_browser_max_image_mb(500), 100);
+
+    let gif_url = Url::parse("https://example.org/assets/banner.gif?v=2").unwrap();
+    let png_url = Url::parse("https://example.org/assets/cover.png").unwrap();
+    let html_url = Url::parse("https://archiveofourown.org/downloads/12345/work.html").unwrap();
+    let data_gif = Url::parse("data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==").unwrap();
+
+    assert!(is_gif_download_target(&gif_url, Path::new("/tmp/file.bin")));
+    assert!(is_gif_download_target(&html_url, Path::new("/tmp/anim.GIF")));
+    assert!(is_gif_download_target(&data_gif, Path::new("/tmp/item")));
+    assert!(!is_gif_download_target(&png_url, Path::new("/tmp/cover.png")));
+
+    assert!(is_image_download_target(&gif_url, Path::new("/tmp/file.bin")));
+    assert!(is_image_download_target(&png_url, Path::new("/tmp/file.bin")));
+    assert!(!is_image_download_target(&html_url, Path::new("/tmp/work.html")));
+
+    assert!(build_browser_media_guard_script(false, false, 5).is_none());
+    let gif_only = build_browser_media_guard_script(true, false, 5).unwrap();
+    assert!(gif_only.contains("DISABLE_GIF = true"));
+    assert!(gif_only.contains("REJECT_OVERSIZED = false"));
+    let size_only = build_browser_media_guard_script(false, true, 12).unwrap();
+    assert!(size_only.contains("DISABLE_GIF = false"));
+    assert!(size_only.contains("REJECT_OVERSIZED = true"));
+    assert!(size_only.contains("MAX_MB = 12"));
+    assert!(size_only.contains(&format!("MAX_BYTES = {}", 12u64 * 1024 * 1024)));
 }

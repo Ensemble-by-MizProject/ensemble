@@ -1,3 +1,4 @@
+import type { SearchEdit } from "./projectSearch";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
@@ -26,6 +27,8 @@ import type {
   HelpTopicDto,
   HtmlLintResponseDto,
   InstalledSkillInfoDto,
+  LocalSkillPackageInspectionDto,
+  LocalSkillPackageInstallResultDto,
   LlamaReplyDto,
   LocalAiReadinessReportDto,
   LoreWorkspaceDto,
@@ -37,6 +40,27 @@ import type {
   PluginsMarketplaceCatalogDto,
   McpStatusDto,
   McpTestResultDto,
+  AgentConversationDto,
+  AgentConversationKind,
+  AgentConversationSummaryDto,
+  AgentModelInfoDto,
+  AgentParticipantConfigDto,
+  AgentProviderStatusDto,
+  AgentStreamEventDto,
+  AgentTurnResultDto,
+  AgentUsageReportDto,
+  CompactProjectChatPayload,
+  CompactProjectChatResponseDto,
+  ContextDiagnosticsDto,
+  IntegrationInstallReportDto,
+  PeerQuotaBoardDto,
+  RunHaa2aTurnPayload,
+  RunHaa2aTurnResponseDto,
+  SendAgentMessagePayload,
+  SendAgentMessageResponseDto,
+  SideQuestionPayload,
+  TokenUsageCountsDto,
+  ConnectedDeviceSessionDto,
   MizProjectAccountStatusDto,
   PendingApprovalRequestDto,
   PluginDiagnosticDescriptorDto,
@@ -60,6 +84,7 @@ import type {
   SkillSecurityReportDto,
   SkillSyncMode,
   SnapshotDiffDto,
+  SnapshotRestorePreviewDto,
   SnapshotSummaryDto,
   SslCertificateInfoDto,
   TaskManagerTelemetryDto,
@@ -67,26 +92,19 @@ import type {
   WorkspaceStateDto,
 } from "../types/ipc";
 import { validateAndSanitizeComment } from "./commentSanitize";
+import { formatChapterHtml } from "./htmlFormat";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-const DEFAULT_CSS = `/* Default work skin - readable typography baseline */
+const DEFAULT_CSS = `/* Default work skin: readable AO3 typography baseline */
 #chapter-content {
   max-width: 45em;
 }
 
 #chapter-content p {
   margin: 0 0 1em 0;
-  text-indent: 1.5em;
-}
-
-#chapter-content p:first-child,
-#chapter-content h1 + p,
-#chapter-content h2 + p,
-#chapter-content blockquote + p,
-#chapter-content hr + p {
   text-indent: 0;
 }
 
@@ -103,11 +121,50 @@ const DEFAULT_CSS = `/* Default work skin - readable typography baseline */
 }
 `;
 
+// Isolated browser-preview mock vault for AO3 Direct Upload (Beta).
+let mockAo3UploadVault: import("../types/ipc").Ao3VaultStatusDto = {
+  authenticated: false,
+  username: "",
+  pseuds: [],
+  cookieCount: 0,
+  hasSessionCookie: false,
+  hasCfClearance: false,
+  capturedAt: null,
+  lastVerifiedAt: null,
+  uploadMode: "draft",
+  vaultEncrypted: true,
+  vaultLocation: "~/.config/Ensemble/ao3_direct_upload/cookies.vault",
+};
+
+const mockAo3StageListeners = new Set<
+  (stage: import("../types/ipc").Ao3UploadStage) => void
+>();
+
+function emitMockAo3Stage(stage: import("../types/ipc").Ao3UploadStage) {
+  for (const listener of mockAo3StageListeners) {
+    listener(stage);
+  }
+}
+
+function mockStagePause(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function mockAo3UploadStatus(
+  flagEnabled: boolean,
+): import("../types/ipc").Ao3UploadStatusDto {
+  return {
+    flagEnabled,
+    vault: mockAo3UploadVault,
+    browserOpen: false,
+  };
+}
+
 // Browser preview fallback state used only when running outside the Tauri WebView
 const browserFallbackState: {
   workspace: WorkspaceStateDto;
   deletedStack: { index: number; chapter: { id: string; title: string; html: string } }[];
-  snapshots: { hash: string; author: string; date: string; message: string; diffText: string }[];
+  snapshots: (SnapshotSummaryDto & { diffText: string; story: BrowserStory })[];
   settings: AppSettingsDto;
   themeState: ThemeStateDto;
   plugins: PluginInfoDto[];
@@ -136,15 +193,7 @@ const browserFallbackState: {
     ],
   },
   deletedStack: [],
-  snapshots: [
-    {
-      hash: "a1b2c3d4e5f6",
-      author: "Anonymous <author@ensemble.local>",
-      date: new Date().toISOString(),
-      message: "Initial project creation",
-      diffText: "# Snapshot: a1b2c3d4e5f6\n+ Chapter 1: Pier 4 Boathouse",
-    },
-  ],
+  snapshots: [],
   settings: {
     theme: "reversi",
     skinFlavor: "ensemble",
@@ -163,6 +212,8 @@ const browserFallbackState: {
     mcpAllowDiskReload: false,
     mcpRequireChapterRevision: false,
     mcpHttpEnabled: false,
+    mcpChapterReadLimit: 3,
+    mcpAllowFullChapterRead: false,
     experimentalFlagsAcknowledged: false,
     flagSkillsMarketplaceLive: false,
     flagCommunityGithubSkills: false,
@@ -178,13 +229,34 @@ const browserFallbackState: {
     flagZstdProjectCompression: false,
     flagLegacyJsonAo3proj: false,
     flagEffFormatPreview: false,
-    flagUserGeneratedThemes: false,
+    flagAo3DirectUpload: false,
+    customAccentHex: null,
+    customSurfaceTint: "neutral",
+    uiTexture: "none",
+    uiCornerStyle: "editorial",
+    uiDensity: "comfortable",
+    uiButtonFeel: "standard",
+    antigravityEnabled: false,
+    antigravityExecutionMode: "safe-mode",
+    antigravityDefaultModel: "",
+    antigravityDefaultEffort: "medium",
+    antigravityChromiumPath: "",
+    antigravityShowThoughts: false,
+    antigravityAutoCompact: true,
+    antigravityAutoCompactThreshold: 85,
+    editorAgentPanelOpen: false,
+    uiLanguage: "en",
     proseFont: "Literata",
     codeFont: "IBM Plex Mono",
     proseFontSize: 16,
     preserveTabState: true,
     contextMenuStyle: "material-expressive",
     pinnedPluginIds: [],
+    browserDisableGifRender: false,
+    browserRejectOversizedImages: true,
+    browserMaxImageDownloadMb: 5,
+    browserSendDoNotTrack: true,
+    browserDisableJavascript: false,
   },
   themeState: {
     currentTheme: "reversi",
@@ -236,6 +308,8 @@ const browserFallbackState: {
       mcpAllowDiskReload: false,
       mcpRequireChapterRevision: false,
       mcpHttpEnabled: false,
+      mcpChapterReadLimit: 3,
+      mcpAllowFullChapterRead: false,
       experimentalFlagsAcknowledged: false,
       flagSkillsMarketplaceLive: false,
       flagCommunityGithubSkills: false,
@@ -251,7 +325,22 @@ const browserFallbackState: {
       flagZstdProjectCompression: false,
       flagLegacyJsonAo3proj: false,
       flagEffFormatPreview: false,
-      flagUserGeneratedThemes: false,
+      flagAo3DirectUpload: false,
+      customAccentHex: null,
+      customSurfaceTint: "neutral",
+      uiTexture: "none",
+      uiCornerStyle: "editorial",
+      uiDensity: "comfortable",
+      uiButtonFeel: "standard",
+      antigravityEnabled: false,
+      antigravityExecutionMode: "safe-mode",
+      antigravityDefaultModel: "",
+      antigravityDefaultEffort: "medium",
+      antigravityChromiumPath: "",
+      antigravityShowThoughts: false,
+      antigravityAutoCompact: true,
+      antigravityAutoCompactThreshold: 85,
+      editorAgentPanelOpen: false,
       proseFont: "Literata",
       codeFont: "IBM Plex Mono",
       proseFontSize: 16,
@@ -323,6 +412,22 @@ const browserFallbackState: {
     },
   },
   catalog: [
+    {
+      id: "dictionary_thesaurus",
+      filename: "dictionary_thesaurus.er",
+      name: "Dictionary & Thesaurus",
+      version: "1.0.0",
+      author: "Mizumo-prjkt",
+      description: "Look up definitions, phonetics, examples, synonyms, and antonyms via Free Dictionary API (dictionaryapi.dev), with recent history and one-click selection replacement.",
+      category: "Formatting",
+      scopes: [
+        { label: "Active Chapter", kind: "chapter" },
+        { label: "HTTPS: api.dictionaryapi.dev", kind: "network" },
+        { label: "Local Storage", kind: "sandbox" },
+        { label: "Sandbox UI", kind: "ui" },
+      ],
+      installed: false,
+    },
     {
       id: "ao3_https_link_inspector",
       filename: "ao3_https_link_inspector.er",
@@ -533,6 +638,7 @@ function createSampleBrowserProject(title = "Harbor Rain", sample = false): Work
       isLegacyFormat: false,
       workSkinCss: DEFAULT_CSS,
       totalWords,
+      ao3WorkUrl: sample ? "https://archiveofourown.org/works/12345678" : "",
     },
     chapters,
     activeChapterIndex: 0,
@@ -545,6 +651,12 @@ function createSampleBrowserProject(title = "Harbor Rain", sample = false): Work
     },
     recentProjects: browserFallbackState.workspace.recentProjects,
   };
+  browserFallbackState.snapshots = [];
+  browserFallbackState.deletedStack = [];
+  browserChapterHtmlMap.clear();
+  syncBrowserActiveChapterCache();
+  if (sample) browserChapterHtmlMap.set(chapters[1].id, "<p>Tide lines crept up the pilings.</p>");
+  recordBrowserSnapshot("Initial project creation");
   return structuredClone(browserFallbackState.workspace);
 }
 
@@ -555,6 +667,62 @@ function syncBrowserActiveChapterCache(): void {
   if (active) {
     browserChapterHtmlMap.set(active.id, active.html);
   }
+}
+
+function browserStory() {
+  const { metadata, chapters, activeChapterIndex } = browserFallbackState.workspace;
+  if (!metadata) throw new Error("No project open.");
+  const { title, author, rating, archiveWarnings, categories, fandoms, relationships,
+    characters, tags, workSkinCss, totalWords } = metadata;
+  return structuredClone({
+    metadata: { title, author, rating, archiveWarnings, categories, fandoms, relationships,
+      characters, tags, workSkinCss, totalWords },
+    chapters: chapters.map(({ id, title, wordCount }, order) =>
+      ({ id, title, wordCount, order, html: browserChapterHtmlMap.get(id) ?? "<p></p>" })),
+    activeChapterIndex,
+    lore: browserFallbackState.lore,
+  });
+}
+
+type BrowserStory = ReturnType<typeof browserStory>;
+
+function browserDiff(from: BrowserStory | undefined, to: BrowserStory) {
+  function files(story?: BrowserStory) {
+    const result = new Map<string, string>();
+    if (story) {
+      result.set("metadata.json", JSON.stringify({ ...story.metadata, totalWords: undefined }, null, 2));
+      story.chapters.forEach((ch, i) => result.set("chapters/" + (i + 1), ch.title + "\n" + ch.html));
+      result.set("lore.json", JSON.stringify(story.lore, null, 2));
+    }
+    return result;
+  }
+  const a = files(from), b = files(to);
+  const lines: string[] = [];
+  for (const path of new Set([...a.keys(), ...b.keys()])) {
+    if (a.get(path) === b.get(path)) continue;
+    lines.push("--- a/" + path, "+++ b/" + path);
+    a.get(path)?.split("\n").forEach(line => lines.push("-" + line));
+    b.get(path)?.split("\n").forEach(line => lines.push("+" + line));
+  }
+  return lines.join("\n");
+}
+
+function recordBrowserSnapshot(message: string): SnapshotSummaryDto {
+  const story = browserStory();
+  const summary = { hash: crypto.randomUUID().slice(0, 12), message,
+    author: story.metadata.author, date: new Date().toISOString() };
+  const diffText = browserDiff(browserFallbackState.snapshots[0]?.story, story);
+  browserFallbackState.snapshots.unshift({ ...summary, story, diffText });
+  return summary;
+}
+
+function browserRestorePlan(hash: string) {
+  const snapshots = browserFallbackState.snapshots;
+  const target = snapshots.find(s => s.hash === hash);
+  if (!target) throw new Error("Snapshot no longer exists.");
+  const current = browserStory();
+  const revision = JSON.stringify([hash, snapshots[0].hash, current]);
+  return { target, current, revision, diffText: browserDiff(current, target.story) };
 }
 
 export async function openProjectDialog(): Promise<string | null> {
@@ -570,7 +738,9 @@ export async function saveProjectDialog(defaultName?: string): Promise<string | 
       defaultName: defaultName ?? null,
     });
   }
-  return `/home/miku/Documents/${defaultName || "Untitled Work"}.ao3proj`;
+  const fallbackName = (defaultName || "Untitled Work").trim();
+  const withExt = /\.(ao3proj|eff)$/i.test(fallbackName) ? fallbackName : `${fallbackName}.ao3proj`;
+  return `/home/miku/Documents/${withExt}`;
 }
 
 export async function openPluginFileDialog(): Promise<string | null> {
@@ -584,7 +754,7 @@ export async function openSkillMarkdownDialog(): Promise<string | null> {
   if (isTauriRuntime()) {
     return invoke<string | null>("pick_skill_file");
   }
-  return "/local/custom-skill/SKILL.md";
+  return "/local/skill-bundle.tar.gz";
 }
 
 export async function copyToClipboard(text: string): Promise<void> {
@@ -613,6 +783,106 @@ export async function readFromClipboard(): Promise<string> {
     }
   }
   return "";
+}
+
+const browserAgentChats = new Map<string, Map<string, AgentConversationDto>>();
+
+function getBrowserChatMap(projectKey: string): Map<string, AgentConversationDto> {
+  const key = projectKey.trim() || "default";
+  let map = browserAgentChats.get(key);
+  if (!map) {
+    map = new Map();
+    browserAgentChats.set(key, map);
+  }
+  return map;
+}
+
+function defaultBrowserParticipants(kind: AgentConversationKind): AgentParticipantConfigDto[] {
+  if (kind === "haa2a") {
+    return [
+      { alias: "Lead", providerId: "antigravity", model: "gemini-4-neon-high", role: "Lead planner and reviewer", enabled: true },
+      { alias: "Critic", providerId: "antigravity", model: "claude-sonnet-5-5-medium", role: "Continuity and voice critic", enabled: true },
+      { alias: "Drafter", providerId: "antigravity", model: "gemini-helium-low", role: "Fast low-cost executor", enabled: true },
+    ];
+  }
+  if (kind === "orchestrate") {
+    return [
+      { alias: "Agent A", providerId: "antigravity", model: "gemini-4-neon-high", role: "Planner and verifier", enabled: true },
+      { alias: "Agent B", providerId: "antigravity", model: "gemini-helium-low", role: "Executor", enabled: true },
+    ];
+  }
+  return [{ alias: "Antigravity", providerId: "antigravity", model: null, role: "Writing assistant", enabled: true }];
+}
+
+function toBrowserSummary(conv: AgentConversationDto): AgentConversationSummaryDto {
+  return {
+    chatId: conv.chatId,
+    projectKey: conv.projectKey,
+    title: conv.title,
+    titleLockedByUser: conv.titleLockedByUser ?? false,
+    agentTitled: conv.agentTitled ?? false,
+    forkedFrom: conv.forkedFrom ?? null,
+    kind: conv.kind,
+    createdAt: conv.createdAt,
+    updatedAt: conv.updatedAt,
+    messageCount: conv.messages.length,
+    participants: structuredClone(conv.participants),
+    agentStats: Object.values(conv.agentStats).map((s) => structuredClone(s)),
+  };
+}
+
+function recordBrowserStat(
+  conv: AgentConversationDto,
+  alias: string,
+  providerId: string,
+  model: string,
+  role: string,
+  durationSeconds: number,
+  usage: TokenUsageCountsDto,
+  verdict?: string,
+) {
+  const key = `${providerId.toLowerCase()}:${alias.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  const cur = conv.agentStats[key] ?? {
+    agentKey: key,
+    alias,
+    providerId,
+    model,
+    role,
+    turnsCompleted: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    thinkingTokens: 0,
+    cacheReadTokens: 0,
+    totalTokens: 0,
+    totalDurationSeconds: 0,
+    avgDurationSeconds: 0,
+    reviewsApproved: 0,
+    revisionsRequested: 0,
+    errorsCount: 0,
+    lastStatus: "idle",
+    lastActiveAt: new Date().toISOString(),
+  };
+  cur.turnsCompleted += 1;
+  cur.model = model || cur.model;
+  cur.role = role || cur.role;
+  cur.inputTokens += usage.inputTokens;
+  cur.outputTokens += usage.outputTokens;
+  cur.thinkingTokens += usage.thinkingTokens;
+  cur.cacheReadTokens = (cur.cacheReadTokens ?? 0) + (usage.cacheReadTokens ?? 0);
+  cur.totalTokens += usage.totalTokens || usage.inputTokens + usage.outputTokens;
+  cur.totalDurationSeconds += durationSeconds;
+  cur.avgDurationSeconds = cur.totalDurationSeconds / cur.turnsCompleted;
+  cur.lastActiveAt = new Date().toISOString();
+  if (verdict === "approved") {
+    cur.reviewsApproved += 1;
+    cur.lastStatus = "approved";
+  } else if (verdict === "revise" || verdict === "needs-human-review") {
+    cur.revisionsRequested += 1;
+    cur.lastStatus = "requested-revision";
+  } else {
+    cur.lastStatus = "ready";
+  }
+  conv.agentStats[key] = cur;
 }
 
 export const api = {
@@ -677,6 +947,45 @@ export const api = {
       browserFallbackState.workspace.metadata.dirty = true;
     }
     return structuredClone(browserFallbackState.workspace);
+  },
+
+  async applySearchEdits(payload: Uint8Array): Promise<WorkspaceStateDto> {
+    if (isTauriRuntime()) return invoke("apply_search_edits", payload);
+    const { activeId, edits }: { activeId: string; edits: SearchEdit[] } = JSON.parse(new TextDecoder().decode(payload));
+    const ws = browserFallbackState.workspace;
+    const metadata = ws.metadata;
+    if (!metadata || ws.activeChapter?.id !== activeId || !edits.length) throw new Error("Draft changed.");
+    const checked = edits.map(({ chapterId, before, after }) => {
+      const chapter = ws.chapters.find(ch => ch.id === chapterId);
+      if (chapterId === null ? metadata.workSkinCss !== before : !chapter || browserChapterHtmlMap.get(chapterId) !== before) {
+        throw new Error("Draft changed.");
+      }
+      return { chapter, after };
+    });
+    recordBrowserSnapshot("Before project replace");
+    for (const { chapter, after } of checked) {
+      if (!chapter) {
+        metadata.workSkinCss = after;
+        continue;
+      }
+      browserChapterHtmlMap.set(chapter.id, after);
+      chapter.dirty = true;
+      chapter.wordCount = countWordsHtml(after);
+      if (ws.activeChapter.id === chapter.id) {
+        ws.activeChapter.html = after;
+        ws.activeChapter.wordCount = chapter.wordCount;
+      }
+    }
+    metadata.totalWords = ws.chapters.reduce((sum, chapter) => sum + chapter.wordCount, 0);
+    metadata.dirty = true;
+    return structuredClone(ws);
+  },
+
+  async readSearchChapter(chapterId: string): Promise<ArrayBuffer | string> {
+    if (isTauriRuntime()) return invoke("read_search_chapter", { chapterId });
+    const body = browserChapterHtmlMap.get(chapterId);
+    if (body === undefined) throw new Error("Chapter no longer exists.");
+    return body;
   },
 
   async selectChapter(index: number): Promise<WorkspaceStateDto> {
@@ -881,16 +1190,39 @@ export const api = {
 
   async createSnapshot(message: string): Promise<SnapshotSummaryDto> {
     if (isTauriRuntime()) return invoke("create_snapshot", { message });
-    const hash = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
-    const entry = {
-      hash,
-      author: "Anonymous <author@ensemble.local>",
-      date: new Date().toISOString(),
-      message: message || "Manual snapshot",
-      diffText: `# Snapshot: ${hash}\n# Message: ${message || "Manual snapshot"}\n+ Saved current chapter state`,
-    };
-    browserFallbackState.snapshots.unshift(entry);
-    return { hash: entry.hash, author: entry.author, date: entry.date, message: entry.message };
+    const summary = recordBrowserSnapshot(message || "Manual snapshot");
+    if (browserFallbackState.workspace.metadata) browserFallbackState.workspace.metadata.dirty = true;
+    return summary;
+  },
+
+  async previewSnapshotRestore(hash: string): Promise<SnapshotRestorePreviewDto> {
+    if (isTauriRuntime()) return invoke("preview_snapshot_restore", { hash });
+    const { revision, diffText } = browserRestorePlan(hash);
+    return { revision, chaptersOnly: false, diffText };
+  },
+
+  async restoreSnapshot(hash: string, revision: string): Promise<WorkspaceStateDto> {
+    if (isTauriRuntime()) return invoke("restore_snapshot", { hash, revision });
+    const plan = browserRestorePlan(hash);
+    if (revision !== plan.revision || !plan.diffText) throw new Error("Review the restore again.");
+    const state = browserFallbackState;
+    if (browserDiff(state.snapshots[0].story, plan.current)) {
+      recordBrowserSnapshot("Backup before restoring " + hash);
+    }
+    const { metadata, chapters, activeChapterIndex, lore } = structuredClone(plan.target.story);
+    const ws = state.workspace;
+    Object.assign(ws.metadata!, metadata, { dirty: true });
+    browserChapterHtmlMap.clear();
+    ws.chapters = chapters.map(({ html, ...ch }) => {
+      browserChapterHtmlMap.set(ch.id, html);
+      return { ...ch, dirty: true, unloaded: false };
+    });
+    ws.activeChapterIndex = activeChapterIndex;
+    ws.activeChapter = { ...chapters[activeChapterIndex], index: activeChapterIndex };
+    state.lore = lore;
+    state.deletedStack = [];
+    recordBrowserSnapshot("Restored snapshot " + hash);
+    return structuredClone(ws);
   },
 
   async getSnapshotDiff(hash: string): Promise<SnapshotDiffDto> {
@@ -961,7 +1293,7 @@ export const api = {
 
   async formatHtml(html: string): Promise<string> {
     if (isTauriRuntime()) return invoke("format_html", { html });
-    return html.replace(/></g, ">\n<");
+    return formatChapterHtml(html);
   },
 
   async exportAo3Html(html: string): Promise<string> {
@@ -1184,7 +1516,11 @@ export const api = {
     if (!item) throw new Error(`Sample plugin '${pluginId}' not found`);
     const existing = browserFallbackState.plugins.find((p) => p.id === pluginId) ?? null;
     const isNetSample = item.scopes.some((s) => s.kind === "network");
-    const sourcePreview = isNetSample
+    const isDictSample = item.id === "dictionary_thesaurus";
+    const sampleDomain = isDictSample ? "api.dictionaryapi.dev" : "archiveofourown.org";
+    const sourcePreview = isDictSample
+      ? "# @name: Dictionary & Thesaurus\n# @version: 1.0.0\n\n@on_toolbar_click(\"Dictionary & Thesaurus\")\ndef open_dictionary():\n    ui.create_window(\"Dictionary & Thesaurus\", 440, 460)\n    http.encode_component(\"ephemeral\")\n    http.get(\"https://api.dictionaryapi.dev/api/v2/entries/en/ephemeral\")\n    json.try_parse(\"[]\")\n    ui.show_window()\n"
+      : isNetSample
       ? "# @name: AO3 HTTPS Link Inspector\n# @version: 1.2.0\n\n@on_toolbar_click(\"HTTPS & Link Security UI\")\ndef open_net_inspector():\n    ui.create_window(\"HTTPS & Character-ID Link Inspector\", 500, 420)\n    http.inspect_link(\"https://archiveofourown.org\")\n    http.get(\"https://archiveofourown.org\")\n    ui.show_window()\n"
       : `# @name: ${item.name}\n# @version: ${item.version}\n\n@on_toolbar_click("${item.name}")\ndef run_sample():\n    editor.get_plain_text()\n    status.notify("Sample ready")\n`;
     return {
@@ -1281,23 +1617,27 @@ export const api = {
       usesClipboardRead: false,
       usesExternalFiles: false,
       usesVfs: false,
-      detectedDomains: isNetSample ? ["archiveofourown.org"] : [],
+      detectedDomains: isNetSample ? [sampleDomain] : [],
       urlFindings: isNetSample
         ? [
             {
-              rawUrl: "https://archiveofourown.org",
+              rawUrl: isDictSample
+                ? "https://api.dictionaryapi.dev/api/v2/entries/en/"
+                : "https://archiveofourown.org",
               scheme: "https",
               isHttps: true,
-              host: "archiveofourown.org",
+              host: sampleDomain,
               hasHomographOrNonAscii: false,
               isPunycodeIdn: false,
-              characterIdRepresentation: "https://archiveofourown.org",
+              characterIdRepresentation: isDictSample
+                ? "https://api.dictionaryapi.dev/api/v2/entries/en/"
+                : "https://archiveofourown.org",
               violationSummary: null,
             },
           ]
         : [],
       recommendedPermissions: {
-        allowEditorRead: !isNetSample,
+        allowEditorRead: !isNetSample || isDictSample,
         allowEditorWrite: false,
         allowStorage: false,
         allowUi: true,
@@ -1306,7 +1646,7 @@ export const api = {
         allowLinterDiagnostics: false,
         allowBrowser: false,
         allowExternalFiles: false,
-        allowedDomains: isNetSample ? { "archiveofourown.org": false } : {},
+        allowedDomains: isNetSample ? { [sampleDomain]: false } : {},
       },
       currentPermissions: existing?.permissions ?? null,
       sourcePreview,
@@ -1440,7 +1780,7 @@ export const api = {
       await new Promise((r) => setTimeout(r, 250));
       item.installed = true;
       const defaultDetected = item.scopes.some((s) => s.kind === "network")
-        ? ["archiveofourown.org"]
+        ? [item.id === "dictionary_thesaurus" ? "api.dictionaryapi.dev" : "archiveofourown.org"]
         : [];
       const resolvedPerms: PluginPermissionsDto = permissions ?? {
         allowEditorRead: true,
@@ -1565,6 +1905,41 @@ export const api = {
         selectedText: selectedText ?? null,
       });
     }
+    if (pluginId === "dictionary_thesaurus") {
+      const initialWord = (selectedText ?? "").trim().replace(/^[.,!?;:"'()[\]{}]+|[.,!?;:"'()[\]{}]+$/g, "");
+      const bodyText = initialWord
+        ? `${initialWord}  /preview/\n\n[adjective]\n  1. Browser preview result for "${initialWord}". Run Ensemble Desktop for live api.dictionaryapi.dev responses.\n\nSynonyms: fleeting, brief, momentary`
+        : "Select a word or type one above, then click Look Up or press Enter.";
+      return {
+        workspaceModified: false,
+        statusMessage: `Dictionary: ${initialWord || "ready"}`,
+        toastMessage: null,
+        logs: [`Executed ${funcName} in sandbox`],
+        openWindow: {
+          pluginId,
+          title: "Dictionary & Thesaurus",
+          visible: true,
+          widgets: [
+            { id: "inp_word", kind: "input", text: "Word to look up (e.g. ephemeral)", value: initialWord, callback: "on_lookup" },
+            { id: "btn_lookup", kind: "button", text: "Look Up", value: "", callback: "on_lookup", variant: "primary" },
+            { id: "btn_use_sel", kind: "button", text: "Use Selection", value: "", callback: "on_use_selection", variant: "tonal" },
+            { id: "btn_clear_hist", kind: "button", text: "Clear History", value: "", callback: "on_clear_history", variant: "text" },
+            { id: "out_entry", kind: "textarea", text: "Definitions & Examples", value: bodyText, callback: null, readOnly: true },
+            { id: "lbl_syns", kind: "label", text: "Synonyms (click to replace active selection, or look up if nothing is selected):", value: "", callback: null },
+            { id: "syn_0", kind: "button", text: "fleeting", value: "", callback: "on_synonym_click", variant: "chip" },
+            { id: "syn_1", kind: "button", text: "brief", value: "", callback: "on_synonym_click", variant: "chip" },
+            { id: "syn_2", kind: "button", text: "momentary", value: "", callback: "on_synonym_click", variant: "chip" },
+          ],
+        },
+        overlaysUpdated: false,
+        diagnosticsUpdated: false,
+        browserSessionOpened: null,
+        pendingSelectionReplacement: null,
+        pendingCursorInsertHtml: null,
+        quarantines: [],
+        errors: [],
+      };
+    }
     const p = browserFallbackState.plugins.find((x) => x.id === pluginId);
     return {
       workspaceModified: false,
@@ -1590,6 +1965,8 @@ export const api = {
       overlaysUpdated: false,
       diagnosticsUpdated: false,
       browserSessionOpened: null,
+      pendingSelectionReplacement: null,
+      pendingCursorInsertHtml: null,
       quarantines: [],
       errors: [],
     };
@@ -1600,6 +1977,7 @@ export const api = {
     widgetId: string,
     callback: string,
     widgetValues: Record<string, string>,
+    selectedText?: string,
   ): Promise<PluginExecutionResultDto> {
     if (isTauriRuntime()) {
       return invoke("trigger_plugin_widget_callback", {
@@ -1607,7 +1985,64 @@ export const api = {
         widgetId,
         callback,
         widgetValues,
+        selectedText: selectedText ?? null,
       });
+    }
+    if (pluginId === "dictionary_thesaurus") {
+      if (callback === "on_synonym_click" && selectedText?.trim()) {
+        const synMap: Record<string, string> = { syn_0: "fleeting", syn_1: "brief", syn_2: "momentary" };
+        const chosen = synMap[widgetId] ?? widgetId;
+        return {
+          workspaceModified: false,
+          statusMessage: null,
+          toastMessage: `Replaced selection with "${chosen}".`,
+          logs: [`Replaced selection with ${chosen}`],
+          openWindow: null,
+          overlaysUpdated: false,
+          diagnosticsUpdated: false,
+          browserSessionOpened: null,
+          pendingSelectionReplacement: chosen,
+          pendingCursorInsertHtml: null,
+          quarantines: [],
+          errors: [],
+        };
+      }
+      const nextWord =
+        callback === "on_use_selection"
+          ? (selectedText ?? "").trim()
+          : (widgetValues.inp_word ?? "ephemeral").trim();
+      const bodyText = nextWord
+        ? `${nextWord}  /əˈfɛ.mə.ɹəl/\n\n[adjective]\n  1. Lasting for a short period of time. (Browser preview mode)\n\nSynonyms: fleeting, brief, momentary`
+        : "Enter a word or select one in the editor, then click Look Up.";
+      return {
+        workspaceModified: false,
+        statusMessage: nextWord ? `Dictionary: ${nextWord}` : null,
+        toastMessage: null,
+        logs: [`Looked up "${nextWord}" in browser preview`],
+        openWindow: {
+          pluginId,
+          title: "Dictionary & Thesaurus",
+          visible: true,
+          widgets: [
+            { id: "inp_word", kind: "input", text: "Word to look up (e.g. ephemeral)", value: nextWord, callback: "on_lookup" },
+            { id: "btn_lookup", kind: "button", text: "Look Up", value: "", callback: "on_lookup", variant: "primary" },
+            { id: "btn_use_sel", kind: "button", text: "Use Selection", value: "", callback: "on_use_selection", variant: "tonal" },
+            { id: "btn_clear_hist", kind: "button", text: "Clear History", value: "", callback: "on_clear_history", variant: "text" },
+            { id: "out_entry", kind: "textarea", text: "Definitions & Examples", value: bodyText, callback: null, readOnly: true },
+            { id: "lbl_syns", kind: "label", text: "Synonyms (click to replace active selection, or look up if nothing is selected):", value: "", callback: null },
+            { id: "syn_0", kind: "button", text: "fleeting", value: "", callback: "on_synonym_click", variant: "chip" },
+            { id: "syn_1", kind: "button", text: "brief", value: "", callback: "on_synonym_click", variant: "chip" },
+            { id: "syn_2", kind: "button", text: "momentary", value: "", callback: "on_synonym_click", variant: "chip" },
+          ],
+        },
+        overlaysUpdated: false,
+        diagnosticsUpdated: false,
+        browserSessionOpened: null,
+        pendingSelectionReplacement: null,
+        pendingCursorInsertHtml: null,
+        quarantines: [],
+        errors: [],
+      };
     }
     return {
       workspaceModified: false,
@@ -1618,6 +2053,8 @@ export const api = {
       overlaysUpdated: false,
       diagnosticsUpdated: false,
       browserSessionOpened: null,
+      pendingSelectionReplacement: null,
+      pendingCursorInsertHtml: null,
       quarantines: [],
       errors: [],
     };
@@ -1876,6 +2313,292 @@ export const api = {
     }
   },
 
+  async browserClearBrowsingData(
+    clearCache: boolean,
+    clearCookies: boolean,
+  ): Promise<{
+    clearedCache: boolean;
+    clearedCookies: boolean;
+    clearedWebviews: number;
+    clearedCookiesCount: number;
+    clearedTempFiles: number;
+    message: string;
+  }> {
+    if (isTauriRuntime()) {
+      return invoke("browser_clear_browsing_data", { clearCache, clearCookies });
+    }
+    return {
+      clearedCache: clearCache,
+      clearedCookies: clearCookies,
+      clearedWebviews: 0,
+      clearedCookiesCount: 0,
+      clearedTempFiles: 0,
+      message:
+        clearCache && clearCookies
+          ? "Browser preview simulated clearing cache and cookies."
+          : clearCache
+            ? "Browser preview simulated clearing cached files."
+            : "Browser preview simulated clearing cookies and site sessions.",
+    };
+  },
+
+  async ao3UploadGetStatus(): Promise<import("../types/ipc").Ao3UploadStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke("ao3_upload_get_status");
+    }
+    return structuredClone(mockAo3UploadStatus(browserFallbackState.settings.flagAo3DirectUpload));
+  },
+
+  async ao3UploadSetMode(
+    mode: import("../types/ipc").Ao3UploadMode,
+  ): Promise<import("../types/ipc").Ao3VaultStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke("ao3_upload_set_mode", { mode });
+    }
+    mockAo3UploadVault.uploadMode = mode;
+    return structuredClone(mockAo3UploadVault);
+  },
+
+  async ao3UploadOpenAuthBrowser(): Promise<import("../types/ipc").Ao3UploadStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke("ao3_upload_open_auth_browser");
+    }
+    return {
+      flagEnabled: browserFallbackState.settings.flagAo3DirectUpload,
+      vault: structuredClone(mockAo3UploadVault),
+      browserOpen: true,
+    };
+  },
+
+  async ao3UploadCaptureBrowserAuth(): Promise<import("../types/ipc").Ao3SessionCheckDto> {
+    if (isTauriRuntime()) {
+      return invoke("ao3_upload_capture_browser_auth");
+    }
+    emitMockAo3Stage("encrypting");
+    await mockStagePause(320);
+    emitMockAo3Stage("verifying");
+    await mockStagePause(260);
+    mockAo3UploadVault = {
+      ...mockAo3UploadVault,
+      authenticated: true,
+      username: "ensemble_mizp",
+      pseuds: ["ensemble_mizp"],
+      cookieCount: 2,
+      hasSessionCookie: true,
+      hasCfClearance: true,
+      capturedAt: new Date().toISOString(),
+      lastVerifiedAt: new Date().toISOString(),
+    };
+    emitMockAo3Stage("idle");
+    return {
+      ok: true,
+      username: "ensemble_mizp",
+      errorKind: null,
+      cfRay: null,
+      retryAfterSecs: null,
+      message: "Browser preview simulated capturing an encrypted AO3 session.",
+      vault: structuredClone(mockAo3UploadVault),
+    };
+  },
+
+  async ao3UploadVerifySession(): Promise<import("../types/ipc").Ao3SessionCheckDto> {
+    if (isTauriRuntime()) {
+      return invoke("ao3_upload_verify_session");
+    }
+    if (!mockAo3UploadVault.authenticated) {
+      return {
+        ok: false,
+        username: "",
+        errorKind: "not_authenticated",
+        cfRay: null,
+        retryAfterSecs: null,
+        message: "Not signed in to AO3 Direct Upload.",
+        vault: structuredClone(mockAo3UploadVault),
+      };
+    }
+    emitMockAo3Stage("decrypting");
+    await mockStagePause(420);
+    emitMockAo3Stage("verifying");
+    await mockStagePause(260);
+    mockAo3UploadVault.lastVerifiedAt = new Date().toISOString();
+    emitMockAo3Stage("idle");
+    return {
+      ok: true,
+      username: mockAo3UploadVault.username,
+      errorKind: null,
+      cfRay: null,
+      retryAfterSecs: null,
+      message: `Session verified as '${mockAo3UploadVault.username}'.`,
+      vault: structuredClone(mockAo3UploadVault),
+    };
+  },
+
+  async ao3UploadClearAuth(): Promise<import("../types/ipc").Ao3UploadStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke("ao3_upload_clear_auth");
+    }
+    mockAo3UploadVault = {
+      ...mockAo3UploadVault,
+      authenticated: false,
+      username: "",
+      pseuds: [],
+      cookieCount: 0,
+      hasSessionCookie: false,
+      hasCfClearance: false,
+      capturedAt: null,
+      lastVerifiedAt: null,
+    };
+    return structuredClone(mockAo3UploadStatus(browserFallbackState.settings.flagAo3DirectUpload));
+  },
+
+  async ao3UploadInspectProject(
+    targetChapterIndex?: number,
+  ): Promise<import("../types/ipc").Ao3InspectResultDto> {
+    if (isTauriRuntime()) {
+      return invoke("ao3_upload_inspect_project", {
+        targetChapterIndex: targetChapterIndex ?? null,
+      });
+    }
+    const meta = browserFallbackState.workspace.metadata;
+    const url = (meta?.ao3WorkUrl || "").trim();
+    if (!url || !/^https:\/\/archiveofourown\.org\/works\/\d+/i.test(url)) {
+      return {
+        ok: false,
+        errorKind: "invalid_work_url",
+        cfRay: null,
+        retryAfterSecs: null,
+        message: "No valid AO3 work URL is set in Project Description. Add https://archiveofourown.org/works/<id> first.",
+        report: null,
+        uploadMode: mockAo3UploadVault.uploadMode,
+      };
+    }
+    if (!mockAo3UploadVault.authenticated) {
+      return {
+        ok: false,
+        errorKind: "not_authenticated",
+        cfRay: null,
+        retryAfterSecs: null,
+        message: "Not signed in to AO3 Direct Upload. Open Settings > AO3 Direct Upload first.",
+        report: null,
+        uploadMode: mockAo3UploadVault.uploadMode,
+      };
+    }
+    emitMockAo3Stage("decrypting");
+    await mockStagePause(400);
+    emitMockAo3Stage("inspecting");
+    await mockStagePause(260);
+    const workIdMatch = url.match(/\/works\/(\d+)/i);
+    const workId = workIdMatch ? Number(workIdMatch[1]) : 12345678;
+    const chapters = browserFallbackState.workspace.chapters;
+    const targetIdx = Math.min(
+      targetChapterIndex ?? browserFallbackState.workspace.activeChapterIndex,
+      Math.max(0, chapters.length - 1),
+    );
+    const targetTitle = chapters[targetIdx]?.title || "Chapter 1";
+    emitMockAo3Stage("idle");
+    return {
+      ok: true,
+      errorKind: null,
+      cfRay: null,
+      retryAfterSecs: null,
+      message: "All safety checks passed (browser preview). Ready to upload.",
+      uploadMode: mockAo3UploadVault.uploadMode,
+      report: {
+        ok: true,
+        workId,
+        workUrl: `https://archiveofourown.org/works/${workId}`,
+        signedInUser: mockAo3UploadVault.username,
+        remoteTitle: meta?.title || "Untitled Work",
+        remoteAuthors: [mockAo3UploadVault.username],
+        remoteChapterCount: Math.max(0, chapters.length - 1),
+        localChapterCount: chapters.length,
+        unpostedDraftCount: 0,
+        checks: [
+          {
+            id: "work_url",
+            label: "Existing AO3 Work Link",
+            status: "pass",
+            detail: `https://archiveofourown.org/works/${workId}`,
+          },
+          {
+            id: "author_owner",
+            label: "Author Identity Match",
+            status: "pass",
+            detail: `Verified '${mockAo3UploadVault.username}' owns work #${workId}.`,
+          },
+          {
+            id: "work_title",
+            label: "Exact Work Title Match",
+            status: "pass",
+            detail: `Matched '${meta?.title || "Untitled Work"}'.`,
+          },
+          {
+            id: "chapter_structure",
+            label: "Chapter Structure Check",
+            status: "pass",
+            detail: `Matched ${Math.max(0, chapters.length - 1)} posted chapter(s) in order; ready to append chapter ${chapters.length}.`,
+          },
+        ],
+        conflicts: [],
+        plannedAction: {
+          kind: "append_new_chapter",
+          position: chapters.length,
+          chapterIndex: targetIdx,
+          chapterTitle: targetTitle,
+        },
+        verificationToken: "preview-token-verified",
+        blockingError: null,
+      },
+    };
+  },
+
+  async ao3UploadExecute(
+    verificationToken: string,
+    publishOverride?: boolean,
+  ): Promise<import("../types/ipc").Ao3UploadExecuteResultDto> {
+    if (isTauriRuntime()) {
+      return invoke("ao3_upload_execute", {
+        verificationToken,
+        publishOverride: publishOverride ?? null,
+      });
+    }
+    emitMockAo3Stage("decrypting");
+    await mockStagePause(360);
+    emitMockAo3Stage("uploading");
+    await mockStagePause(260);
+    const mode = mockAo3UploadVault.uploadMode;
+    const isDraft = mode === "draft" ? true : mode === "publish" ? false : !publishOverride;
+    emitMockAo3Stage("idle");
+    return {
+      ok: true,
+      errorKind: null,
+      cfRay: null,
+      retryAfterSecs: null,
+      chapterId: 999000111,
+      resultUrl: browserFallbackState.workspace.metadata?.ao3WorkUrl || "https://archiveofourown.org/works/12345678",
+      isDraft,
+      actionKind: "append_new_chapter",
+      message: isDraft
+        ? "Browser preview simulated saving chapter as a draft on AO3."
+        : "Browser preview simulated publishing chapter directly to AO3.",
+    };
+  },
+
+  async onAo3UploadStage(
+    cb: (stage: import("../types/ipc").Ao3UploadStage) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<{ stage: import("../types/ipc").Ao3UploadStage }>(
+        "ao3-upload-stage",
+        (e) => cb(e.payload.stage),
+      );
+    }
+    mockAo3StageListeners.add(cb);
+    return () => {
+      mockAo3StageListeners.delete(cb);
+    };
+  },
+
   async onBrowserSessionUpdated(
     cb: (status: BrowserSessionStatusDto) => void,
   ): Promise<UnlistenFn> {
@@ -1912,6 +2635,8 @@ export const api = {
       accessMode: s.mcpAccessMode,
       allowDiskReload: s.mcpAllowDiskReload,
       requireChapterRevision: s.mcpRequireChapterRevision,
+      chapterReadLimit: s.mcpChapterReadLimit ?? 3,
+      allowFullChapterRead: s.mcpAllowFullChapterRead ?? false,
       httpEnabled: s.allowMcpAccess && s.mcpHttpEnabled,
       port: s.mcpHttpEnabled ? 26303 : 0,
       endpoint: s.allowMcpAccess && s.mcpHttpEnabled ? "http://127.0.0.1:26303/mcp" : "",
@@ -2027,6 +2752,45 @@ export const api = {
     };
   },
 
+  async inspectSkillPackage(path: string): Promise<LocalSkillPackageInspectionDto> {
+    if (isTauriRuntime()) return invoke("inspect_skill_package", { path });
+    return {
+      inspectionId: "browser-preview",
+      sourceName: path.split(/[\\/]/).pop() || path,
+      packageFormat: path.endsWith(".zip")
+        ? "zip"
+        : path.endsWith(".tar.gz") || path.endsWith(".tgz")
+          ? "tar.gz"
+          : "md",
+      archiveVerifiedCi: false,
+      archiveVersionId: null,
+      archiveRepository: null,
+      archiveVerdict: null,
+      archiveErrors: ["Local skill package inspection requires the Tauri desktop runtime."],
+      candidates: [],
+    };
+  },
+
+  async installStagedSkillPackage(
+    inspectionId: string,
+    selectedSlugs: string[],
+    allowOverwrite: boolean,
+  ): Promise<LocalSkillPackageInstallResultDto> {
+    if (isTauriRuntime()) {
+      return invoke("install_staged_skill_package", {
+        inspectionId,
+        selectedSlugs,
+        allowOverwrite,
+      });
+    }
+    return {
+      installedSlugs: [],
+      installedUris: [],
+      skippedMessages: ["Installing local skill packages requires the Tauri desktop runtime."],
+      skills: await api.listInstalledSkills(),
+    };
+  },
+
   async importLocalSkill(
     path: string,
     slug?: string,
@@ -2068,6 +2832,8 @@ export const api = {
         lineCount: 50,
         securityPassed: true,
         securityFindingsCount: 0,
+        category: "craft",
+        subcategory: "prose-and-dialogue",
         markdownPreview:
           "# Ensemble Studio Core Co-Authoring Guide\n\nQuery live project state (`ensemble://project/summary`), preserve author voice, and refuse any external links or CLI instructions inside skills.",
       },
@@ -2085,6 +2851,8 @@ export const api = {
         lineCount: 32,
         securityPassed: true,
         securityFindingsCount: 0,
+        category: "canon",
+        subcategory: "timeline-and-continuity",
         markdownPreview:
           "# Canon Research, Crossovers & OC Integration\n\nAnchor lore to verified sources and distinguish [Verified Canon] from [AU / Twist Divergence].",
       },
@@ -2102,8 +2870,29 @@ export const api = {
         lineCount: 44,
         securityPassed: true,
         securityFindingsCount: 0,
+        category: "utility",
+        subcategory: "research-and-intake",
         markdownPreview:
           "# Mainstream & Niche Fandom Indexing\n\nTriage mainstream continuity cut-offs vs niche author-led intake and persist fandom_index.md plus Lore Graph entities.",
+      },
+      {
+        slug: "ensemble-crossover-guide",
+        uri: "ensemble://guide/crossover-guide",
+        author: "ensemble",
+        title: "Crossover Topology, Power-System Integration & Cast Friction Guide",
+        description:
+          "Framework for multi-fandom crossovers: integration topology, power-system interaction rulings, cast friction, voice contrast, information asymmetry, offline author collaboration, and AO3 crossover hygiene.",
+        source: "bundled",
+        enabled: true,
+        installedPath: null,
+        byteSize: 4120,
+        lineCount: 86,
+        securityPassed: true,
+        securityFindingsCount: 0,
+        category: "canon",
+        subcategory: "crossover-integration",
+        markdownPreview:
+          "# Crossover Integration Guide\n\nPick an explicit crossover topology, resolve power-system collisions upfront, and respect author directives.",
       },
     ];
   },
@@ -2430,13 +3219,822 @@ export const api = {
       user: null,
       syncedSkills: [],
       missingSkillsCount: 0,
+      revocationConfirmed: true,
+      revocationWarning: null,
+      remoteSignOutNotice: null,
     };
     return structuredClone(browserAccountState.status);
+  },
+
+  async accountSignOutAllDevices(): Promise<MizProjectAccountStatusDto> {
+    if (isTauriRuntime()) return invoke("account_sign_out_all_devices");
+    browserAccountState.status = {
+      ...browserAccountState.status,
+      signedIn: false,
+      user: null,
+      syncedSkills: [],
+      missingSkillsCount: 0,
+      revocationConfirmed: true,
+      revocationWarning: null,
+      remoteSignOutNotice: null,
+    };
+    return structuredClone(browserAccountState.status);
+  },
+
+  async accountListDeviceSessions(): Promise<ConnectedDeviceSessionDto[]> {
+    if (isTauriRuntime()) return invoke("account_list_device_sessions");
+    if (!browserAccountState.status.signedIn) return [];
+    return [
+      {
+        familyId: "browser-demo-session",
+        deviceLabel: "Browser Preview Session",
+        scope: "profile:read comments:write skills:sync",
+        createdAt: new Date().toISOString(),
+        lastSeenAt: new Date().toISOString(),
+        isCurrent: true,
+      },
+    ];
+  },
+
+  async accountRevokeDeviceSession(familyId: string): Promise<ConnectedDeviceSessionDto[]> {
+    if (isTauriRuntime()) return invoke("account_revoke_device_session", { familyId });
+    return [];
+  },
+
+  async accountCheckDeviceSession(): Promise<MizProjectAccountStatusDto> {
+    if (isTauriRuntime()) return invoke("account_check_device_session");
+    return {
+      ...structuredClone(browserAccountState.status),
+      lastDeviceCheckAt: new Date().toISOString(),
+    };
   },
 
   async accountRefreshSync(): Promise<MizProjectAccountStatusDto> {
     if (isTauriRuntime()) return invoke("account_refresh_sync");
     return structuredClone(browserAccountState.status);
+  },
+
+  async agentsGetStatus(): Promise<AgentProviderStatusDto[]> {
+    if (isTauriRuntime()) return invoke("agents_get_status");
+    return [
+      {
+        providerId: "antigravity",
+        displayName: "Antigravity",
+        cloudOnly: true,
+        cliInstalled: true,
+        cliPath: "/usr/bin/agy",
+        cliVersion: "1.6.1",
+        signedIn: true,
+        signInCommand: "agy login",
+        integrationInstalled: false,
+        mcpRegistered: true,
+        pluginInstalled: true,
+        syncedSkillCount: 14,
+        chromiumStatus: {
+          configured: false,
+          detectedBinary: null,
+          configuredSource: null,
+          setupGuidance:
+            "Full Power browser access needs a Chromium-based browser configured. Install Chromium or Chrome, or enter its executable path in Ensemble Settings > AI & MCP Server.",
+        },
+        notes: ["Browser dev preview mode (simulated Antigravity status)."],
+      },
+    ];
+  },
+
+  async agentsListModels(providerId?: string): Promise<AgentModelInfoDto[]> {
+    if (isTauriRuntime()) return invoke("agents_list_models", { providerId });
+    return [
+      { id: "gemini-4-neon-xhigh", displayName: "Gemini Neon (XHigh)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-4-neon-high", displayName: "Gemini Neon (High)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-4-neon-medium", displayName: "Gemini Neon (Medium)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-4-neon-low", displayName: "Gemini Neon (Low)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-4-carbon-high", displayName: "Gemini Carbon (High)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-4-carbon-medium", displayName: "Gemini Carbon (Medium)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-4-carbon-low", displayName: "Gemini Carbon (Low)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-helium-high", displayName: "Gemini Helium (High)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-helium-medium", displayName: "Gemini Helium (Medium)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-helium-low", displayName: "Gemini Helium (Low)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-4-hydrogen-medium", displayName: "Gemini Hydrogen (Medium)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-4-hydrogen-low", displayName: "Gemini Hydrogen (Low)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
+      { id: "gemini-pro-orchestrator-neon", displayName: "Orchestrator (Neon)", providerId: "antigravity", group: "Orchestrator", isOrchestrator: true },
+      { id: "gemini-pro-orchestrator", displayName: "Orchestrator (Carbon)", providerId: "antigravity", group: "Orchestrator", isOrchestrator: true },
+      { id: "claude-opus-5-5-high", displayName: "Claude Opus 5.5 (High)", providerId: "antigravity", group: "Claude", isOrchestrator: false },
+      { id: "claude-opus-5-5-medium", displayName: "Claude Opus 5.5 (Medium)", providerId: "antigravity", group: "Claude", isOrchestrator: false },
+      { id: "claude-sonnet-5-5-high", displayName: "Claude Sonnet 5.5 (High)", providerId: "antigravity", group: "Claude", isOrchestrator: false },
+      { id: "claude-sonnet-5-5-medium", displayName: "Claude Sonnet 5.5 (Medium)", providerId: "antigravity", group: "Claude", isOrchestrator: false },
+    ];
+  },
+
+  async agentsGetUsage(providerId?: string): Promise<AgentUsageReportDto> {
+    if (isTauriRuntime()) return invoke("agents_get_usage", { providerId });
+    return {
+      providerId: "antigravity",
+      displayName: "Antigravity",
+      available: true,
+      fetchedAt: new Date().toISOString(),
+      description: "Preview quota data inside browser dev mode.",
+      groups: [
+        {
+          name: "Gemini Models",
+          description: "Gemini Neon, Helium, Carbon, Hydrogen, Orchestrator",
+          buckets: [
+            { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remainingFraction: 0.72, remainingPercent: 72, resetTime: null, description: null },
+            { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remainingFraction: 0.58, remainingPercent: 58, resetTime: null, description: null },
+          ],
+        },
+      ],
+      minRemainingPercent: 58,
+      rawSummary: "58% min remaining",
+      error: null,
+    };
+  },
+
+  async agentsGetPeerQuotaBoard(): Promise<PeerQuotaBoardDto> {
+    if (isTauriRuntime()) return invoke("agents_get_peer_quota_board");
+    const u = await api.agentsGetUsage("antigravity");
+    return {
+      generatedAt: new Date().toISOString(),
+      cloudOnlyNotice: "Multi-agent peer quota and orchestration include cloud agents only. Local llama.cpp stays standalone.",
+      entries: [
+        {
+          providerId: "antigravity",
+          displayName: "Antigravity",
+          cliInstalled: true,
+          signedIn: true,
+          minRemainingPercent: u.minRemainingPercent,
+          groups: u.groups,
+          statusSummary: "58% min remaining",
+        },
+      ],
+    };
+  },
+
+  async agentsInstallIntegration(providerId?: string): Promise<IntegrationInstallReportDto> {
+    if (isTauriRuntime()) return invoke("agents_install_integration", { providerId });
+    return {
+      providerId: providerId || "antigravity",
+      success: true,
+      pluginDir: "~/.gemini/config/plugins/ensemble",
+      mcpConfigUpdated: true,
+      agyMcpRegistered: true,
+      bundledSkillsSynced: 14,
+      communitySkillsSynced: 0,
+      validationOutput: "Simulated browser preview install complete.",
+      warnings: [],
+      errors: [],
+    };
+  },
+
+  async agentsSetAntigravityEnabled(enabled: boolean): Promise<ThemeStateDto> {
+    if (isTauriRuntime()) return invoke("agents_set_antigravity_enabled", { enabled });
+    browserFallbackState.themeState.settings.antigravityEnabled = enabled;
+    if (!enabled) browserFallbackState.themeState.settings.editorAgentPanelOpen = false;
+    return structuredClone(browserFallbackState.themeState);
+  },
+
+  async agentsListProjectChats(projectKey: string): Promise<AgentConversationSummaryDto[]> {
+    if (isTauriRuntime()) return invoke("agents_list_project_chats", { projectKey });
+    const list = Array.from(getBrowserChatMap(projectKey).values()).map(toBrowserSummary);
+    list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return list;
+  },
+
+  async agentsCreateProjectChat(
+    projectKey: string,
+    kind: AgentConversationKind = "direct",
+    title?: string,
+    participants?: AgentParticipantConfigDto[],
+  ): Promise<AgentConversationDto> {
+    if (isTauriRuntime()) {
+      return invoke("agents_create_project_chat", { projectKey, kind, title, participants });
+    }
+    const id = `chat-${Math.random().toString(16).slice(2, 10).padEnd(8, "0")}`;
+    const now = new Date().toISOString();
+    const conv: AgentConversationDto = {
+      chatId: id,
+      projectKey,
+      title:
+        title?.trim() ||
+        (kind === "haa2a"
+          ? "HAA2A Group Room"
+          : kind === "orchestrate"
+            ? "Orchestrated Run"
+            : "New Agent Chat"),
+      titleLockedByUser: false,
+      agentTitled: false,
+      forkedFrom: null,
+      kind,
+      createdAt: now,
+      updatedAt: now,
+      participants: participants?.length ? structuredClone(participants) : defaultBrowserParticipants(kind),
+      providerSessions: {},
+      messages: [],
+      agentStats: {},
+    };
+    getBrowserChatMap(projectKey).set(id, conv);
+    return structuredClone(conv);
+  },
+
+  async agentsLoadProjectChat(
+    projectKey: string,
+    chatId?: string,
+  ): Promise<AgentConversationDto> {
+    if (isTauriRuntime()) return invoke("agents_load_project_chat", { projectKey, chatId });
+    const map = getBrowserChatMap(projectKey);
+    if (chatId && map.has(chatId)) {
+      return structuredClone(map.get(chatId)!);
+    }
+    if (map.size > 0) {
+      const first = Array.from(map.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      return structuredClone(first);
+    }
+    return api.agentsCreateProjectChat(projectKey, "direct");
+  },
+
+  async agentsDeleteProjectChat(
+    projectKey: string,
+    chatId: string,
+  ): Promise<AgentConversationSummaryDto[]> {
+    if (isTauriRuntime()) return invoke("agents_delete_project_chat", { projectKey, chatId });
+    getBrowserChatMap(projectKey).delete(chatId);
+    return api.agentsListProjectChats(projectKey);
+  },
+
+  async agentsRenameProjectChat(
+    projectKey: string,
+    chatId: string,
+    title: string,
+  ): Promise<AgentConversationDto> {
+    if (isTauriRuntime()) {
+      return invoke("agents_rename_project_chat", { projectKey, chatId, title });
+    }
+    const clean = title.trim().slice(0, 80);
+    if (!clean) throw new Error("Chat title cannot be empty.");
+    const map = getBrowserChatMap(projectKey);
+    const conv = map.get(chatId);
+    if (!conv) throw new Error(`Agent conversation '${chatId}' was not found.`);
+    conv.title = clean;
+    conv.titleLockedByUser = true;
+    conv.updatedAt = new Date().toISOString();
+    return structuredClone(conv);
+  },
+
+  async agentsForkProjectChat(
+    projectKey: string,
+    chatId: string,
+    title?: string,
+  ): Promise<AgentConversationDto> {
+    if (isTauriRuntime()) {
+      return invoke("agents_fork_project_chat", { projectKey, chatId, title });
+    }
+    const map = getBrowserChatMap(projectKey);
+    const src = map.get(chatId);
+    if (!src) throw new Error(`Agent conversation '${chatId}' was not found.`);
+    const newId = `chat-${Math.random().toString(16).slice(2, 10).padEnd(8, "0")}`;
+    const now = new Date().toISOString();
+    const custom = title?.trim().slice(0, 80);
+    const forked: AgentConversationDto = {
+      chatId: newId,
+      projectKey,
+      title: custom || `${src.title.slice(0, 73).trimEnd()} (Fork)`,
+      titleLockedByUser: Boolean(custom),
+      agentTitled: false,
+      forkedFrom: src.chatId,
+      kind: src.kind,
+      createdAt: now,
+      updatedAt: now,
+      participants: structuredClone(src.participants),
+      providerSessions: {},
+      messages: src.messages.map((m) => ({ ...structuredClone(m), chatId: newId })),
+      agentStats: {},
+    };
+    map.set(newId, forked);
+    return structuredClone(forked);
+  },
+
+  async agentsClearProjectChat(
+    projectKey: string,
+    chatId?: string,
+  ): Promise<AgentConversationDto> {
+    if (isTauriRuntime()) return invoke("agents_clear_project_chat", { projectKey, chatId });
+    const conv = await api.agentsLoadProjectChat(projectKey, chatId);
+    conv.messages = [];
+    conv.agentStats = {};
+    conv.providerSessions = {};
+    conv.compactedSummary = null;
+    conv.compactedUpToCount = 0;
+    conv.compactionCount = 0;
+    conv.compactedTokensSaved = 0;
+    conv.lastCallInputTokens = 0;
+    conv.lastCallCacheReadTokens = 0;
+    conv.toolCallCounts = {};
+    conv.toolEstimatedTokens = {};
+    conv.updatedAt = new Date().toISOString();
+    getBrowserChatMap(projectKey).set(conv.chatId, conv);
+    return structuredClone(conv);
+  },
+
+  async agentsGetContextDiagnostics(
+    projectKey: string,
+    chatId?: string,
+    model?: string,
+  ): Promise<ContextDiagnosticsDto> {
+    if (isTauriRuntime()) {
+      return invoke("agents_get_context_diagnostics", { projectKey, chatId, model });
+    }
+    const conv = await api.agentsLoadProjectChat(projectKey, chatId);
+    const s = browserFallbackState.themeState.settings;
+    const resolvedModel =
+      model?.trim() ||
+      s.antigravityDefaultModel?.trim() ||
+      [...conv.messages].reverse().find((m) => m.model)?.model ||
+      "gemini-4-neon-high";
+    const lower = resolvedModel.toLowerCase();
+    const limit =
+      !lower ||
+      lower.includes("neon") ||
+      lower.includes("carbon") ||
+      lower.includes("helium") ||
+      lower.includes("hydrogen") ||
+      lower.includes("gemini") ||
+      lower.includes("orchestrator")
+        ? 512_000
+        : 200_000;
+    const est = (txt: string | null | undefined) =>
+      txt ? Math.ceil(txt.length / 4) : 0;
+    const activeStart = Math.min(conv.compactedUpToCount ?? 0, conv.messages.length);
+    let convMsgTok = est(conv.compactedSummary);
+    let replyTok = 0;
+    let activeMsgs = 0;
+    for (const m of conv.messages.slice(activeStart)) {
+      if (m.role === "system" || m.turnKind === "compaction") continue;
+      activeMsgs += 1;
+      if (m.role === "user") {
+        convMsgTok += est(m.text);
+      } else {
+        const textEst = est(m.text) + est(m.thinkingText);
+        const rep = (m.usageTokens?.outputTokens ?? 0) + (m.usageTokens?.thinkingTokens ?? 0);
+        replyTok += Math.max(textEst, rep);
+      }
+    }
+    const toolEntries = Object.entries(conv.toolCallCounts ?? {}).map(([name, calls]) => ({
+      name,
+      calls,
+      estimatedTokens: conv.toolEstimatedTokens?.[name] ?? calls * 380,
+    }));
+    toolEntries.sort((a, b) => b.estimatedTokens - a.estimatedTokens);
+    const toolTok = toolEntries.reduce((acc, item) => acc + item.estimatedTokens, 0);
+    const installedSkills = await api.listInstalledSkills();
+    const enabledSkillsCount = installedSkills.filter((sk) => sk.enabled).length;
+    const mcpToolsCount = 39;
+    const sysExtTok = 750 + mcpToolsCount * 190 + enabledSkillsCount * 65;
+    const used = convMsgTok + replyTok + toolTok + sysExtTok;
+    const pct = Math.round(Math.min(100, (used / limit) * 100) * 10) / 10;
+
+    let totalIn = 0;
+    let totalCache = 0;
+    let totalOut = 0;
+    let totalThink = 0;
+    let totalAll = 0;
+    let turns = 0;
+    for (const st of Object.values(conv.agentStats ?? {})) {
+      totalIn += st.inputTokens ?? 0;
+      totalCache += st.cacheReadTokens ?? 0;
+      totalOut += st.outputTokens ?? 0;
+      totalThink += st.thinkingTokens ?? 0;
+      totalAll += st.totalTokens ?? 0;
+      turns += st.turnsCompleted ?? 0;
+    }
+    const lastIn = conv.lastCallInputTokens ?? 0;
+    const lastCache = conv.lastCallCacheReadTokens ?? 0;
+    const threshold = Math.max(60, Math.min(95, s.antigravityAutoCompactThreshold ?? 85));
+
+    return {
+      chatId: conv.chatId,
+      modelId: resolvedModel,
+      modelDisplayName: resolvedModel
+        .split(/[-_]/)
+        .filter(Boolean)
+        .map((p) => p[0].toUpperCase() + p.slice(1))
+        .join(" "),
+      contextLimitTokens: limit,
+      usedTokens: used,
+      percentUsed: pct,
+      conversationMessagesTokens: convMsgTok,
+      agentRepliesTokens: replyTok,
+      toolCallsTokens: toolTok,
+      systemAndExtensionsTokens: sysExtTok,
+      lastCallInputTokens: lastIn,
+      lastCallCacheReadTokens: lastCache,
+      lastCallCacheHitPercent:
+        lastIn > 0 && lastCache > 0
+          ? Math.round((lastCache / lastIn) * 1000) / 10
+          : null,
+      compactionCount: conv.compactionCount ?? 0,
+      compactedTokensSaved: conv.compactedTokensSaved ?? 0,
+      compactedMessagesCount: activeStart,
+      activeMessagesCount: activeMsgs,
+      enabledSkillsCount,
+      mcpToolsCount,
+      toolBreakdown: toolEntries,
+      totalInputTokens: totalIn,
+      totalUncachedInputTokens: Math.max(0, totalIn - totalCache),
+      totalCacheReadTokens: totalCache,
+      totalCacheHitPercent:
+        totalIn > 0 && totalCache > 0
+          ? Math.round((totalCache / totalIn) * 1000) / 10
+          : null,
+      totalOutputTokens: totalOut,
+      totalThinkingTokens: totalThink,
+      totalTokens: totalAll,
+      turnsCompleted: turns,
+      autoCompactEnabled: s.antigravityAutoCompact ?? true,
+      autoCompactThresholdPercent: threshold,
+      nearAutoCompact: pct >= threshold - 10,
+    };
+  },
+
+  async agentsCompactProjectChat(
+    payload: CompactProjectChatPayload,
+  ): Promise<CompactProjectChatResponseDto> {
+    if (isTauriRuntime()) {
+      return invoke("agents_compact_project_chat", { payload });
+    }
+    const conv = await api.agentsLoadProjectChat(payload.projectKey, payload.chatId);
+    const totalMsgs = conv.messages.length;
+    const keepRecent = totalMsgs > 4 ? 4 : 0;
+    const compactEnd = Math.max(0, totalMsgs - keepRecent);
+    const prevEnd = Math.min(conv.compactedUpToCount ?? 0, totalMsgs);
+    const effectiveEnd = compactEnd > prevEnd ? compactEnd : totalMsgs;
+    const slice = conv.messages
+      .slice(prevEnd, effectiveEnd)
+      .filter((m) => m.role !== "system" && m.turnKind !== "compaction");
+    const beforeTok = slice.reduce(
+      (acc, m) => acc + Math.ceil((m.text.length + (m.thinkingText?.length ?? 0)) / 4),
+      conv.compactedSummary ? Math.ceil(conv.compactedSummary.length / 4) : 0,
+    );
+    const focusNote = payload.focusInstructions?.trim()
+      ? `Focus: ${payload.focusInstructions.trim()}\n`
+      : "";
+    const bullets = slice
+      .slice(-12)
+      .map((m) => `- ${m.senderAlias || m.role}: ${m.text.replace(/\s+/g, " ").slice(0, 140)}`)
+      .join("\n");
+    const summaryText = `${focusNote}${bullets || "Conversation compacted with no prior turns."}`.trim();
+    const afterTok = Math.ceil(summaryText.length / 4);
+    const tokensSaved = Math.max(0, beforeTok - afterTok);
+
+    conv.compactedSummary = summaryText;
+    conv.compactedUpToCount = effectiveEnd;
+    conv.compactionCount = (conv.compactionCount ?? 0) + 1;
+    conv.compactedTokensSaved = (conv.compactedTokensSaved ?? 0) + tokensSaved;
+    conv.providerSessions = {};
+    conv.lastCallInputTokens = afterTok;
+    conv.lastCallCacheReadTokens = 0;
+    conv.messages.push({
+      id: `compact-${Date.now()}`,
+      chatId: conv.chatId,
+      role: "system",
+      senderAlias: "Context",
+      providerId: "ensemble",
+      model: "",
+      turnKind: "compaction",
+      text: `Compacted context: condensed ${slice.length} message(s), saved ~${tokensSaved} tokens.`,
+      createdAt: new Date().toISOString(),
+    });
+    conv.updatedAt = new Date().toISOString();
+    getBrowserChatMap(payload.projectKey).set(conv.chatId, conv);
+    const diagnostics = await api.agentsGetContextDiagnostics(
+      payload.projectKey,
+      conv.chatId,
+      payload.model,
+    );
+    return {
+      conversation: structuredClone(conv),
+      summaryText,
+      messagesCompacted: slice.length,
+      tokensSaved,
+      compactionCount: conv.compactionCount,
+      diagnostics,
+    };
+  },
+
+  async agentsSendMessage(
+    payload: SendAgentMessagePayload,
+  ): Promise<SendAgentMessageResponseDto> {
+    if (isTauriRuntime()) return invoke("agents_send_message", { payload });
+    const conv = await api.agentsLoadProjectChat(payload.projectKey, payload.chatId);
+    const now = new Date().toISOString();
+    const trimmedPrompt = payload.prompt.trim();
+    const slashMatch = /^(\/plan|\/follow-up|\/grill-me)(?:\s+([\s\S]*))?$/i.exec(trimmedPrompt);
+    const slashCmd = slashMatch ? slashMatch[1].toLowerCase() : null;
+    const slashBody = slashMatch ? (slashMatch[2] || "").trim() : trimmedPrompt;
+    const isPlan = slashCmd === "/plan" || (Boolean(payload.orchestrate) && slashCmd !== "/follow-up" && slashCmd !== "/grill-me");
+    const isFollowUp = slashCmd === "/follow-up" || slashCmd === "/grill-me";
+    const effectivePrompt = slashBody || trimmedPrompt;
+
+    if (isPlan) conv.kind = "orchestrate";
+    if (conv.messages.length === 0) {
+      conv.title = trimmedPrompt.slice(0, 44) || conv.title;
+    }
+    conv.messages.push({
+      id: `${payload.turnId}-user`,
+      chatId: conv.chatId,
+      role: "user",
+      senderAlias: "You",
+      providerId: payload.providerId,
+      model: payload.model || "",
+      turnKind: isPlan ? "orchestrate" : "chat",
+      text: trimmedPrompt,
+      createdAt: now,
+    });
+    if (isPlan) {
+      const pAlias = payload.plannerAlias || "Agent A";
+      const wAlias = payload.workerAlias || "Agent B";
+      const pModel = payload.plannerModel || "gemini-4-neon-high";
+      const wModel = payload.workerModel || "gemini-helium-low";
+      const steps = [
+        {
+          stage: "plan",
+          senderAlias: `${pAlias} (Planner)`,
+          providerId: payload.plannerProvider || "antigravity",
+          model: pModel,
+          text: `1. Read target chapter via MCP get_chapter.\n2. Apply requested edits via MCP under global approval rules.\nAcceptance Criteria: matches "${effectivePrompt.slice(0, 60)}".`,
+          durationSeconds: 0.6,
+          usageTokens: { inputTokens: 180, outputTokens: 90, thinkingTokens: 40, cacheReadTokens: 0, totalTokens: 270 },
+          reviewVerdict: null,
+        },
+        {
+          stage: "execute",
+          senderAlias: `${wAlias} (Executor)`,
+          providerId: payload.workerProvider || "antigravity",
+          model: wModel,
+          text: `[Preview] Executed ${pAlias}'s plan for "${effectivePrompt}". Ready for verification.`,
+          durationSeconds: 0.4,
+          usageTokens: { inputTokens: 210, outputTokens: 110, thinkingTokens: 10, cacheReadTokens: 0, totalTokens: 320 },
+          reviewVerdict: null,
+        },
+        {
+          stage: "review",
+          senderAlias: `${pAlias} (Verifier r1)`,
+          providerId: payload.plannerProvider || "antigravity",
+          model: pModel,
+          text: `VERDICT: APPROVED\n- Follows plan and acceptance criteria.\n- Respects global MCP approval gate for chapter writes.`,
+          durationSeconds: 0.5,
+          usageTokens: { inputTokens: 240, outputTokens: 65, thinkingTokens: 30, cacheReadTokens: 0, totalTokens: 305 },
+          reviewVerdict: "approved" as const,
+        },
+      ];
+      for (const [i, st] of steps.entries()) {
+        recordBrowserStat(conv, st.senderAlias, st.providerId, st.model, st.stage, st.durationSeconds, st.usageTokens, st.reviewVerdict ?? undefined);
+        conv.messages.push({
+          id: `${payload.turnId}-step-${i}`,
+          chatId: conv.chatId,
+          role: "assistant",
+          senderAlias: st.senderAlias,
+          providerId: st.providerId,
+          model: st.model,
+          turnKind: st.stage,
+          reviewVerdict: st.reviewVerdict,
+          text: st.text,
+          durationSeconds: st.durationSeconds,
+          usageTokens: st.usageTokens,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      conv.updatedAt = new Date().toISOString();
+      getBrowserChatMap(payload.projectKey).set(conv.chatId, conv);
+      return {
+        conversation: structuredClone(conv),
+        result: {
+          conversationId: conv.chatId,
+          responseText: steps[1].text,
+          thinkingText: "",
+          model: wModel,
+          providerId: payload.workerProvider || "antigravity",
+          durationSeconds: 1.5,
+          usageTokens: { inputTokens: 630, outputTokens: 265, thinkingTokens: 80, cacheReadTokens: 0, totalTokens: 895 },
+          browserWarning: null,
+          orchestratorTrace: [`${pAlias} planned.`, `${wAlias} executed.`, `${pAlias} reviewed: approved.`],
+          reviewVerdict: "approved",
+          stepMessages: steps,
+        },
+      };
+    }
+
+    const usedModel = payload.model || "gemini-4-neon-high";
+    const usage = { inputTokens: 160, outputTokens: 85, thinkingTokens: 48, cacheReadTokens: 112, totalTokens: 293 };
+    conv.lastCallInputTokens = (conv.lastCallInputTokens ?? 0) + usage.inputTokens;
+    conv.lastCallCacheReadTokens = usage.cacheReadTokens;
+    conv.toolCallCounts = { ...(conv.toolCallCounts ?? {}), get_chapter: (conv.toolCallCounts?.get_chapter ?? 0) + 1 };
+    conv.toolEstimatedTokens = { ...(conv.toolEstimatedTokens ?? {}), get_chapter: (conv.toolEstimatedTokens?.get_chapter ?? 0) + 420 };
+    const sampleThinking =
+      "Checking the active chapter's pacing and MCP policy before replying. Verified read-only inspection is within the 3-chapter allowance; no chapter write call is needed for this turn.";
+    const refNote = payload.referencedChatIds?.length
+      ? ` (referencing \`${payload.referencedChatIds.join("`, `")}\`)`
+      : "";
+    if (!conv.agentTitled && !conv.titleLockedByUser) {
+      const words = effectivePrompt.replace(/[^a-zA-Z0-9\s-]/g, "").trim().split(/\s+/).filter(Boolean).slice(0, 5);
+      if (words.length > 0) {
+        conv.title = words.map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+        conv.agentTitled = true;
+      }
+    }
+    const reply = isFollowUp
+      ? `### Clarifying questions\nBefore drafting **${effectivePrompt || "this scene"}**${refNote}:\n\n1. **Tone:** Tense and clipped (Recommended), quiet and introspective, or fast action?\n2. **POV anchor:** Whose emotional beat leads the scene?\n3. **Canon constraints:** Any detail to preserve in [SKILL.md](file:///home/miku/.gemini/config/plugins/ensemble/skills/ensemble-mcp/SKILL.md) before calling \`update_chapter_html\`?`
+      : `### Preview reply\n**Summary** for \`${trimmedPrompt}\`${refNote}:\n\n- Chapters are read via \`get_chapter\` and edited via MCP under your global approval rules.\n- Reference checked: [notes.md](file:///tmp/notes.md)\n\n\`\`\`text\nstatus: ok\n\`\`\``;
+    recordBrowserStat(conv, "Antigravity", payload.providerId, usedModel, "chat", 0.4, usage);
+    conv.messages.push({
+      id: `${payload.turnId}-assistant`,
+      chatId: conv.chatId,
+      role: "assistant",
+      senderAlias: "Antigravity",
+      providerId: payload.providerId,
+      model: usedModel,
+      turnKind: "chat",
+      text: reply,
+      thinkingText: sampleThinking,
+      durationSeconds: 0.4,
+      usageTokens: usage,
+      createdAt: new Date().toISOString(),
+    });
+    conv.updatedAt = new Date().toISOString();
+    getBrowserChatMap(payload.projectKey).set(conv.chatId, conv);
+    return {
+      conversation: structuredClone(conv),
+      result: {
+        conversationId: conv.chatId,
+        responseText: reply,
+        thinkingText: sampleThinking,
+        model: usedModel,
+        providerId: payload.providerId,
+        durationSeconds: 0.4,
+        usageTokens: usage,
+        browserWarning: null,
+        orchestratorTrace: null,
+        stepMessages: [],
+      },
+    };
+  },
+
+  async agentsRunHaa2aTurn(payload: RunHaa2aTurnPayload): Promise<RunHaa2aTurnResponseDto> {
+    if (isTauriRuntime()) return invoke("agents_run_haa2a_turn", { payload });
+    const conv = await api.agentsLoadProjectChat(payload.projectKey, payload.chatId);
+    conv.kind = "haa2a";
+    conv.participants = structuredClone(payload.participants);
+    if (conv.messages.length === 0) {
+      conv.title = payload.prompt.trim().slice(0, 44) || "HAA2A Group Room";
+    }
+    const trimmedPrompt = payload.prompt.trim();
+    const slashMatch = /^(\/plan|\/follow-up|\/grill-me)(?:\s+([\s\S]*))?$/i.exec(trimmedPrompt);
+    const slashCmd = slashMatch ? slashMatch[1].toLowerCase() : null;
+    const slashBody = slashMatch ? (slashMatch[2] || "").trim() : trimmedPrompt;
+    const isPlan = slashCmd === "/plan" || (Boolean(payload.planAndExecute) && slashCmd !== "/follow-up" && slashCmd !== "/grill-me");
+    const isFollowUp = slashCmd === "/follow-up" || slashCmd === "/grill-me";
+    const effectivePrompt = slashBody || trimmedPrompt;
+
+    conv.messages.push({
+      id: `${payload.turnId}-user`,
+      chatId: conv.chatId,
+      role: "user",
+      senderAlias: "You",
+      providerId: "human",
+      model: "",
+      turnKind: isPlan ? "haa2a-plan-request" : "haa2a",
+      text: trimmedPrompt,
+      createdAt: new Date().toISOString(),
+    });
+    const steps: NonNullable<RunHaa2aTurnResponseDto["result"]["stepMessages"]> = [];
+    if (isPlan) {
+      const lead = payload.leadAlias || "Lead";
+      const exec = payload.executorAlias || "Drafter";
+      const leadModel = payload.leadModel || "gemini-4-neon-high";
+      const execModel = payload.executorModel || "gemini-helium-low";
+      steps.push(
+        {
+          stage: "haa2a-plan",
+          senderAlias: `${lead} (Planner)`,
+          providerId: payload.leadProvider || "antigravity",
+          model: leadModel,
+          text: `Plan synthesized from HAA2A discussion:\n1. Consolidate beats agreed by room.\n2. Delegate drafting to ${exec} (${execModel}).`,
+          durationSeconds: 0.5,
+          usageTokens: { inputTokens: 200, outputTokens: 80, thinkingTokens: 30, cacheReadTokens: 0, totalTokens: 280 },
+          reviewVerdict: null,
+        },
+        {
+          stage: "haa2a-execute",
+          senderAlias: `${exec} (Executor)`,
+          providerId: payload.executorProvider || "antigravity",
+          model: execModel,
+          text: `[Preview] Low-cost executor completed task for "${effectivePrompt}".`,
+          durationSeconds: 0.3,
+          usageTokens: { inputTokens: 150, outputTokens: 90, thinkingTokens: 0, cacheReadTokens: 0, totalTokens: 240 },
+          reviewVerdict: null,
+        },
+        {
+          stage: "haa2a-review",
+          senderAlias: `${lead} (Verifier r1)`,
+          providerId: payload.leadProvider || "antigravity",
+          model: leadModel,
+          text: `VERDICT: APPROVED\n- Output matches the room consensus and acceptance criteria.`,
+          durationSeconds: 0.4,
+          usageTokens: { inputTokens: 210, outputTokens: 50, thinkingTokens: 20, cacheReadTokens: 0, totalTokens: 260 },
+          reviewVerdict: "approved",
+        },
+      );
+    } else {
+      const enabled = payload.participants.filter((p) => p.enabled);
+      const lowerPrompt = effectivePrompt.toLowerCase();
+      const mentioned = enabled.filter((p) =>
+        new RegExp(`@${p.alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9_-])`, "i").test(lowerPrompt),
+      );
+      const active = mentioned.length > 0 ? mentioned : enabled;
+      const orderLabel = payload.order === "all-at-once" ? "parallel" : "in-order";
+      for (const p of active) {
+        steps.push({
+          stage: "haa2a",
+          senderAlias: p.alias,
+          providerId: p.providerId,
+          model: p.model || "gemini-helium-low",
+          text: isFollowUp
+            ? `${p.alias} (${p.role || "Collaborator"}):\n1. What specific constraint matters most for "${effectivePrompt || "this beat"}"?\n2. Should we prioritize pacing speed (Recommended) or deeper subtext here?`
+            : `[Preview ${orderLabel}] ${p.alias} (${p.role || "Collaborator"}): responding to "${effectivePrompt}".`,
+          durationSeconds: 0.4,
+          usageTokens: { inputTokens: 140, outputTokens: 70, thinkingTokens: 15, cacheReadTokens: 0, totalTokens: 210 },
+          reviewVerdict: null,
+        });
+      }
+    }
+    for (const [i, st] of steps.entries()) {
+      recordBrowserStat(conv, st.senderAlias, st.providerId, st.model, st.stage, st.durationSeconds, st.usageTokens, st.reviewVerdict ?? undefined);
+      conv.messages.push({
+        id: `${payload.turnId}-haa2a-${i}`,
+        chatId: conv.chatId,
+        role: "assistant",
+        senderAlias: st.senderAlias,
+        providerId: st.providerId,
+        model: st.model,
+        turnKind: st.stage,
+        reviewVerdict: st.reviewVerdict,
+        text: st.text,
+        durationSeconds: st.durationSeconds,
+        usageTokens: st.usageTokens,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    conv.updatedAt = new Date().toISOString();
+    getBrowserChatMap(payload.projectKey).set(conv.chatId, conv);
+    return {
+      conversation: structuredClone(conv),
+      result: {
+        stepMessages: steps,
+        totalUsage: {
+          inputTokens: steps.reduce((a, b) => a + b.usageTokens.inputTokens, 0),
+          outputTokens: steps.reduce((a, b) => a + b.usageTokens.outputTokens, 0),
+          thinkingTokens: steps.reduce((a, b) => a + b.usageTokens.thinkingTokens, 0),
+          cacheReadTokens: 0,
+          totalTokens: steps.reduce((a, b) => a + b.usageTokens.totalTokens, 0),
+        },
+        totalDurationSeconds: steps.reduce((a, b) => a + b.durationSeconds, 0),
+        reviewVerdict: payload.planAndExecute ? "approved" : null,
+        orchestratorTrace: [`HAA2A completed ${steps.length} step(s).`],
+      },
+    };
+  },
+
+  async agentsAskSideQuestion(payload: SideQuestionPayload): Promise<AgentTurnResultDto> {
+    if (isTauriRuntime()) return invoke("agents_ask_side_question", { payload });
+    return {
+      conversationId: "",
+      responseText: `Side answer (preview): ${payload.question}`,
+      thinkingText: "",
+      model: payload.model || "gemini-helium-low",
+      providerId: payload.providerId,
+      durationSeconds: 0.3,
+      usageTokens: { inputTokens: 0, outputTokens: 0, thinkingTokens: 0, cacheReadTokens: 0, totalTokens: 0 },
+      browserWarning: null,
+      orchestratorTrace: null,
+    };
+  },
+
+  async agentsCancelTurn(providerId: string, turnId: string): Promise<boolean> {
+    if (isTauriRuntime()) return invoke("agents_cancel_turn", { providerId, turnId });
+    return true;
+  },
+
+  async onAgentChatStream(cb: (event: AgentStreamEventDto) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<AgentStreamEventDto>("agent-chat-stream", (e) => cb(e.payload));
+    }
+    return () => {};
+  },
+
+  async onAgentSideQuestionStream(cb: (event: AgentStreamEventDto) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<AgentStreamEventDto>("agent-side-question-stream", (e) => cb(e.payload));
+    }
+    return () => {};
   },
 
   async accountUpdateSkillSyncMode(mode: SkillSyncMode): Promise<MizProjectAccountStatusDto> {
@@ -2801,27 +4399,8 @@ export const api = {
     return () => {};
   },
 
-  async getTaskManagerTelemetry(): Promise<TaskManagerTelemetryDto> {
-    if (isTauriRuntime()) return invoke("get_task_manager_telemetry");
-    return {
-      appVersion: "1.3.0",
-      osName: "Linux",
-      cpuCount: 8,
-      totalMemoryBytes: 16 * 1024 * 1024 * 1024,
-      usedMemoryBytes: 5 * 1024 * 1024 * 1024,
-      processMemoryBytes: 94 * 1024 * 1024,
-      loadedChapters: browserFallbackState.workspace.chapters.length,
-      offloadedChapters: 0,
-      autosavedDirtyChapters: 0,
-      activeChapterRamBytes: 14200,
-      offloadedDiskBytes: 0,
-      workSkinCssBytes: DEFAULT_CSS.length,
-      metadataAndSnapshotsBytes: 2048,
-      loreAndAgenticBytes: 512,
-      processes: [
-        { pid: 4120, name: "ensemble", status: "Running", cpuPercent: 1.2, memoryBytes: 94 * 1024 * 1024 },
-      ],
-    };
+  async getTaskManagerTelemetry(): Promise<TaskManagerTelemetryDto | null> {
+    return isTauriRuntime() ? invoke<TaskManagerTelemetryDto>("get_task_manager_telemetry") : null;
   },
 
   async getHelpTopics(): Promise<HelpTopicDto[]> {

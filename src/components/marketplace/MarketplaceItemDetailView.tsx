@@ -1,4 +1,5 @@
-import { Fragment, useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useI18n } from "../../i18n";
 import {
   COMMENT_AUTHOR_MAX_LENGTH,
   COMMENT_MAX_LENGTH,
@@ -30,13 +31,13 @@ type ReportReasonValue =
   | "impersonation"
   | "other";
 
-const REPORT_REASON_OPTIONS: { value: ReportReasonValue; label: string }[] = [
-  { value: "spam", label: "Spam or unwanted promotion" },
-  { value: "harassment", label: "Harassment or personal attack" },
-  { value: "profanity", label: "Profanity or abusive language" },
-  { value: "malicious_code", label: "Malicious code or unsafe link" },
-  { value: "impersonation", label: "Impersonation" },
-  { value: "other", label: "Other issue" },
+const REPORT_REASON_VALUES: ReportReasonValue[] = [
+  "spam",
+  "harassment",
+  "profanity",
+  "malicious_code",
+  "impersonation",
+  "other",
 ];
 
 export type MarketplaceItemDetailTarget =
@@ -78,8 +79,8 @@ function formatByteSize(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-function formatUtcTimestamp(iso: string): string {
-  if (!iso) return "Unknown time";
+function formatUtcTimestamp(iso: string, fallback: string): string {
+  if (!iso) return fallback;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return `${d.toISOString().replace("T", " ").slice(0, 16)} UTC`;
@@ -154,7 +155,16 @@ export function MarketplaceItemDetailView({
   onNotify,
   accountStatus,
 }: MarketplaceItemDetailViewProps) {
+  const { t } = useI18n();
   const bodyInputId = useId();
+  const reportReasonOptions = useMemo(
+    () =>
+      REPORT_REASON_VALUES.map((value) => ({
+        value,
+        label: t(`marketplace.comments.reason.${value}`),
+      })),
+    [t],
+  );
 
   const { targetType, targetId, portalPath } = buildCommentTarget(target);
 
@@ -210,7 +220,7 @@ export function MarketplaceItemDetailView({
       : target.kind === "pack"
         ? target.pack.revocationReason
         : null) ??
-    "This entry is blocked by a maintainer security advisory.";
+    t("marketplace.detail.advisoryReasonFallback");
 
   const isRevoked = Boolean(
     target.kind === "skill"
@@ -232,11 +242,11 @@ export function MarketplaceItemDetailView({
       setTargetExists(res.targetExists !== false);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setCommentsError(message || "Could not load comments from the web portal.");
+      setCommentsError(message || t("marketplace.comments.loadErrorFallback"));
     } finally {
       setLoadingComments(false);
     }
-  }, [targetType, targetId, portalUrl]);
+  }, [targetType, targetId, portalUrl, t]);
 
   useEffect(() => {
     setFormError(null);
@@ -271,7 +281,7 @@ export function MarketplaceItemDetailView({
     setAltchaError(null);
 
     if (!isSignedIn) {
-      setFormError("Sign in with your MizProject Account to post comments.");
+      setFormError(t("marketplace.comments.errSignIn"));
       return;
     }
 
@@ -301,7 +311,7 @@ export function MarketplaceItemDetailView({
       setEffectivePortalUrl(res.portalUrl || portalUrl);
       setBody("");
       setAltchaStatus("verified");
-      onNotify("Comment posted.", "success");
+      onNotify(t("marketplace.comments.toastPosted"), "success");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message.toLowerCase().includes("altcha") || message.toLowerCase().includes("verification")) {
@@ -310,7 +320,7 @@ export function MarketplaceItemDetailView({
       } else {
         setAltchaStatus("ready");
       }
-      setFormError(message || "Could not post comment.");
+      setFormError(message || t("marketplace.comments.errPost"));
     } finally {
       setSubmitting(false);
     }
@@ -341,12 +351,12 @@ export function MarketplaceItemDetailView({
       setEditingId(null);
       setEditBody("");
       setAltchaStatus("verified");
-      onNotify("Comment updated.", "success");
+      onNotify(t("marketplace.comments.toastUpdated"), "success");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setAltchaStatus("error");
       setAltchaError(message);
-      setFormError(message || "Could not update comment.");
+      setFormError(message || t("marketplace.comments.errUpdate"));
     } finally {
       setSavingEdit(false);
     }
@@ -359,10 +369,10 @@ export function MarketplaceItemDetailView({
       const res = await api.deleteMarketplaceComment(commentId, targetType, targetId);
       setComments(res.comments);
       setConfirmDeleteId(null);
-      onNotify("Comment deleted.", "info");
+      onNotify(t("marketplace.comments.toastDeleted"), "info");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setFormError(message || "Could not delete comment.");
+      setFormError(message || t("marketplace.comments.errDelete"));
     } finally {
       setDeletingId(null);
     }
@@ -375,7 +385,7 @@ export function MarketplaceItemDetailView({
 
     const trimmedDetails = reportDetails.trim();
     if (trimmedDetails.length < 10 || trimmedDetails.length > 1000) {
-      setReportError("Please provide 10 to 1,000 characters explaining the issue.");
+      setReportError(t("marketplace.comments.errReportLen"));
       return;
     }
 
@@ -392,12 +402,12 @@ export function MarketplaceItemDetailView({
       setReportingComment(null);
       setReportDetails("");
       setAltchaStatus("verified");
-      onNotify("Report submitted for maintainer review.", "success");
+      onNotify(t("marketplace.comments.toastReported"), "success");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setAltchaStatus("error");
       setAltchaError(message);
-      setReportError(message || "Could not submit report.");
+      setReportError(message || t("marketplace.comments.errReport"));
     } finally {
       setSubmittingReport(false);
     }
@@ -417,7 +427,7 @@ export function MarketplaceItemDetailView({
     <div className="marketplace-detail">
       <div className="marketplace-detail__nav">
         <Button variant="text" size="sm" icon="arrow_back" onClick={onBack}>
-          Back to Marketplace
+          {t("marketplace.detail.back")}
         </Button>
         {target.kind === "skill" && target.pack && (
           <Button
@@ -426,7 +436,7 @@ export function MarketplaceItemDetailView({
             icon="folder_zip"
             onClick={() => onSelectPack(target.skill.repo)}
           >
-            Pack: {target.skill.repo}
+            {t("marketplace.detail.packLink", { repo: target.skill.repo })}
           </Button>
         )}
       </div>
@@ -436,7 +446,7 @@ export function MarketplaceItemDetailView({
           <Icon name="gpp_bad" size={18} />
           <span className="plugins-inline-banner__text">
             <strong>
-              {advisoryId ? `${advisoryId} (${advisorySeverity.toUpperCase()})` : "Revoked"}:
+              {advisoryId ? `${advisoryId} (${advisorySeverity.toUpperCase()})` : t("marketplace.status.revoked")}:
             </strong>{" "}
             {advisoryReason}
           </span>
@@ -447,7 +457,7 @@ export function MarketplaceItemDetailView({
               icon="open_in_new"
               onClick={() => openAdvisoryPage(advisoryId)}
             >
-              View Advisory Details
+              {t("marketplace.detail.viewAdvisory")}
             </Button>
           )}
         </div>
@@ -471,8 +481,8 @@ export function MarketplaceItemDetailView({
                 {target.kind === "skill"
                   ? "SKILL.md"
                   : target.kind === "pack"
-                    ? "Repository Pack"
-                    : "Plugin (.er)"}
+                    ? t("marketplace.detail.kindPack")
+                    : t("marketplace.detail.kindPlugin")}
               </span>
             </span>
             {target.kind === "skill" && (
@@ -487,20 +497,20 @@ export function MarketplaceItemDetailView({
             {isRevoked ? (
               <span className="plugin-status-pill is-danger">
                 <Icon name="gpp_bad" size={12} />
-                <span>Revoked</span>
+                <span>{t("marketplace.status.revoked")}</span>
               </span>
             ) : target.kind === "skill" && target.skill.installed ? (
               <span className="plugin-status-pill is-success">
                 <Icon name="check_circle" size={12} />
-                <span>Installed</span>
+                <span>{t("marketplace.status.installed")}</span>
               </span>
             ) : target.kind === "plugin" && target.plugin.installed ? (
               <span className="plugin-status-pill is-success">
                 <Icon name="check_circle" size={12} />
-                <span>Installed</span>
+                <span>{t("marketplace.status.installed")}</span>
               </span>
             ) : target.kind === "plugin" ? (
-              <span className="plugin-status-pill">Sample Catalog</span>
+              <span className="plugin-status-pill">{t("marketplace.detail.sampleCatalog")}</span>
             ) : null}
           </div>
 
@@ -510,7 +520,10 @@ export function MarketplaceItemDetailView({
             {target.kind === "skill"
               ? target.skill.description
               : target.kind === "pack"
-                ? `GitHub skill repository containing ${target.pack.skillCount} indexed skill(s) sealed at ${target.pack.releaseTag || target.pack.branch}.`
+                ? t("marketplace.detail.packDesc", {
+                    count: target.pack.skillCount,
+                    ref: target.pack.releaseTag || target.pack.branch,
+                  })
                 : target.plugin.description}
           </p>
         </div>
@@ -525,11 +538,14 @@ export function MarketplaceItemDetailView({
                 disabled={isRevoked}
                 onClick={() =>
                   void copyToClipboard(target.skill.installSpec).then(() =>
-                    onNotify(`Copied install spec for ${target.skill.slug}.`, "success"),
+                    onNotify(
+                      t("marketplace.skills.copiedSpec", { slug: target.skill.slug }),
+                      "success",
+                    ),
                   )
                 }
               >
-                Copy Spec
+                {t("marketplace.skills.copySpec")}
               </Button>
               <Button
                 variant="primary"
@@ -539,10 +555,10 @@ export function MarketplaceItemDetailView({
                 onClick={() => onInspectSkill(target.skill)}
               >
                 {skipRemoteScouring
-                  ? "Dummy Fixture"
+                  ? t("marketplace.skills.dummyFixture")
                   : inspectingKey === target.skill.id
-                    ? "Checking..."
-                    : "Inspect & Install"}
+                    ? t("marketplace.skills.checking")
+                    : t("marketplace.skills.inspectInstall")}
               </Button>
             </>
           )}
@@ -556,11 +572,16 @@ export function MarketplaceItemDetailView({
                 disabled={isRevoked}
                 onClick={() =>
                   void copyToClipboard(`https://github.com/${target.pack.repo}`).then(() =>
-                    onNotify(`Copied https://github.com/${target.pack.repo}`, "success"),
+                    onNotify(
+                      t("marketplace.packs.copiedUrl", {
+                        url: `https://github.com/${target.pack.repo}`,
+                      }),
+                      "success",
+                    ),
                   )
                 }
               >
-                Copy Repo URL
+                {t("marketplace.plugins.copyRepoUrl")}
               </Button>
               <Button
                 variant="primary"
@@ -570,17 +591,17 @@ export function MarketplaceItemDetailView({
                 onClick={() => onInspectPack(target.pack.repo, target.pack.ownerId)}
               >
                 {skipRemoteScouring
-                  ? "Dummy Fixture"
+                  ? t("marketplace.skills.dummyFixture")
                   : inspectingKey === target.pack.repo
-                    ? "Scanning..."
-                    : "Inspect Pack"}
+                    ? t("marketplace.packs.scanning")
+                    : t("marketplace.packs.inspectPack")}
               </Button>
             </>
           )}
 
           {target.kind === "plugin" && (
             <Button variant="primary" size="sm" icon="extension" onClick={onManagePlugins}>
-              Manage in Plugins
+              {t("marketplace.detail.manageInPlugins")}
             </Button>
           )}
 
@@ -590,7 +611,7 @@ export function MarketplaceItemDetailView({
             icon="open_in_new"
             onClick={openPortalItemPage}
           >
-            Open on Web Portal
+            {t("marketplace.detail.openPortal")}
           </Button>
         </div>
       </header>
@@ -600,23 +621,25 @@ export function MarketplaceItemDetailView({
           {target.kind === "skill" && (
             <article className="marketplace-detail__card">
               <div className="marketplace-detail__card-head">
-                <h3 className="marketplace-detail__card-title">Provenance &amp; Verification</h3>
+                <h3 className="marketplace-detail__card-title">
+                  {t("marketplace.detail.provenanceTitle")}
+                </h3>
                 <code className="plugin-card__version">{target.skill.releaseTag || target.skill.branch}</code>
               </div>
 
               <dl className="marketplace-detail__spec-list">
                 <div>
-                  <dt>Author</dt>
+                  <dt>{t("marketplace.detail.author")}</dt>
                   <dd>{target.skill.author}</dd>
                 </div>
                 <div>
-                  <dt>Owner ID</dt>
+                  <dt>{t("marketplace.detail.ownerId")}</dt>
                   <dd>
                     <code>{target.skill.ownerId}</code>
                   </dd>
                 </div>
                 <div>
-                  <dt>Repository</dt>
+                  <dt>{t("marketplace.detail.repository")}</dt>
                   <dd>
                     <button
                       type="button"
@@ -628,20 +651,33 @@ export function MarketplaceItemDetailView({
                   </dd>
                 </div>
                 <div>
-                  <dt>Commit SHA</dt>
+                  <dt>{t("marketplace.detail.commitSha")}</dt>
                   <dd>
                     <code>{target.skill.commitSha}</code>
                   </dd>
                 </div>
                 <div>
-                  <dt>File Size</dt>
+                  <dt>{t("marketplace.detail.fileSize")}</dt>
                   <dd>
-                    {formatByteSize(target.skill.byteSize)} ({target.skill.byteSize} bytes)
+                    {formatByteSize(target.skill.byteSize)}{" "}
+                    {t("marketplace.detail.bytesSuffix", { bytes: target.skill.byteSize })}
                   </dd>
                 </div>
+                {target.skill.category && (
+                  <div>
+                    <dt>{t("marketplace.detail.category")}</dt>
+                    <dd>
+                      <code>
+                        {target.skill.subcategory
+                          ? `${target.skill.category}/${target.skill.subcategory}`
+                          : target.skill.category}
+                      </code>
+                    </dd>
+                  </div>
+                )}
                 {target.skill.fandom && (
                   <div>
-                    <dt>Fandom</dt>
+                    <dt>{t("marketplace.detail.fandom")}</dt>
                     <dd>{target.skill.fandom}</dd>
                   </div>
                 )}
@@ -649,16 +685,16 @@ export function MarketplaceItemDetailView({
 
               {target.skill.tags.length > 0 && (
                 <div className="marketplace-tag-row">
-                  {target.skill.tags.map((t) => (
-                    <span key={t} className="marketplace-tag-chip">
-                      {t}
+                  {target.skill.tags.map((tItem) => (
+                    <span key={tItem} className="marketplace-tag-chip">
+                      {tItem}
                     </span>
                   ))}
                 </div>
               )}
 
               <div className="marketplace-detail__hash-block">
-                <span className="marketplace-detail__label">SHA-256 Checksum</span>
+                <span className="marketplace-detail__label">{t("marketplace.detail.sha256Label")}</span>
                 <div className="marketplace-detail__code-box">{target.skill.sha256}</div>
                 <Button
                   variant="outlined"
@@ -667,11 +703,11 @@ export function MarketplaceItemDetailView({
                   disabled={isRevoked}
                   onClick={() =>
                     void copyToClipboard(target.skill.sha256).then(() =>
-                      onNotify("Copied SHA-256 checksum.", "success"),
+                      onNotify(t("marketplace.detail.copiedSha256"), "success"),
                     )
                   }
                 >
-                  Copy SHA-256
+                  {t("marketplace.detail.copySha256")}
                 </Button>
               </div>
             </article>
@@ -681,35 +717,41 @@ export function MarketplaceItemDetailView({
             <>
               <article className="marketplace-detail__card">
                 <div className="marketplace-detail__card-head">
-                  <h3 className="marketplace-detail__card-title">Pack Metadata</h3>
-                  <code className="plugin-card__version">{target.pack.skillCount} skill(s)</code>
+                  <h3 className="marketplace-detail__card-title">
+                    {t("marketplace.detail.packMetadata")}
+                  </h3>
+                  <code className="plugin-card__version">
+                    {t("marketplace.detail.skillsCount", { count: target.pack.skillCount })}
+                  </code>
                 </div>
                 <dl className="marketplace-detail__spec-list">
                   <div>
-                    <dt>Owner</dt>
+                    <dt>{t("marketplace.detail.owner")}</dt>
                     <dd>{target.pack.owner}</dd>
                   </div>
                   <div>
-                    <dt>Owner ID</dt>
+                    <dt>{t("marketplace.detail.ownerId")}</dt>
                     <dd>
                       <code>{target.pack.ownerId}</code>
                     </dd>
                   </div>
                   <div>
-                    <dt>Sealed Release Tag</dt>
+                    <dt>{t("marketplace.detail.sealedTag")}</dt>
                     <dd>
                       <code>{target.pack.releaseTag || target.pack.branch}</code>
                     </dd>
                   </div>
                   <div>
-                    <dt>Commit SHA</dt>
+                    <dt>{t("marketplace.detail.commitSha")}</dt>
                     <dd>
                       <code>{target.pack.commitSha}</code>
                     </dd>
                   </div>
                   <div>
-                    <dt>Indexed</dt>
-                    <dd>{formatUtcTimestamp(target.pack.fetchedAt)}</dd>
+                    <dt>{t("marketplace.detail.indexed")}</dt>
+                    <dd>
+                      {formatUtcTimestamp(target.pack.fetchedAt, t("marketplace.detail.unknownTime"))}
+                    </dd>
                   </div>
                 </dl>
               </article>
@@ -717,12 +759,12 @@ export function MarketplaceItemDetailView({
               <article className="marketplace-detail__card">
                 <div className="marketplace-detail__card-head">
                   <h3 className="marketplace-detail__card-title">
-                    Included Skills ({target.skills.length})
+                    {t("marketplace.detail.includedSkills", { count: target.skills.length })}
                   </h3>
                 </div>
                 {target.skills.length === 0 ? (
                   <p className="marketplace-detail__muted">
-                    No individual skill entries are indexed for this pack.
+                    {t("marketplace.detail.noPackSkills")}
                   </p>
                 ) : (
                   <div className="marketplace-pack-skill-list">
@@ -745,7 +787,7 @@ export function MarketplaceItemDetailView({
                             {skill.revoked && (
                               <span className="plugin-status-pill is-danger">
                                 <Icon name="gpp_bad" size={12} />
-                                <span>Revoked</span>
+                                <span>{t("marketplace.status.revoked")}</span>
                               </span>
                             )}
                           </div>
@@ -758,7 +800,7 @@ export function MarketplaceItemDetailView({
                               icon="open_in_new"
                               onClick={() => openAdvisoryPage(skill.revocationAdvisoryId!)}
                             >
-                              View Advisory
+                              {t("marketplace.viewAdvisory")}
                             </Button>
                           )}
                           <Button
@@ -767,7 +809,7 @@ export function MarketplaceItemDetailView({
                             icon="forum"
                             onClick={() => onSelectSkill(skill.id)}
                           >
-                            Details &amp; Comments
+                            {t("marketplace.skills.detailsComments")}
                           </Button>
                         </div>
                       </div>
@@ -781,29 +823,31 @@ export function MarketplaceItemDetailView({
           {target.kind === "plugin" && (
             <article className="marketplace-detail__card">
               <div className="marketplace-detail__card-head">
-                <h3 className="marketplace-detail__card-title">Plugin Metadata &amp; Sandbox Scopes</h3>
+                <h3 className="marketplace-detail__card-title">
+                  {t("marketplace.detail.pluginMetadata")}
+                </h3>
                 <code className="plugin-card__version">.er</code>
               </div>
 
               <dl className="marketplace-detail__spec-list">
                 <div>
-                  <dt>Author</dt>
+                  <dt>{t("marketplace.detail.author")}</dt>
                   <dd>{target.plugin.author}</dd>
                 </div>
                 <div>
-                  <dt>Category</dt>
+                  <dt>{t("marketplace.detail.category")}</dt>
                   <dd>{target.plugin.category}</dd>
                 </div>
                 <div>
-                  <dt>Package File</dt>
+                  <dt>{t("marketplace.detail.packageFile")}</dt>
                   <dd>
                     <code>{target.plugin.filename}</code>
                   </dd>
                 </div>
                 <div>
-                  <dt>Runtime</dt>
+                  <dt>{t("marketplace.detail.runtime")}</dt>
                   <dd>
-                    <code>#![forbid(unsafe_code)]</code> AST sandbox (64 MB limit)
+                    <code>#![forbid(unsafe_code)]</code> {t("marketplace.detail.runtimeValue")}
                   </dd>
                 </div>
               </dl>
@@ -823,15 +867,15 @@ export function MarketplaceItemDetailView({
           )}
         </div>
 
-        <aside className="marketplace-detail__col marketplace-comments" aria-label="Comments">
+        <aside className="marketplace-detail__col marketplace-comments" aria-label={t("marketplace.comments.aria")}>
           <article className="marketplace-detail__card">
             <div className="marketplace-detail__card-head">
               <div>
                 <h3 className="marketplace-detail__card-title">
-                  Discussion &amp; Comments ({comments.length})
+                  {t("marketplace.comments.title", { count: comments.length })}
                 </h3>
                 <p className="marketplace-detail__muted">
-                  Synced with {effectivePortalUrl}
+                  {t("marketplace.comments.syncedWith", { url: effectivePortalUrl })}
                 </p>
               </div>
               <Button
@@ -841,7 +885,7 @@ export function MarketplaceItemDetailView({
                 disabled={loadingComments}
                 onClick={() => void loadComments()}
               >
-                Refresh
+                {t("marketplace.refreshBtn")}
               </Button>
             </div>
 
@@ -849,8 +893,9 @@ export function MarketplaceItemDetailView({
               <div className="plugins-inline-banner is-danger" role="alert">
                 <Icon name="lock" size={16} />
                 <span className="plugins-inline-banner__text">
-                  Comments are locked because this entry is revoked
-                  {advisoryId ? ` (${advisoryId})` : ""}.
+                  {t("marketplace.comments.lockedRevoked", {
+                    advisoryPart: advisoryId ? ` (${advisoryId})` : "",
+                  })}
                 </span>
                 {advisoryId && (
                   <Button
@@ -859,7 +904,7 @@ export function MarketplaceItemDetailView({
                     icon="open_in_new"
                     onClick={() => openAdvisoryPage(advisoryId)}
                   >
-                    View Advisory Details
+                    {t("marketplace.detail.viewAdvisory")}
                   </Button>
                 )}
               </div>
@@ -867,41 +912,43 @@ export function MarketplaceItemDetailView({
               <div className="plugins-inline-banner is-warning" role="alert">
                 <Icon name="info" size={16} />
                 <span className="plugins-inline-banner__text">
-                  Comments are disabled because this entry is not published in the official marketplace index.
+                  {t("marketplace.comments.notPublished")}
                 </span>
               </div>
             ) : threadLocked ? (
               <div className="plugins-inline-banner is-warning" role="alert">
                 <Icon name="lock" size={16} />
                 <span className="plugins-inline-banner__text">
-                  This conversation has been locked by a maintainer
-                  {threadLockReason ? `: ${threadLockReason}` : "."}
+                  {t("marketplace.comments.threadLocked", {
+                    reasonPart: threadLockReason ? `: ${threadLockReason}` : ".",
+                  })}
                 </span>
               </div>
             ) : !isSignedIn ? (
               <div className="plugins-inline-banner" role="note">
                 <Icon name="account_circle" size={16} />
                 <span className="plugins-inline-banner__text">
-                  Sign in with your MizProject Account to post, edit, delete, or report comments.
+                  {t("marketplace.comments.signInPrompt")}
                 </span>
               </div>
             ) : (
               <form className="marketplace-comment-form" onSubmit={(e) => void handleSubmit(e)}>
                 {accountStatus?.user && (
                   <p className="marketplace-detail__muted" role="status">
-                    Signed in as <strong>{lockedAuthor}</strong> (<code>{accountStatus.user.handle}</code>, MizProject Account)
+                    {t("marketplace.comments.signedInAs")} <strong>{lockedAuthor}</strong> (
+                    <code>{accountStatus.user.handle}</code>, {t("marketplace.comments.accountSuffix")})
                   </p>
                 )}
 
                 <div className="marketplace-comment-field">
-                  <label htmlFor={bodyInputId}>Comment</label>
+                  <label htmlFor={bodyInputId}>{t("marketplace.comments.label")}</label>
                   <textarea
                     id={bodyInputId}
                     className="marketplace-comment-textarea"
                     rows={4}
                     maxLength={COMMENT_MAX_LENGTH}
                     required
-                    placeholder="Share notes, feedback, or compatibility reports (max 300 chars)..."
+                    placeholder={t("marketplace.comments.placeholder")}
                     value={body}
                     onChange={(e) => setBody(e.target.value)}
                   />
@@ -910,7 +957,7 @@ export function MarketplaceItemDetailView({
                 <div className="marketplace-comment-form__footer">
                   <div className="marketplace-comment-form__meta">
                     <span className="marketplace-detail__muted">
-                      Max {COMMENT_MAX_LENGTH} characters. HTML and unsafe links are stripped on both ends.
+                      {t("marketplace.comments.hint", { max: COMMENT_MAX_LENGTH })}
                     </span>
                     <AltchaStatusBadge status={altchaStatus} errorMessage={altchaError} />
                   </div>
@@ -918,7 +965,10 @@ export function MarketplaceItemDetailView({
                     <span
                       className={`marketplace-comment-counter${body.length >= COMMENT_MAX_LENGTH ? " is-limit" : ""}`}
                     >
-                      {body.length} / {COMMENT_MAX_LENGTH} chars
+                      {t("marketplace.comments.counter", {
+                        count: body.length,
+                        max: COMMENT_MAX_LENGTH,
+                      })}
                     </span>
                     <Button
                       variant="primary"
@@ -927,7 +977,9 @@ export function MarketplaceItemDetailView({
                       type="submit"
                       disabled={submitting || isOverLimit}
                     >
-                      {submitting ? "Posting..." : "Post Comment"}
+                      {submitting
+                        ? t("marketplace.comments.posting")
+                        : t("marketplace.comments.postBtn")}
                     </Button>
                   </div>
                 </div>
@@ -944,28 +996,34 @@ export function MarketplaceItemDetailView({
             <div className="marketplace-comment-list">
               {loadingComments ? (
                 <div className="marketplace-comment-loading" role="status">
-                  <M3LoadingIndicator size="compact" contained={false} label="Loading comments..." />
+                  <M3LoadingIndicator
+                    size="compact"
+                    contained={false}
+                    label={t("marketplace.comments.loading")}
+                  />
                 </div>
               ) : commentsError ? (
                 <ErrorStateCard
-                  title="Could not load comments"
+                  title={t("marketplace.comments.loadErrorTitle")}
                   cause={`${commentsError} (${effectivePortalUrl})`}
-                  retryLabel="Retry"
+                  retryLabel={t("marketplace.retry")}
                   onRetry={() => void loadComments()}
                 />
               ) : comments.length === 0 ? (
                 <EmptyStateCard
                   icon="forum"
-                  title="No comments yet"
+                  title={t("marketplace.comments.emptyTitle")}
                   description={
                     isRevoked
-                      ? "This revoked entry has no recorded comments."
-                      : "Start the conversation with a short note or compatibility report above."
+                      ? t("marketplace.comments.emptyRevoked")
+                      : t("marketplace.comments.emptyDesc")
                   }
                 />
               ) : (
                 comments.map((comment) => {
-                  const safeAuthor = sanitizeSingleLineText(comment.author, COMMENT_AUTHOR_MAX_LENGTH) || "Reader";
+                  const safeAuthor =
+                    sanitizeSingleLineText(comment.author, COMMENT_AUTHOR_MAX_LENGTH) ||
+                    t("marketplace.comments.readerFallback");
                   const isEditing = editingId === comment.id;
                   const isConfirmingDelete = confirmDeleteId === comment.id;
                   const isReporting = reportingComment?.id === comment.id;
@@ -982,11 +1040,16 @@ export function MarketplaceItemDetailView({
                           </span>
                           <span className="marketplace-comment-item__author">{safeAuthor}</span>
                           {comment.isEdited && (
-                            <span className="marketplace-comment-item__edited">(edited)</span>
+                            <span className="marketplace-comment-item__edited">
+                              {t("marketplace.comments.edited")}
+                            </span>
                           )}
                         </div>
                         <time className="marketplace-comment-item__time">
-                          {formatUtcTimestamp(comment.createdAt)}
+                          {formatUtcTimestamp(
+                            comment.createdAt,
+                            t("marketplace.detail.unknownTime"),
+                          )}
                         </time>
                       </header>
 
@@ -997,14 +1060,17 @@ export function MarketplaceItemDetailView({
                             rows={3}
                             maxLength={COMMENT_MAX_LENGTH}
                             value={editBody}
-                            aria-label="Edit comment"
+                            aria-label={t("marketplace.comments.editAria")}
                             onChange={(e) => setEditBody(e.target.value)}
                           />
                           <div className="marketplace-comment-edit__actions">
                             <span
                               className={`marketplace-comment-counter${editBody.length >= COMMENT_MAX_LENGTH ? " is-limit" : ""}`}
                             >
-                              {editBody.length} / {COMMENT_MAX_LENGTH} chars
+                              {t("marketplace.comments.counter", {
+                                count: editBody.length,
+                                max: COMMENT_MAX_LENGTH,
+                              })}
                             </span>
                             <Button
                               variant="text"
@@ -1015,7 +1081,7 @@ export function MarketplaceItemDetailView({
                                 setEditBody("");
                               }}
                             >
-                              Cancel
+                              {t("marketplace.comments.cancel")}
                             </Button>
                             <Button
                               variant="primary"
@@ -1024,7 +1090,9 @@ export function MarketplaceItemDetailView({
                               disabled={savingEdit || editBody.trim().length < 3}
                               onClick={() => void handleSaveEdit(comment.id)}
                             >
-                              {savingEdit ? "Saving..." : "Save"}
+                              {savingEdit
+                                ? t("marketplace.comments.saving")
+                                : t("marketplace.comments.save")}
                             </Button>
                           </div>
                         </div>
@@ -1046,7 +1114,7 @@ export function MarketplaceItemDetailView({
                                 setReportingComment(null);
                               }}
                             >
-                              Edit
+                              {t("marketplace.comments.edit")}
                             </Button>
                           )}
                           {canDelete && (
@@ -1059,7 +1127,9 @@ export function MarketplaceItemDetailView({
                                   disabled={deletingId === comment.id}
                                   onClick={() => void handleDeleteComment(comment.id)}
                                 >
-                                  {deletingId === comment.id ? "Deleting..." : "Confirm Delete"}
+                                  {deletingId === comment.id
+                                    ? t("marketplace.comments.deleting")
+                                    : t("marketplace.comments.confirmDelete")}
                                 </Button>
                                 <Button
                                   variant="text"
@@ -1067,7 +1137,7 @@ export function MarketplaceItemDetailView({
                                   disabled={deletingId === comment.id}
                                   onClick={() => setConfirmDeleteId(null)}
                                 >
-                                  Cancel
+                                  {t("marketplace.comments.cancel")}
                                 </Button>
                               </>
                             ) : (
@@ -1080,7 +1150,7 @@ export function MarketplaceItemDetailView({
                                   setReportingComment(null);
                                 }}
                               >
-                                Delete
+                                {t("marketplace.comments.delete")}
                               </Button>
                             )
                           )}
@@ -1102,7 +1172,9 @@ export function MarketplaceItemDetailView({
                                 }
                               }}
                             >
-                              {isReporting ? "Close Report" : "Report"}
+                              {isReporting
+                                ? t("marketplace.comments.closeReport")
+                                : t("marketplace.comments.report")}
                             </Button>
                           )}
                         </div>
@@ -1114,14 +1186,16 @@ export function MarketplaceItemDetailView({
                           onSubmit={(e) => void handleSubmitReport(e)}
                         >
                           <div className="marketplace-comment-field">
-                            <label htmlFor={`report-reason-${comment.id}`}>Reason</label>
+                            <label htmlFor={`report-reason-${comment.id}`}>
+                              {t("marketplace.comments.reasonLabel")}
+                            </label>
                             <select
                               id={`report-reason-${comment.id}`}
                               className="marketplace-comment-input"
                               value={reportReason}
                               onChange={(e) => setReportReason(e.target.value as ReportReasonValue)}
                             >
-                              {REPORT_REASON_OPTIONS.map((opt) => (
+                              {reportReasonOptions.map((opt) => (
                                 <option key={opt.value} value={opt.value}>
                                   {opt.label}
                                 </option>
@@ -1129,7 +1203,9 @@ export function MarketplaceItemDetailView({
                             </select>
                           </div>
                           <div className="marketplace-comment-field">
-                            <label htmlFor={`report-details-${comment.id}`}>Details (10 to 1,000 chars)</label>
+                            <label htmlFor={`report-details-${comment.id}`}>
+                              {t("marketplace.comments.detailsLabel")}
+                            </label>
                             <textarea
                               id={`report-details-${comment.id}`}
                               className="marketplace-comment-textarea"
@@ -1137,7 +1213,7 @@ export function MarketplaceItemDetailView({
                               minLength={10}
                               maxLength={1000}
                               required
-                              placeholder="Describe why this comment violates guidelines..."
+                              placeholder={t("marketplace.comments.detailsPlaceholder")}
                               value={reportDetails}
                               onChange={(e) => setReportDetails(e.target.value)}
                             />
@@ -1158,7 +1234,7 @@ export function MarketplaceItemDetailView({
                                 setReportError(null);
                               }}
                             >
-                              Cancel
+                              {t("marketplace.comments.cancel")}
                             </Button>
                             <Button
                               variant="primary"
@@ -1167,7 +1243,9 @@ export function MarketplaceItemDetailView({
                               type="submit"
                               disabled={submittingReport}
                             >
-                              {submittingReport ? "Sending..." : "Submit Report"}
+                              {submittingReport
+                                ? t("marketplace.comments.sending")
+                                : t("marketplace.comments.submitReport")}
                             </Button>
                           </div>
                         </form>

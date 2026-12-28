@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { ModalDialog } from "../ui/ModalDialog";
@@ -21,49 +22,45 @@ export interface UnsavedChangesModalProps {
   onCancel: () => void;
 }
 
-function actionVerb(kind: UnsavedActionKind | null): {
-  title: string;
-  discardLabel: string;
-  saveLabel: string;
-} {
+function actionVerb(kind: UnsavedActionKind | null) {
   switch (kind) {
     case "close-window":
       return {
-        title: "Close Ensemble?",
-        discardLabel: "Discard & Close",
-        saveLabel: "Save & Close",
-      };
+        title: "unsaved.closeTitle",
+        discardLabel: "unsaved.closeDiscard",
+        saveLabel: "unsaved.closeSave",
+      } as const;
     case "return-welcome":
       return {
-        title: "Return to Welcome Screen?",
-        discardLabel: "Discard & Leave",
-        saveLabel: "Save & Leave",
-      };
+        title: "unsaved.welcomeTitle",
+        discardLabel: "unsaved.welcomeDiscard",
+        saveLabel: "unsaved.welcomeSave",
+      } as const;
     case "new-project":
       return {
-        title: "Create New Project?",
-        discardLabel: "Discard & Create New",
-        saveLabel: "Save & Create New",
-      };
+        title: "unsaved.newTitle",
+        discardLabel: "unsaved.newDiscard",
+        saveLabel: "unsaved.newSave",
+      } as const;
     case "open-project":
     case "open-recent":
       return {
-        title: "Open Another Project?",
-        discardLabel: "Discard & Open",
-        saveLabel: "Save & Open",
-      };
+        title: "unsaved.openTitle",
+        discardLabel: "unsaved.openDiscard",
+        saveLabel: "unsaved.openSave",
+      } as const;
     case "import-ao3":
       return {
-        title: "Save or Discard Current Work?",
-        discardLabel: "Discard & Import",
-        saveLabel: "Save & Import",
-      };
+        title: "unsaved.importTitle",
+        discardLabel: "unsaved.importDiscard",
+        saveLabel: "unsaved.importSave",
+      } as const;
     default:
       return {
-        title: "Unsaved Changes",
-        discardLabel: "Discard Changes",
-        saveLabel: "Save Changes",
-      };
+        title: "unsaved.defaultTitle",
+        discardLabel: "unsaved.defaultDiscard",
+        saveLabel: "unsaved.defaultSave",
+      } as const;
   }
 }
 
@@ -77,8 +74,9 @@ export function UnsavedChangesModal({
   onDiscardAndContinue,
   onCancel,
 }: UnsavedChangesModalProps) {
+  const { t } = useI18n();
   const copy = actionVerb(actionKind);
-  const safeTitle = projectTitle.trim() || "Untitled Work";
+  const safeTitle = projectTitle.trim() || t("unsaved.untitled");
 
   return (
     <ModalDialog
@@ -88,8 +86,8 @@ export function UnsavedChangesModal({
       }}
       size="sm"
       icon="warning"
-      title={copy.title}
-      subtitle={`"${safeTitle}" has unsaved changes`}
+      title={t(copy.title)}
+      subtitle={t("unsaved.subtitle", { title: safeTitle })}
       closeOnBackdrop={false}
       className="unsaved-modal"
       footer={
@@ -100,7 +98,7 @@ export function UnsavedChangesModal({
             disabled={saving}
             onClick={onCancel}
           >
-            Cancel
+            {t("common.cancel")}
           </Button>
           <div className="unsaved-modal__actions">
             <Button
@@ -109,7 +107,7 @@ export function UnsavedChangesModal({
               disabled={saving}
               onClick={onDiscardAndContinue}
             >
-              {copy.discardLabel}
+              {t(copy.discardLabel)}
             </Button>
             <Button
               variant="primary"
@@ -117,7 +115,7 @@ export function UnsavedChangesModal({
               disabled={saving}
               onClick={onSaveAndContinue}
             >
-              {saving ? "Saving..." : copy.saveLabel}
+              {saving ? t("unsaved.saving") : t(copy.saveLabel)}
             </Button>
           </div>
         </div>
@@ -129,13 +127,13 @@ export function UnsavedChangesModal({
           <div className="modal-alert__body">
             <p className="modal-alert__title">
               {isNeverSaved
-                ? "This project has never been saved to disk"
-                : "You have unsaved edits since your last save"}
+                ? t("unsaved.neverSavedTitle")
+                : t("unsaved.editedTitle")}
             </p>
             <p className="modal-alert__desc">
               {isNeverSaved
-                ? "Continuing without saving will permanently discard your draft, chapters, and Work Skin CSS."
-                : "Edits made since your last .ao3proj save will be lost if you do not save first."}
+                ? t("unsaved.neverSavedDesc")
+                : t("unsaved.editedDesc")}
             </p>
           </div>
         </div>

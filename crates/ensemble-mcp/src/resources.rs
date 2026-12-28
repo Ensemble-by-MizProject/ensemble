@@ -47,9 +47,14 @@ pub fn list_project_resources() -> Vec<Resource> {
         if !skill.enabled || !skill.security_passed {
             continue;
         }
+        let desc = match (skill.category.as_deref(), skill.subcategory.as_deref()) {
+            (Some(cat), Some(sub)) => format!("[{}/{}] {}", cat, sub, skill.description),
+            (Some(cat), None) => format!("[{}] {}", cat, skill.description),
+            _ => skill.description,
+        };
         resources.push(
             Resource::new(skill.uri, skill.title)
-                .with_description(skill.description)
+                .with_description(desc)
                 .with_mime_type("text/markdown"),
         );
     }

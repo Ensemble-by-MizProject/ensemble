@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { useI18n } from "../../i18n";
 import { api, copyToClipboard } from "../../lib/tauri";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -15,32 +16,43 @@ function validateImageFields(
   url: string,
   widthRaw: string,
   heightRaw: string,
-): { error: string; width?: number; height?: number } {
+): {
+  errorKey:
+    | ""
+    | "image.errUrlEmpty"
+    | "image.errUrlInvalid"
+    | "image.errUrlHttp"
+    | "image.errUrlHost"
+    | "image.errWidth"
+    | "image.errHeight";
+  width?: number;
+  height?: number;
+} {
   const trimmed = url.trim();
   if (!trimmed) {
-    return { error: "Enter an https:// image URL." };
+    return { errorKey: "image.errUrlEmpty" };
   }
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { error: "Use a valid https:// URL supported by AO3 embeds." };
+    return { errorKey: "image.errUrlInvalid" };
   }
 
   if (parsed.protocol !== "https:") {
-    return { error: "Use an https:// URL supported by AO3 embeds (http:// is blocked)." };
+    return { errorKey: "image.errUrlHttp" };
   }
 
   if (!parsed.hostname) {
-    return { error: "Image URL must include a valid hostname." };
+    return { errorKey: "image.errUrlHost" };
   }
 
   let width: number | undefined;
   if (widthRaw.trim()) {
     const w = Number(widthRaw.trim());
     if (!Number.isInteger(w) || w <= 0) {
-      return { error: "Width must be a whole number greater than 0." };
+      return { errorKey: "image.errWidth" };
     }
     width = w;
   }
@@ -49,12 +61,12 @@ function validateImageFields(
   if (heightRaw.trim()) {
     const h = Number(heightRaw.trim());
     if (!Number.isInteger(h) || h <= 0) {
-      return { error: "Height must be a whole number greater than 0." };
+      return { errorKey: "image.errHeight" };
     }
     height = h;
   }
 
-  return { error: "", width, height };
+  return { errorKey: "", width, height };
 }
 
 export function ImageEmbedModal({
@@ -63,6 +75,7 @@ export function ImageEmbedModal({
   onInsertHtml,
   canInsert = true,
 }: ImageEmbedModalProps) {
+  const { t } = useI18n();
   const baseId = useId();
   const urlInputId = `${baseId}-url`;
   const altInputId = `${baseId}-alt`;
@@ -94,12 +107,13 @@ export function ImageEmbedModal({
   }, [open]);
 
   const validation = validateImageFields(url, widthRaw, heightRaw);
+  const validationError = validation.errorKey ? t(validation.errorKey) : "";
   const visibleError =
-    (touched || url.trim().length > 0 ? validation.error : "") || backendError;
+    (touched || url.trim().length > 0 ? validationError : "") || backendError;
 
   useEffect(() => {
     if (!open) return;
-    if (validation.error) {
+    if (validation.errorKey) {
       setGeneratedHtml("");
       setBackendError("");
       return;
@@ -119,7 +133,7 @@ export function ImageEmbedModal({
         if (!cancelled) {
           setGeneratedHtml("");
           setBackendError(
-            err instanceof Error ? err.message : String(err || "Could not generate image embed."),
+            err instanceof Error ? err.message : String(err || t("image.errGenerate")),
           );
         }
       });
@@ -127,40 +141,40 @@ export function ImageEmbedModal({
     return () => {
       cancelled = true;
     };
-  }, [open, url, alt, validation.error, validation.width, validation.height]);
+  }, [open, url, alt, validation.errorKey, validation.width, validation.height, t]);
 
   const handleCopyHtml = async () => {
-    if (!generatedHtml || validation.error) return;
+    if (!generatedHtml || validation.errorKey) return;
     try {
       await copyToClipboard(generatedHtml);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      setBackendError("Could not copy embed HTML to the clipboard.");
+      setBackendError(t("image.errCopy"));
     }
   };
 
   const handleInsert = () => {
     setTouched(true);
-    if (!generatedHtml || validation.error || !onInsertHtml || !canInsert) return;
+    if (!generatedHtml || validation.errorKey || !onInsertHtml || !canInsert) return;
     onInsertHtml(generatedHtml);
     onClose();
   };
 
-  const canUseOutput = Boolean(generatedHtml) && !validation.error && !backendError;
+  const canUseOutput = Boolean(generatedHtml) && !validation.errorKey && !backendError;
 
   return (
     <ModalDialog
       open={open}
       onClose={onClose}
-      title="Insert AO3 Image Embed"
-      subtitle="AO3 requires externally hosted https:// images. Attributes are sanitized before insertion."
+      title={t("image.modalTitle")}
+      subtitle={t("image.modalSubtitle")}
       icon="image"
       size="md"
       footer={
         <>
           <Button variant="text" onClick={onClose}>
-            Cancel
+            {t("common.cancel")}
           </Button>
           <Button
             variant="outlined"
@@ -168,7 +182,7 @@ export function ImageEmbedModal({
             disabled={!canUseOutput}
             onClick={() => void handleCopyHtml()}
           >
-            {copied ? "Copied HTML" : "Copy HTML"}
+            {copied ? t("image.copiedHtml") : t("image.copyHtml")}
           </Button>
           <Button
             variant="primary"
@@ -176,7 +190,7 @@ export function ImageEmbedModal({
             disabled={!canUseOutput || !onInsertHtml || !canInsert}
             onClick={handleInsert}
           >
-            Insert into Chapter
+            {t("image.insertBtn")}
           </Button>
         </>
       }
@@ -184,7 +198,7 @@ export function ImageEmbedModal({
       <div className="modal-form">
         <div className={`form-field${visibleError ? " has-error" : ""}`}>
           <label htmlFor={urlInputId} className="form-field__label">
-            Image URL (https://)
+            {t("image.urlLabel")}
           </label>
           <input
             id={urlInputId}
@@ -207,14 +221,14 @@ export function ImageEmbedModal({
             </div>
           ) : (
             <span id={`${urlInputId}-help`} className="form-field__helper">
-              AO3 embeds hotlink external HTTPS images; local file paths are not supported by AO3.
+              {t("image.urlHelper")}
             </span>
           )}
         </div>
 
         <div className="form-field">
           <label htmlFor={altInputId} className="form-field__label">
-            Alt Text
+            {t("image.altLabel")}
           </label>
           <input
             id={altInputId}
@@ -222,14 +236,14 @@ export function ImageEmbedModal({
             className="form-input"
             value={alt}
             onChange={(e) => setAlt(e.target.value)}
-            placeholder="Describe the image for readers using screen readers"
+            placeholder={t("image.altPlaceholder")}
           />
         </div>
 
         <div className="modal-grid-2">
           <div className="form-field">
             <label htmlFor={widthInputId} className="form-field__label">
-              Width (px, optional)
+              {t("image.widthLabel")}
             </label>
             <input
               id={widthInputId}
@@ -242,13 +256,13 @@ export function ImageEmbedModal({
                 setWidthRaw(e.target.value);
                 setTouched(true);
               }}
-              placeholder="Auto"
+              placeholder={t("image.autoPlaceholder")}
             />
           </div>
 
           <div className="form-field">
             <label htmlFor={heightInputId} className="form-field__label">
-              Height (px, optional)
+              {t("image.heightLabel")}
             </label>
             <input
               id={heightInputId}
@@ -261,14 +275,14 @@ export function ImageEmbedModal({
                 setHeightRaw(e.target.value);
                 setTouched(true);
               }}
-              placeholder="Auto"
+              placeholder={t("image.autoPlaceholder")}
             />
           </div>
         </div>
 
         <div className="embed-preview-block">
           <div className="embed-preview-block__header">
-            <span className="embed-preview-block__label">Generated AO3 HTML Tag</span>
+            <span className="embed-preview-block__label">{t("image.previewLabel")}</span>
           </div>
           <pre className="embed-code-preview">
             <code>
@@ -284,13 +298,13 @@ export function ImageEmbedModal({
                 <div className="embed-visual-preview__fallback">
                   <Icon name="broken_image" size={20} />
                   <span>
-                    Preview could not load remote image directly, but the HTML tag above is valid.
+                    {t("image.previewFallback")}
                   </span>
                 </div>
               ) : (
                 <img
                   src={url.trim()}
-                  alt={alt.trim() || "AO3 embed preview"}
+                  alt={alt.trim() || t("image.previewAlt")}
                   width={validation.width}
                   height={validation.height}
                   className="embed-visual-preview__img"

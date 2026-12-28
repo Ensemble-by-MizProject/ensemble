@@ -130,6 +130,95 @@ pub(crate) async fn authorize_write(
     res
 }
 
+pub(crate) async fn authorize_chapter_read(
+    service: &EnsembleMcpService,
+    chapter_index: usize,
+    is_active_chapter: bool,
+    target_label: String,
+    chapter_limit: u32,
+    raw_params: Value,
+    context: RequestContext<RoleServer>,
+) -> Result<(), CallToolResult> {
+    let caller = service.caller_session();
+    let progress_token = context.meta.get_progress_token();
+    let approval_timeout = if progress_token.is_some() {
+        APPROVAL_TIMEOUT
+    } else {
+        CLIENT_SAFE_APPROVAL_TIMEOUT
+    };
+
+    let prompt = ApprovalPromptSpec {
+        session_id: service.session_id.clone(),
+        agent_name: caller.name,
+        agent_model: service.resolve_caller_model(None),
+        transport: service.transport_label.clone(),
+        tool_name: "get_chapter".to_string(),
+        plain_action_summary: format!(
+            "Read {} beyond the {}-chapter read allowance",
+            target_label,
+            chapter_limit.max(1)
+        ),
+        target_label,
+        impact_summary:
+            "Grants read-only access to additional chapters. Chapter edits still require separate one-chapter-at-a-time approval."
+                .to_string(),
+        has_unsaved_edits: false,
+        risk_level: ApprovalRiskLevel::Normal,
+        diff_preview: String::new(),
+        raw_params_json: serde_json::to_string_pretty(&raw_params)
+            .unwrap_or_else(|_| "{}".to_string()),
+    };
+
+    let progress_stop = CancellationToken::new();
+    let progress_handle = progress_token.map(|token| {
+        let peer = context.peer.clone();
+        let stop = progress_stop.clone();
+        let cancel = context.ct.clone();
+        let interval_dur = approval_progress_interval();
+        let total_secs = approval_timeout.as_secs_f64();
+        tokio::spawn(async move {
+            let start = tokio::time::Instant::now();
+            let mut ticker = tokio::time::interval_at(start + interval_dur, interval_dur);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = stop.cancelled() => break,
+                    _ = cancel.cancelled() => break,
+                    _ = ticker.tick() => {
+                        let elapsed = start.elapsed().as_secs_f64().max(0.01);
+                        let param = ProgressNotificationParam::new(token.clone(), elapsed)
+                            .with_total(total_secs)
+                            .with_message("Waiting for chapter read permission in Ensemble...");
+                        if peer.notify_progress(param).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        })
+    });
+
+    let res = service
+        .handler
+        .security()
+        .authorize_chapter_read_with_timeout(
+            chapter_index,
+            is_active_chapter,
+            prompt,
+            context.ct,
+            approval_timeout,
+        )
+        .await
+        .map_err(err_text);
+
+    progress_stop.cancel();
+    if let Some(handle) = progress_handle {
+        handle.abort();
+    }
+
+    res
+}
+
 pub(crate) fn emit_tool_activity(
     service: &EnsembleMcpService,
     category: &str,

@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { useI18n } from "../../i18n";
 import { api } from "../../lib/tauri";
 import type { WranglingSuggestionDto, WranglingTagKind } from "../../types/ipc";
 import { Icon } from "./Icon";
@@ -57,10 +58,12 @@ export function TagAutocompleteInput({
   fandomContext = [],
   characterContext = [],
   autocompleteEnabled = true,
-  placeholder = "Type to search or add...",
+  placeholder,
   hint,
   disabled = false,
 }: TagAutocompleteInputProps) {
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholder ?? t("ui.tagPlaceholder");
   const generatedId = useId();
   const inputId = id ?? `${generatedId}-input`;
   const listboxId = `${inputId}-listbox`;
@@ -299,7 +302,7 @@ export function TagAutocompleteInput({
             ref={menuRef}
             id={listboxId}
             role="listbox"
-            aria-label={`${label} suggestions`}
+            aria-label={t("ui.suggestionsAria", { label })}
             className="tag-ac__menu"
             style={{
               left: coords.left,
@@ -310,7 +313,7 @@ export function TagAutocompleteInput({
             }}
           >
             {loading && suggestions.length === 0 && !alreadySelected ? (
-              <div className="tag-ac__empty">Searching wrangling index...</div>
+              <div className="tag-ac__empty">{t("ui.searchingWrangling")}</div>
             ) : (
               <>
                 {suggestions.map((item, idx) => {
@@ -340,7 +343,7 @@ export function TagAutocompleteInput({
                         </span>
                         {item.matchedAlias && (
                           <span className="tag-ac__option-alias">
-                            alias: {item.matchedAlias}
+                            {t("ui.tagAlias", { alias: item.matchedAlias })}
                           </span>
                         )}
                       </span>
@@ -349,7 +352,7 @@ export function TagAutocompleteInput({
                           <span
                             className={`tag-ac__synth-badge${item.completionPrefix ? " is-prefix" : ""}`}
                           >
-                            {item.completionPrefix ? "Pick 2nd character" : "From characters"}
+                            {item.completionPrefix ? t("ui.pickSecondChar") : t("ui.fromCharacters")}
                           </span>
                         )}
                         {item.fandoms.length > 0 && (
@@ -360,7 +363,7 @@ export function TagAutocompleteInput({
                           </span>
                         )}
                         {isExact && !item.completionPrefix && (
-                          <span className="tag-ac__add-badge">+ Add</span>
+                          <span className="tag-ac__add-badge">{t("ui.addPlus")}</span>
                         )}
                       </span>
                     </button>
@@ -369,7 +372,7 @@ export function TagAutocompleteInput({
                 {alreadySelected && (
                   <div className="tag-ac__already-added" role="status">
                     <Icon name="check_circle" size={16} />
-                    <span>Already added: {trimmedQuery}</span>
+                    <span>{t("ui.alreadyAdded", { tag: trimmedQuery })}</span>
                   </div>
                 )}
                 {showAddCustomOption && (
@@ -385,7 +388,7 @@ export function TagAutocompleteInput({
                     }}
                   >
                     <Icon name="add" size={16} />
-                    <span>Add &ldquo;{trimmedQuery}&rdquo;</span>
+                    <span>{t("ui.addQuoted", { tag: trimmedQuery })}</span>
                   </button>
                 )}
               </>
@@ -411,7 +414,7 @@ export function TagAutocompleteInput({
             <button
               type="button"
               className="tag-ac__chip-remove"
-              aria-label={`Remove ${tag}`}
+              aria-label={t("ui.removeItem", { tag })}
               disabled={disabled}
               onClick={(e) => {
                 e.stopPropagation();
@@ -433,7 +436,7 @@ export function TagAutocompleteInput({
           aria-describedby={hintId}
           className="tag-ac__input"
           value={query}
-          placeholder={values.length === 0 ? placeholder : "Add another..."}
+          placeholder={values.length === 0 ? resolvedPlaceholder : t("ui.tagAddAnother")}
           disabled={disabled}
           onFocus={() => {
             if (autocompleteEnabled) setOpen(true);
@@ -458,14 +461,14 @@ export function TagAutocompleteInput({
           <button
             type="button"
             className="tag-ac__inline-add"
-            aria-label={`Add ${trimmedQuery}`}
+            aria-label={t("ui.addItem", { tag: trimmedQuery })}
             onMouseDown={(e) => {
               e.preventDefault();
               addTag(trimmedQuery);
             }}
           >
             <Icon name="add" size={14} />
-            <span>Add</span>
+            <span>{t("ui.add")}</span>
           </button>
         )}
       </div>

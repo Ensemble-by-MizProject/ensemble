@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 pub const MAX_PROJECT_FILE_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_PLUGIN_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_SKILL_FILE_BYTES: u64 = 512 * 1024;
+pub const MAX_SKILL_ARCHIVE_BYTES: u64 = ensemble_mcp::MAX_SKILL_ARCHIVE_BYTES;
 
 #[derive(Debug, Default)]
 pub struct ApprovedPathStore {
@@ -326,11 +327,12 @@ pub fn validate_skill_file_path(
     }
 
     let candidate = Path::new(trimmed);
-    if !has_extension(candidate, &["md"]) {
+    let Some(format) = ensemble_mcp::skill_package_format(candidate) else {
         return Err(AppError::Validation(
-            "Only Markdown (.md) skill files are supported.".to_string(),
+            "Only Markdown (.md) or skill bundle archives (.tar.gz, .tgz, .zip) are supported."
+                .to_string(),
         ));
-    }
+    };
 
     let symlink_meta = fs::symlink_metadata(candidate)
         .map_err(|_| AppError::Validation("Skill file not found.".to_string()))?;
@@ -342,7 +344,7 @@ pub fn validate_skill_file_path(
 
     let canon = fs::canonicalize(candidate)
         .map_err(|e| AppError::Validation(format!("Invalid skill path: {}", e)))?;
-    if is_sensitive_path(&canon) || !has_extension(&canon, &["md"]) {
+    if is_sensitive_path(&canon) || !ensemble_mcp::is_supported_skill_package_path(&canon) {
         return Err(AppError::Validation(
             "Skill path points to a restricted or invalid file.".to_string(),
         ));
@@ -355,10 +357,15 @@ pub fn validate_skill_file_path(
             "Skill path is not a regular file.".to_string(),
         ));
     }
-    if meta.len() > MAX_SKILL_FILE_BYTES {
+    let max_bytes = if format == "md" {
+        MAX_SKILL_FILE_BYTES
+    } else {
+        MAX_SKILL_ARCHIVE_BYTES
+    };
+    if meta.len() > max_bytes {
         return Err(AppError::Validation(format!(
-            "Skill file exceeds maximum allowed size ({} bytes).",
-            MAX_SKILL_FILE_BYTES
+            "Skill package exceeds maximum allowed size ({} bytes).",
+            max_bytes
         )));
     }
 

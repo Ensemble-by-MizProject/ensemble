@@ -536,7 +536,7 @@ impl ServerHandler for EnsembleMcpService {
             ensemble_core::APP_VERSION,
         ))
         .with_instructions(
-            "Ensemble AO3 writing studio MCP server. Read-only inspection works directly; edits are checked by the author's configured access mode in Ensemble.",
+            "Ensemble AO3 writing studio MCP server. Reading chapters beyond the author's configured chapter allowance prompts for read-only permission unless full chapter read access is enabled. Chapter writes are strictly one chapter at a time (never issue parallel or bulk chapter write calls in a single action block) and follow the author's configured access mode.",
         )
     }
 

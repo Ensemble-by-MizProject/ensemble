@@ -1,6 +1,8 @@
 ---
 name: ensemble-studio
 version: 1.0.0
+category: craft
+subcategory: prose-and-dialogue
 description: Core Ensemble AO3 writing studio co-authoring workflow. Use when working with .ao3proj stories over Ensemble MCP (local MCP bridge or opt-in Streamable HTTP), reading `ensemble://project/*` or `ensemble://guide/*` resources, drafting chapters, preserving author voice, editing `#workskin` CSS, batching writes cleanly for approval, or keeping Lore continuity synchronized.
 ---
 
