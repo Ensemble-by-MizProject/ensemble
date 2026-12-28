@@ -3,58 +3,65 @@
 # Ensemble
 
 <p align="left">
-  <strong>Local-First AO3 Writing Studio, Work Skin Composer & Narrative Workspace</strong>
+  <strong>Next-Gen Desktop AO3 Writing Studio, Work Skin Composer & Narrative Workspace</strong>
 </p>
 
 <p align="left">
-  Ensemble is a desktop creative writing studio built for Archive of Our Own (AO3) authors using <strong>Tauri v2</strong>, <strong>React 19</strong>, <strong>TypeScript</strong>, and a 7-crate <strong>Rust</strong> backend workspace. It combines a TipTap/ProseMirror rich text editor, CodeMirror 6 Raw HTML and Work Skin CSS editors, live <code>#workskin</code> preview, AO3 HTML sanitization and inline diagnostics, visual lore mapping (<code>.grph</code>), revision snapshots, sandboxed <code>.er</code> plugins, and an embedded Model Context Protocol (MCP) server inside portable <code>.ao3proj</code> archives (PKZIP by default, with opt-in Beta native Zstandard compression and an experimental <code>.eff</code> preview format).
+  Ensemble is a desktop creative writing studio built for Archive of Our Own (AO3) authors using <strong>Tauri v2</strong>, <strong>React 19</strong>, <strong>TypeScript</strong>, and a 10-crate <strong>Rust</strong> backend workspace. It combines a TipTap/ProseMirror rich text editor, CodeMirror 6 Raw HTML and Work Skin CSS editors, an isolated Shadow DOM live <code>#workskin</code> preview, AO3 HTML sanitization and inline diagnostics, visual lore mapping (<code>.grph</code>), revision snapshots, sandboxed <code>.er</code> plugins, an embedded Model Context Protocol (MCP) server, native cloud agent integrations (Google Antigravity <code>agy</code> and OpenAI Codex), and optional local <code>llama.cpp</code> tooling inside portable <code>.ao3proj</code> archives (PKZIP by default, with opt-in Beta native Zstandard compression and an experimental <code>.eff</code> preview format).
 </p>
 
 <br clear="left"/>
 
 > [!NOTE]
-> Ensemble v1.3.0 has transitioned from its legacy GTK4/Libadwaita and Qt 6 shells to **Tauri v2 + React 19 + TypeScript**, retaining the six UI-agnostic Rust core crates while delivering an Editorial Material 3 desktop interface across Linux and Windows.
+> Ensemble v1.3.0 has transitioned from its legacy GTK4/Libadwaita and Qt 6 shells to **Tauri v2 + React 19 + TypeScript**, keeping UI-agnostic Rust domain crates while delivering an Editorial Material 3 desktop interface across Linux and Windows.
 
 ---
 
 ## Key Features
 
-- **Editorial Material 3 Desktop Shell:** Custom 40px frameless Tauri titlebar with edge resize handles, `AO3 Reversi` dark mode, `Paper Light`, `OLED Darker`, `Follow System`, and optional `Material You` wallpaper accent extraction, paired with bundled offline fonts (`Plus Jakarta Sans`, `Literata`, `IBM Plex Mono`, and `Material Symbols Rounded`).
+- **Editorial Material 3 Desktop Shell & Customizer:** Custom 40px frameless Tauri titlebar with edge resize handles, `AO3 Reversi` dark mode, `Paper Light`, `OLED Darker`, `Follow System`, and optional `Material You` wallpaper accent extraction, paired with bundled offline fonts (`Plus Jakarta Sans`, `Literata`, `IBM Plex Mono`, and `Material Symbols Rounded`). Customize accent hex, surface tint, texture, corner style, density, and button feel with live preview. All dropdowns use a unified portaled Material 3 Expressive `SelectField` component with size/width variants (`sm`/`md`, `compact`/`md`/`auto`) and zero raw `<select>` controls. Localized in **English** and **Filipino / Taglish (`fil-PH`)** with a starter `_template` for additional languages.
 - **Three-Mode Synchronized Editor (Zero State Loss):** Switch freely between **Rich Text** (TipTap/ProseMirror configured with an AO3-safe HTML schema and `span`/`div` Work Skin class support), **Raw HTML** (CodeMirror 6), and **Work Skin CSS** (CodeMirror 6) while preserving scroll position, cursor selection, and undo history.
-- **Material 3 Context Menu (No Native `Inspect Element`):** Custom right-click menu across Rich Text, Raw HTML, Work Skin CSS, and text inputs with a quick formatting strip, `Work Skin Style` apply/remove submenu, `Plugins` submenu for launching or managing `.er` scripts, clipboard actions, and three switchable menu styles (`Material 3 Expressive`, `Material 3 Compact`, and `Material 3 Tonal`) persisted in Settings.
+- **Material 3 Context Menu (No Native `Inspect Element`):** Custom right-click menu across Rich Text, Raw HTML, Work Skin CSS, **Live Preview**, and text inputs with a quick formatting strip, `Work Skin Style` apply/remove submenu, `Plugins` submenu for launching or managing `.er` scripts, clipboard actions, and three switchable menu styles (`Material 3 Expressive`, `Material 3 Compact`, and `Material 3 Tonal`) persisted in Settings.
 - **Chapter Management & Undo Recovery:** Collapsible sidebar rail and accordion chapter list with zero-dead-space rows, hover/focus fade-overlay actions (`Rename`, `Move Up`, `Move Down`, `Duplicate`, `Delete`), `Alt+Up`/`Alt+Down` keyboard reordering, memory offloading for large multi-chapter works, and non-blocking Undo toasts on chapter deletion.
-- **Live AO3 `#workskin` Preview & Diagnostics:** Side-by-side resizable preview with `Default` and `Reversi` toggles, synchronized editor/preview scroll alignment toggle, `Ctrl+F` search in Live Preview, real-time `ensemble-html` AO3 HTML/CSS linting, inline squiggles, a popup Diagnostics viewer with `Jump to line`, compact window-aware format hover tooltips, and one-click sanitized `Copy AO3 HTML`. Remote images and external Work Skin `url(...)` references are blocked by default in Live Preview to prevent outbound requests, with an explicit per-session opt-in toggle.
+- **Isolated Shadow DOM Live AO3 `#workskin` Preview & Diagnostics:** Side-by-side resizable preview rendered inside an isolated open **Shadow DOM** (`:host { all: initial; }`) instead of a script-disabled `<iframe>`, so custom Material 3 right-click menus work identically across native Tauri (WebKitGTK, WebView2, WKWebView) and browsers. Includes `Default` and `Reversi` toggles, synchronized editor/preview scroll alignment, `Ctrl+F` search with highlights, real-time `ensemble-html` AO3 HTML/CSS linting, inline squiggles, a popup Diagnostics viewer with `Jump to line`, and one-click sanitized `Copy AO3 HTML`. `DOMParser` HTML whitelisting and escape-decoded CSS sanitization block scripts, remote images, and external `url(...)` references by default, with an explicit per-session opt-in toggle.
 - **Three-Mode AO3 Import & Auto-Formatting:** Import works, drafts, and Work Skins using three modes:
   - **File & Browser:** Load downloaded AO3 `.html` exports and optional `.css` or Work Skin HTML offline with zero network requests.
-  - **Isolated In-App AO3 Browser:** Restricted to `https://*.archiveofourown.org`, auto-captures `Download -> HTML` exports, and extracts Work Skin CSS.
+  - **Isolated In-App AO3 Browser:** Restricted to `https://*.archiveofourown.org`, auto-captures `Download -> HTML` exports, warns when viewing a single chapter instead of Entire Work, and extracts Work Skin CSS.
   - **Legacy Cookie (Deprecating soon in Q1 2027):** Marked for removal in Q1 2027 due to AO3's post-incident traffic restrictions and throttling.
   All imported chapters are automatically multi-line formatted (while retaining the manual **Format HTML** button for older saves), with unsaved-work overwrite protection before replacing an open project.
+- **AO3 Direct Upload (`ensemble-to-ao3`, Beta Flag):** Behind **Settings > Flags > Allow Upload of Fanworks to Archive of Our Own Directly (Beta)**. Uses an isolated encrypted cookie vault unlocked on background `spawn_blocking` workers (keeping the UI responsive), verifies exact author, work ID, and chapter-structure parity to prevent overwriting the wrong work, separates Cloudflare challenges from genuine failures, and supports `draft`, `ask`, and `publish` modes.
+- **Public Wrangling Cache & AO3-Style Autocomplete:** Syncs release-tagged JSON metadata shards for fandoms, characters, relationships, and freeforms with local caching and relationship-pair suggestions, alongside an opt-in guided step-by-step **New Project Wizard** under Flags.
 - **Visual Lore & Narrative Studio (`.grph`):** Manage story entities, chronological timeline events, canon conflicts, and an interactive SVG Lore Graph backed by Ensemble's `.grph` DSL (`\x89GRPH\x01\r\n`).
-- **Built-in Revision Snapshots (`history.cmt`):** Record named checkpoints and inspect line-by-line unified diffs directly inside your `.ao3proj` archive without needing Git installed.
+- **Built-in Revision Snapshots (`history.cmt`):** Record named checkpoints (including automatic snapshots before MCP/plugin edits) and inspect line-by-line unified diffs directly inside your `.ao3proj` archive without needing Git installed.
 - **Embedded MCP Server & Offline Writing Skills:**
   - **Local OS IPC by default:** Zero open TCP ports; uses a `0600` Unix domain socket (verified via `SO_PEERCRED` / `getpeereid` same-UID checks) or a Windows named pipe with an owner-only DACL, accessed through the auto-reconnecting `ensemble --mcp-bridge` stdio bridge.
   - **Opt-in Streamable HTTP:** Disabled by default; enables `http://127.0.0.1:26303/mcp` with a rotatable 256-bit Bearer token and strict `Origin` header validation to block cross-site/DNS-rebinding requests.
-  - **Granular security modes:** `Read-only`, `Ask before write` (default, with a live approval bar and `Review` modal offering Deny, Allow once, Allow for 10 min, or Always allow this session), and `Always allow`.
-  - **36 MCP tools & 12 bundled offline writing skills:** Exposes project and guide resources alongside 12 bundled offline Markdown writing skills (`resources/agent-kit/skills/`) and security-validated community `SKILL.md` imports (`ensemble://skills/community/<author>/<skill-name>`).
-- **Sandboxed Scripting Plugins (`.er`):** Pure-Rust (`#![forbid(unsafe_code)]`) AST interpreter enforcing resource limits, declarative UI windows, HTTPS-only mediated networking, and anti-redirect/homograph quarantine. Supports multi-window floating plugin sessions (custom frameless chrome, titlebar-only compact minimize, close-protection pin, sidebar `Active Plugins` sessions, toolbar pinning, and right-click `Plugins` submenu), a pre-install static security review modal with SHA-256 provenance badges (`Bundled & Verified`, `Trusted Local Hash`, `Unverified Script`) and publisher hash verification, bundled **Samples**, and the online **Marketplace**.
+  - **Granular security modes & chapter guards:** `Read-only`, `Ask before write` (default, with a live approval bar and `Review` modal offering Deny, Allow once, Allow for 10 min, or Always allow this session), and `Always allow`. Reading beyond the configured chapter allowance (`mcpChapterReadLimit`, default `3` chapters per session) prompts for a **read-only** session grant unless **Allow full chapter read access** is enabled; read grants never unlock writes, and an RAII `ChapterWriteGuard` enforces strictly **one chapter change at a time** (blocking parallel or bulk chapter writes).
+  - **39 MCP tools & 14 bundled offline writing skills:** Exposes project, chapter, lore, agentic, media, skills, and peer-chat tools (`list_agent_chats`, `read_agent_chat`, `set_agent_chat_title`) alongside 14 bundled offline Markdown writing skills (`resources/agent-kit/skills/`), local `.tar.gz`/`.zip`/`.md` skill package import with frontmatter validation, and security-validated community skills (`ensemble://skills/community/<author>/<skill-name>`).
+- **Cloud Agent Studio & Local AI Readiness:** Native integrations for **Google Antigravity (`agy`)** and **OpenAI Codex** inside the in-editor Agent drawer, featuring multi-conversation `chat-*` history (inline rename, one-time agent auto-title, fork, cross-chat references), safe Markdown rendering, collapsible **Agent thoughts** (toggleable in Settings), a **`CTX` Context Diagnostics** popup (4-segment usage bar, cache telemetry, tool breakdown, recorded token totals, and Peer Cloud Quota Board), `/plan`, `/follow-up`, `/compact`, `/yeah-side-question` slash commands, configurable auto-compaction near context limits, 3-stage verified **Orchestrate** (Agent A plans, Agent B executes, Agent A reviews), and **HAA2A** group chat rooms (`In Order` / `All at Once` and `@alias` mentions). Standalone local `llama.cpp` support includes a **Local AI Hardware Readiness** estimator scoring RAM, GPU/VRAM, and CPU capabilities.
+- **Sandboxed Scripting Plugins (`.er`):** Pure-Rust (`#![forbid(unsafe_code)]`) AST interpreter enforcing resource limits, declarative UI windows, HTTPS-only mediated networking, anti-redirect/homograph quarantine, and a sandboxed pseudo-FS file picker that never leaks host filesystem paths. Supports multi-window floating plugin sessions (custom frameless chrome, titlebar-only compact minimize, close-protection pin, sidebar `Active Plugins` sessions, toolbar pinning, and right-click `Plugins` submenu), a pre-install static security review modal with SHA-256 provenance badges (`Bundled & Verified`, `Trusted Local Hash`, `Unverified Script`), bundled **Samples**, and the online **Marketplace**.
+- **MizProject Account (`ensemble-account`):** PKCE OAuth desktop sign-in with short-lived tokens, refresh token rotation, connected device listing, sign out of all devices, and RFC 7009 server token revocation that always clears local credentials and warns honestly if revocation cannot be confirmed.
 - **Cross-Platform Task Manager & Single Instance:** Inspect live OS/RAM/chapter memory telemetry via `sysinfo` and open `.ao3proj` files cleanly from your file manager without spawning duplicate instances.
 
 ---
 
 ## Architecture
 
-Ensemble separates domain logic into six pure Rust crates, linked into a dedicated Tauri v2 shell crate and a React 19 + TypeScript web frontend:
+Ensemble separates domain logic into nine pure Rust crates, linked into a dedicated Tauri v2 shell crate and a React 19 + TypeScript web frontend:
 
 | Component | Responsibility |
 |---|---|
-| [`crates/ensemble-core`](crates/ensemble-core) | `.ao3proj` Zstandard/ZIP archive container, bounded archive validation, PBKDF2-HMAC-SHA256 v2 encryption, `fs_secure` private permissions, prompt-injection guard, `ProjectSerializer`, chapter offloading, Lore Graph (`.grph`), and diff engine |
+| [`crates/ensemble-core`](crates/ensemble-core) | `.ao3proj`/`.eff` Zstandard/ZIP archive container, bounded archive validation, PBKDF2-HMAC-SHA256 v2 encryption, `fs_secure` private permissions, prompt-injection guard, `agent_chats` multi-conversation store with compaction & telemetry, `local_ai_readiness` hardware scoring, `ProjectSerializer`, chapter offloading, Lore Graph (`.grph`), and diff engine |
 | [`crates/ensemble-html`](crates/ensemble-html) | AO3 tag whitelist, `Ao3HtmlSanitizer`, `HtmlLinter`, `CssLinter`, `HtmlFormatter`, and `SpellChecker` |
-| [`crates/ensemble-theme`](crates/ensemble-theme) | `ThemeManager`, `AppTheme` (`Light`, `Dark`, `Darker`, `Ao3Reversi`), `SkinFlavor`, and Material You wallpaper color extraction |
-| [`crates/ensemble-plugin-engine`](crates/ensemble-plugin-engine) | `#![forbid(unsafe_code)]` `.er` lexer, parser, AST evaluator, `ResourceGuard`, static security review, and HTTPS domain quarantine |
+| [`crates/ensemble-theme`](crates/ensemble-theme) | `ThemeManager`, `AppTheme` (`Light`, `Dark`, `Darker`, `Ao3Reversi`), `SkinFlavor`, appearance customizer tokens, Antigravity/Codex & MCP settings, and Material You wallpaper color extraction |
+| [`crates/ensemble-plugin-engine`](crates/ensemble-plugin-engine) | `#![forbid(unsafe_code)]` `.er` lexer, parser, AST evaluator, `ResourceGuard`, static security review, behavioral checks, sandboxed pseudo-FS helpers, and HTTPS domain quarantine |
 | [`crates/ensemble-net`](crates/ensemble-net) | AO3 HTML/Work Skin parser, offline download import helpers, legacy cookie client, and update checker |
-| [`crates/ensemble-mcp`](crates/ensemble-mcp) | Local OS IPC and opt-in Streamable HTTP (`127.0.0.1:26303`) MCP server, 36 tools, project/guide resources, 12 bundled offline skills, `skill-scanner` static validator, auto-reconnecting stdio bridge, and client config installer |
-| [`crates/ensemble-tauri`](crates/ensemble-tauri) | Tauri v2 desktop entrypoint, IPC commands, server-side `path_guard` path authorization, scoped ACL capabilities, CLI flags, single-instance lock, and `sysinfo` telemetry |
-| [`src/`](src) | React 19 + TypeScript + Vite Editorial Material 3 UI, TipTap rich text editor, CodeMirror 6 code editors, Live `#workskin` preview, and bundled offline fonts/icons |
+| [`crates/ensemble-account`](crates/ensemble-account) | MizProject Account PKCE OAuth client, RFC 7009 token revocation, refresh rotation, and private session persistence |
+| [`crates/ensemble-to-ao3`](crates/ensemble-to-ao3) | Beta AO3 Direct Upload client, encrypted cookie vault, URL validator, Cloudflare classifier, and strict author/work/chapter-structure verifier |
+| [`crates/ensemble-mcp`](crates/ensemble-mcp) | Local OS IPC and opt-in Streamable HTTP (`127.0.0.1:26303`) MCP server, 39 tools, chapter read allowance gating, `ChapterWriteGuard` single-chapter write lock, 14 bundled offline skills, `.tar.gz`/`.zip`/`.md` skill package validator, `skill-scanner`, auto-reconnecting stdio bridge, and client config installer |
+| [`crates/ensemble-third-party-agents-integration`](crates/ensemble-third-party-agents-integration) | `#![forbid(unsafe_code)]` native cloud agent integrations (Google Antigravity `agy` and OpenAI Codex), `CloudAgentRegistry`, Peer Cloud Quota Board, 3-stage verified Orchestrator, and HAA2A group chat runner |
+| [`crates/ensemble-tauri`](crates/ensemble-tauri) | Tauri v2 desktop entrypoint, IPC commands, server-side `path_guard` path authorization, scoped ACL capabilities, `ensemble plugin` / `skill` / `agent` CLI subcommands, single-instance lock, and `sysinfo` telemetry |
+| [`src/`](src) | React 19 + TypeScript + Vite Editorial Material 3 UI, unified `SelectField` dropdowns, TipTap rich text editor, CodeMirror 6 code editors, isolated Shadow DOM Live `#workskin` preview, Agent Chat drawer & Context Diagnostics modal, i18n (`en`, `fil-PH`, `_template`), and bundled offline fonts/icons |
 
 ---
 
@@ -81,9 +88,9 @@ Ensemble runs third-party `.er` scripts inside a pure-Rust sandbox (`#![forbid(u
 
 ---
 
-## Model Context Protocol (MCP) Integration
+## Model Context Protocol (MCP) & Cloud Agent Integration
 
-Ensemble embeds an `rmcp` MCP server over Local OS IPC by default (zero open TCP ports), with an auto-reconnecting stdio bridge (`ensemble --mcp-bridge`) and optional loopback Streamable HTTP (`http://127.0.0.1:26303/mcp`, Bearer-authenticated with `Origin` validation) configurable in Settings. See [ENSEMBLE_MCP_MANUAL.md](ENSEMBLE_MCP_MANUAL.md) for the full transport, security policy, and tool reference.
+Ensemble embeds an `rmcp` MCP server over Local OS IPC by default (zero open TCP ports), with an auto-reconnecting stdio bridge (`ensemble --mcp-bridge`) and optional loopback Streamable HTTP (`http://127.0.0.1:26303/mcp`, Bearer-authenticated with `Origin` validation) configurable in Settings. See [ENSEMBLE_MCP_MANUAL.md](ENSEMBLE_MCP_MANUAL.md) for the full transport, security policy, and tool reference, and [`crates/ensemble-third-party-agents-integration/README.md`](crates/ensemble-third-party-agents-integration/README.md) for **Google Antigravity (`agy`)** and **OpenAI Codex** setup.
 
 ```bash
 # Export MCP server configuration and manual into supported local agent directories
@@ -94,6 +101,18 @@ ensemble --mcp-status
 
 # Run as an auto-reconnecting stdio JSON-RPC bridge connected to the active Ensemble window
 ensemble --mcp-bridge
+
+# Inspect cloud agent CLIs, quotas, and register native plugin/MCP integration
+ensemble agent status
+ensemble agent usage
+ensemble agent install antigravity
+ensemble agent ask --provider antigravity "Suggest a title for Chapter 1."
+ensemble agent orchestrate "Outline Chapter 2 and verify pacing."
+ensemble agent haa2a --order in-order "Review the opening scene beat by beat."
+
+# Install plugins or skills from the marketplace, GitHub (-gh), or local directories
+ensemble plugin --help
+ensemble skill --help
 ```
 
 ---
@@ -138,7 +157,7 @@ By default, Ensemble stores stories in a portable standard PKZIP-compressed `.ao
 - **Native ZSTD Archive Compression (Beta):** Off by default in `1.3.x`. Writes native ZSTD-compressed TAR frames (`0x28B52FFD`) instead of standard PKZIP for `.ao3proj` and `.eff` saves. Planned to become the default in `1.5.x` or earlier.
 - **Legacy JSON `.ao3proj` Support (Legacy):** Disabled by default. Allows opening older v1 JSON-formatted `.ao3proj` and `.json` files so you can migrate them to modern archives. Planned to be phased out in `1.5.x`.
 - **Ensemble Fanfic File (`.eff`) Format & MIME Scheme (Beta Preview):** Off by default. Previews the shorter 3-letter `.eff` container (`EFF\x01TAKO03\r\n` magic header, MIME type `application/vnd.ensemble.takoluka+eff`) to avoid long-extension constraints on Windows and pivot away from AO3 branding.
-- **User-Generated Themes for Ensemble (Internal Testing):** Visible in Flags but currently greyed out and locked for internal testing.
+- **Appearance Customization (Built-in):** Customize accent color hex, surface tint, UI texture, corner style, density, and button feel directly in **Settings > Appearance & Theme** with a live preview (replacing the retired user-generated themes flag).
 
 ### Archive Contents
 - `mimetype`: Embedded in `.eff` archives (`application/vnd.ensemble.takoluka+eff`).
