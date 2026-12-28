@@ -845,6 +845,50 @@ fn test_archive_bomb_and_traversal_rejected() {
         zip_err
     );
 
+    // 2b. Dual-header ZIP cloaking (LFH: evil_shell.sh, CDFH: manifest.json) rejected
+    let cloaked_zip_path = temp_dir.path().join("cloaked_zip.ao3proj");
+    {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("evil_shell.sh", opts).expect("start_file");
+            zw.write_all(b"#!/bin/sh\necho bad\n").expect("write");
+            zw.finish().expect("finish zip");
+        }
+        let mut bytes = cursor.into_inner();
+        let cdh = bytes
+            .windows(4)
+            .position(|w| w == b"PK\x01\x02")
+            .expect("CDFH magic");
+        bytes[cdh + 46..cdh + 46 + 13].copy_from_slice(b"manifest.json");
+        fs::write(&cloaked_zip_path, bytes).expect("write cloaked zip");
+    }
+    let cloak_err = ZstdArchive::decompress_archive(&cloaked_zip_path)
+        .expect_err("expected dual-header ZIP cloaking to be rejected");
+    assert!(
+        cloak_err.to_lowercase().contains("consistency"),
+        "unexpected error: {}",
+        cloak_err
+    );
+
+    // 2c. Symlink entry inside ZIP rejected
+    let symlink_zip_path = temp_dir.path().join("symlink_zip.ao3proj");
+    {
+        let f = fs::File::create(&symlink_zip_path).expect("create symlink zip");
+        let mut zw = zip::ZipWriter::new(f);
+        zw.add_symlink("sym_link", "/etc/passwd", zip::write::SimpleFileOptions::default())
+            .expect("add_symlink");
+        zw.finish().expect("finish symlink zip");
+    }
+    let symlink_err = ZstdArchive::decompress_archive(&symlink_zip_path)
+        .expect_err("expected ZIP symlink entry to be rejected");
+    assert!(
+        symlink_err.to_lowercase().contains("symlink"),
+        "unexpected error: {}",
+        symlink_err
+    );
+
     // 3. Decompression bomb exceeding MAX_DECOMPRESSED_ARCHIVE_BYTES or MAX_DECOMPRESSION_RATIO (>100x over >1 MiB)
     let bomb_path = temp_dir.path().join("bomb.ao3proj");
     {

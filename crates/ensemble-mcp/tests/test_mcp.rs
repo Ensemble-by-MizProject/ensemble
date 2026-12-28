@@ -3272,6 +3272,37 @@ fn test_local_skill_package_archives_and_frontmatter_rules() {
         }
     }
 
+    // 6b. Dual-header cloaked zip skill archive rejected (LFH: evil-world/SKILL.md, CDFH: beta-world/SKILL.md)
+    let cloak_path = tmp.path().join("cloaked.zip");
+    {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("evil-world/SKILL.md", opts).expect("start cloak");
+            zw.write_all(skill_a.as_bytes()).expect("write cloak");
+            zw.finish().expect("finish cloak");
+        }
+        let mut bytes = cursor.into_inner();
+        let cdh = bytes
+            .windows(4)
+            .position(|w| w == b"PK\x01\x02")
+            .expect("CDFH magic");
+        bytes[cdh + 46..cdh + 46 + 19].copy_from_slice(b"beta-world/SKILL.md");
+        fs::write(&cloak_path, bytes).expect("write cloaked zip");
+    }
+    match inspect_local_skill_package(&cloak_path, &root, false) {
+        Err(err) => assert!(
+            err.to_ascii_lowercase().contains("consistency"),
+            "unexpected err: {}",
+            err
+        ),
+        Ok(insp) => {
+            assert!(!insp.archive_errors.is_empty());
+            assert!(insp.candidates.iter().all(|c| !c.selectable));
+        }
+    }
+
     // 7. Standalone .md with complete frontmatter passes; missing frontmatter fails
     let valid_md = tmp.path().join("valid-standalone.md");
     fs::write(&valid_md, skill_b).expect("write valid md");

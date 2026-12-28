@@ -19,6 +19,12 @@ pub const MAX_ARCHIVE_ENTRIES: usize = 4096;
 pub const MAX_DECOMPRESSION_RATIO: usize = 100;
 const RATIO_CHECK_MIN_BYTES: usize = 1024 * 1024;
 
+fn is_zip_symlink(unix_mode: Option<u32>) -> bool {
+    unix_mode
+        .map(|mode| (mode & 0o170000) == 0o120000)
+        .unwrap_or(false)
+}
+
 fn validate_archive_entry_path(raw: &str) -> Result<String, String> {
     if raw.contains('\0') || raw.chars().any(|c| c.is_control()) {
         return Err("Archive contains entry with control characters".to_string());
@@ -362,19 +368,25 @@ impl ZstdArchive {
                 MAX_ARCHIVE_ENTRIES
             ));
         }
+        // Check LFH vs CDFH consistency, duplicate names, overlaps, and unlisted local headers (CVE-2026-115905).
+        zip.validate_header_consistency()
+            .map_err(|e| format!("ZIP header consistency check failed: {}", e))?;
         let mut out_entries = BTreeMap::new();
         let mut total_bytes = 0usize;
         for i in 0..zip.len() {
             let mut file = zip
                 .by_index(i)
                 .map_err(|e| format!("Corrupt ZIP entry #{}: {}", i, e))?;
+            let raw_name = file
+                .name()
+                .map_err(|e| format!("Invalid ZIP entry filename #{}: {}", i, e))?
+                .into_owned();
+            if file.is_symlink() || is_zip_symlink(file.unix_mode()) {
+                return Err(format!("ZIP entry '{}' is a symlink (not allowed)", raw_name));
+            }
             if file.is_dir() {
                 continue;
             }
-            if file.is_symlink() {
-                return Err(format!("ZIP entry '{}' is a symlink (not allowed)", file.name()));
-            }
-            let raw_name = file.name().to_string();
             let clean_path = validate_archive_entry_path(&raw_name)?;
             if clean_path.is_empty() {
                 continue;

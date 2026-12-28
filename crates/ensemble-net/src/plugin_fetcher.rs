@@ -15,6 +15,7 @@ pub const OFFICIAL_PLUGIN_CI_NEEDLE: &str = "ensemble-by-mizproject/ensemble-plu
 pub const OFFICIAL_SKILL_CI_NEEDLE: &str = "ensemble-by-mizproject/ensemble-skillchecks-ci@";
 
 const MAX_PLUGIN_ASSET_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PLUGIN_ZIP_ENTRIES: usize = 2048;
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 const MAX_WORKFLOW_BYTES: usize = 512 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -549,25 +550,49 @@ pub async fn fetch_unverified_github_plugins_from_head(
     Ok((sha, files))
 }
 
+fn is_zip_symlink(unix_mode: Option<u32>) -> bool {
+    unix_mode
+        .map(|mode| (mode & 0o170000) == 0o120000)
+        .unwrap_or(false)
+}
+
 /// Extracts `.er` files from an in-memory ZIP archive with strict bounds and traversal checks.
 pub fn extract_er_files_from_zip(zip_bytes: &[u8]) -> Result<Vec<FetchedPluginFile>, String> {
     let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
         .map_err(|e| format!("Invalid ZIP archive: {}", e))?;
+    if archive.len() > MAX_PLUGIN_ZIP_ENTRIES {
+        return Err(format!(
+            "Archive exceeds maximum entry count of {}.",
+            MAX_PLUGIN_ZIP_ENTRIES
+        ));
+    }
+    archive
+        .validate_header_consistency()
+        .map_err(|e| format!("ZIP header consistency check failed: {}", e))?;
     let mut total_bytes = 0usize;
     let mut files = Vec::new();
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| format!("Bad ZIP entry: {}", e))?;
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| format!("Invalid ZIP entry filename #{}: {}", i, e))?
+            .into_owned();
         if name.contains('\\') || name.starts_with('/') || name.contains('\0') || name.split('/').any(|s| s == "..") {
             return Err(format!("Blocked unsafe ZIP entry path '{}'.", name));
         }
-        if entry.is_dir() || entry.is_symlink() {
+        if entry.is_symlink() || is_zip_symlink(entry.unix_mode()) {
+            return Err(format!("Blocked symlink ZIP entry '{}'.", name));
+        }
+        if entry.is_dir() {
             continue;
         }
         if !name.to_ascii_lowercase().ends_with(".er") {
             continue;
         }
         let file_name = name.rsplit('/').next().unwrap_or(&name).to_string();
+        if entry.size() > MAX_PLUGIN_ASSET_BYTES as u64 {
+            return Err(format!("Plugin '{}' exceeds max allowed size.", file_name));
+        }
         let mut buf = Vec::new();
         let limit = MAX_PLUGIN_ASSET_BYTES.min(MAX_UNCOMPRESSED_ZIP_BYTES.saturating_sub(total_bytes));
         (&mut entry)
@@ -645,5 +670,58 @@ mod tests {
         let wf = "uses: Ensemble-by-MizProject/ensemble-plugin-scan-ci@v1\n";
         assert!(workflow_contains_official_ci(wf, OFFICIAL_PLUGIN_CI_NEEDLE));
         assert!(!workflow_contains_official_ci(wf, OFFICIAL_SKILL_CI_NEEDLE));
+    }
+
+    #[test]
+    fn zip_extractor_allows_clean_plugins_and_blocks_symlinks_and_cloaking() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        use zip::ZipWriter;
+
+        let mut clean_cursor = Cursor::new(Vec::new());
+        {
+            let mut zw = ZipWriter::new(&mut clean_cursor);
+            zw.start_file("repo-abc/good_x.er", SimpleFileOptions::default())
+                .expect("start clean");
+            zw.write_all(b"// clean plugin\n").expect("write clean");
+            zw.finish().expect("finish clean");
+        }
+        let extracted =
+            extract_er_files_from_zip(&clean_cursor.into_inner()).expect("clean plugin zip");
+        assert_eq!(extracted.len(), 1);
+        assert_eq!(extracted[0].file_name, "good_x.er");
+
+        let mut sym_cursor = Cursor::new(Vec::new());
+        {
+            let mut zw = ZipWriter::new(&mut sym_cursor);
+            zw.add_symlink("repo-abc/link.er", "/etc/passwd", SimpleFileOptions::default())
+                .expect("add symlink");
+            zw.finish().expect("finish symlink");
+        }
+        let sym_err = extract_er_files_from_zip(&sym_cursor.into_inner())
+            .expect_err("expected plugin ZIP symlink to be rejected");
+        assert!(sym_err.to_lowercase().contains("symlink"), "unexpected err: {}", sym_err);
+
+        let mut cloak_cursor = Cursor::new(Vec::new());
+        {
+            let mut zw = ZipWriter::new(&mut cloak_cursor);
+            zw.start_file("evil_x.er", SimpleFileOptions::default())
+                .expect("start cloak");
+            zw.write_all(b"// cloaked\n").expect("write cloak");
+            zw.finish().expect("finish cloak");
+        }
+        let mut cloak_bytes = cloak_cursor.into_inner();
+        let cdh = cloak_bytes
+            .windows(4)
+            .position(|w| w == b"PK\x01\x02")
+            .expect("CDFH magic");
+        cloak_bytes[cdh + 46..cdh + 46 + 9].copy_from_slice(b"good_x.er");
+        let cloak_err = extract_er_files_from_zip(&cloak_bytes)
+            .expect_err("expected dual-header cloaked plugin ZIP to be rejected");
+        assert!(
+            cloak_err.to_lowercase().contains("consistency"),
+            "unexpected err: {}",
+            cloak_err
+        );
     }
 }

@@ -263,6 +263,24 @@ fn zip_extractor_allows_clean_skills_and_blocks_traversal_and_symlinks() {
     }
     let symlink_zip = symlink_cursor.into_inner();
     assert!(extract_skills_from_zip_bytes(&symlink_zip).is_err());
+
+    let mut cloaked_zip = build_zip(&[(
+        "repo-abc/evil-sk/SKILL.md",
+        b"---\nname: Evil\nversion: 1.0.0\n---\n\nPayload.\n",
+        Some(0o100644),
+    )]);
+    let cdh = cloaked_zip
+        .windows(4)
+        .position(|w| w == b"PK\x01\x02")
+        .expect("CDFH magic");
+    cloaked_zip[cdh + 46..cdh + 46 + 25].copy_from_slice(b"repo-abc/good-sk/SKILL.md");
+    let cloak_err = extract_skills_from_zip_bytes(&cloaked_zip)
+        .expect_err("expected dual-header cloaked skill ZIP to be rejected");
+    assert!(
+        cloak_err.to_lowercase().contains("consistency"),
+        "unexpected err: {}",
+        cloak_err
+    );
 }
 
 #[test]

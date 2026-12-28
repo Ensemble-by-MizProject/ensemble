@@ -758,6 +758,9 @@ fn extract_zip_bytes(archive_bytes: &[u8]) -> Result<ExtractedArchiveContents, S
             MAX_SKILL_ARCHIVE_ENTRIES
         ));
     }
+    archive
+        .validate_header_consistency()
+        .map_err(|e| format!("ZIP header consistency check failed: {}", e))?;
 
     let mut total_uncompressed: usize = 0;
     let mut raw_entries = Vec::new();
@@ -767,7 +770,10 @@ fn extract_zip_bytes(archive_bytes: &[u8]) -> Result<ExtractedArchiveContents, S
         let entry = archive
             .by_index(i)
             .map_err(|e| format!("Failed reading .zip entry #{}: {}", i, e))?;
-        let raw_name = entry.name().to_string();
+        let raw_name = entry
+            .name()
+            .map_err(|e| format!("Invalid .zip entry filename #{}: {}", i, e))?
+            .into_owned();
         if entry.is_symlink() || is_zip_symlink(entry.unix_mode()) {
             return Err(format!("Blocked symlink entry '{}' in archive.", raw_name));
         }

@@ -35,6 +35,7 @@ pub const MAX_COMPRESSED_ZIP_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_UNCOMPRESSED_ZIP_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_SKILL_MARKDOWN_BYTES: usize = 256 * 1024;
 pub const MAX_SKILLS_PER_REPO: usize = 100;
+const MAX_ZIP_ENTRIES: usize = 4096;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 const USER_AGENT_VALUE: &str = "Ensemble-Desktop/1.3.0";
@@ -1396,6 +1397,15 @@ pub fn extract_skills_from_zip_bytes(zip_bytes: &[u8]) -> Result<ExtractedZipSki
 
     let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
         .map_err(|e| format!("Invalid ZIP archive from GitHub: {}", e))?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(format!(
+            "Archive exceeds maximum entry count of {}.",
+            MAX_ZIP_ENTRIES
+        ));
+    }
+    archive
+        .validate_header_consistency()
+        .map_err(|e| format!("ZIP header consistency check failed: {}", e))?;
 
     let mut total_uncompressed: usize = 0;
     let mut skills_map: BTreeMap<String, FetchedSingleSkill> = BTreeMap::new();
@@ -1406,7 +1416,10 @@ pub fn extract_skills_from_zip_bytes(zip_bytes: &[u8]) -> Result<ExtractedZipSki
             .by_index(i)
             .map_err(|e| format!("Failed reading ZIP entry #{}: {}", i, e))?;
 
-        let raw_name = entry.name().to_string();
+        let raw_name = entry
+            .name()
+            .map_err(|e| format!("Invalid ZIP entry filename #{}: {}", i, e))?
+            .into_owned();
         if raw_name.contains('\\') || raw_name.starts_with('/') || raw_name.contains('\0') {
             return Err(format!("Blocked unsafe ZIP entry path '{}'.", raw_name));
         }
