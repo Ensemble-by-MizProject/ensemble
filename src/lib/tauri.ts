@@ -236,13 +236,18 @@ const browserFallbackState: {
     uiCornerStyle: "editorial",
     uiDensity: "comfortable",
     uiButtonFeel: "standard",
+    codexEnabled: false,
     antigravityEnabled: false,
     antigravityExecutionMode: "safe-mode",
+    codexDefaultModel: "",
     antigravityDefaultModel: "",
+    codexDefaultEffort: "medium",
     antigravityDefaultEffort: "medium",
     antigravityChromiumPath: "",
     antigravityShowThoughts: false,
+    codexAutoCompact: true,
     antigravityAutoCompact: true,
+    codexAutoCompactThreshold: 85,
     antigravityAutoCompactThreshold: 85,
     editorAgentPanelOpen: false,
     uiLanguage: "en",
@@ -332,13 +337,18 @@ const browserFallbackState: {
       uiCornerStyle: "editorial",
       uiDensity: "comfortable",
       uiButtonFeel: "standard",
+      codexEnabled: false,
       antigravityEnabled: false,
       antigravityExecutionMode: "safe-mode",
+      codexDefaultModel: "",
       antigravityDefaultModel: "",
+      codexDefaultEffort: "medium",
       antigravityDefaultEffort: "medium",
       antigravityChromiumPath: "",
       antigravityShowThoughts: false,
+      codexAutoCompact: true,
       antigravityAutoCompact: true,
+      codexAutoCompactThreshold: 85,
       antigravityAutoCompactThreshold: 85,
       editorAgentPanelOpen: false,
       proseFont: "Literata",
@@ -3274,8 +3284,9 @@ export const api = {
     return structuredClone(browserAccountState.status);
   },
 
-  async agentsGetStatus(): Promise<AgentProviderStatusDto[]> {
-    if (isTauriRuntime()) return invoke("agents_get_status");
+  async agentsGetStatus(providerId?: string): Promise<AgentProviderStatusDto[]> {
+    if (isTauriRuntime()) return invoke("agents_get_status", { providerId });
+    if (providerId === "codex") return [];
     return [
       {
         providerId: "antigravity",
@@ -3304,6 +3315,7 @@ export const api = {
 
   async agentsListModels(providerId?: string): Promise<AgentModelInfoDto[]> {
     if (isTauriRuntime()) return invoke("agents_list_models", { providerId });
+    if (providerId === "codex") return [];
     return [
       { id: "gemini-4-neon-xhigh", displayName: "Gemini Neon (XHigh)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
       { id: "gemini-4-neon-high", displayName: "Gemini Neon (High)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
@@ -3384,6 +3396,11 @@ export const api = {
       warnings: [],
       errors: [],
     };
+  },
+
+  async agentsSetCodexEnabled(enabled: boolean): Promise<ThemeStateDto> {
+    if (isTauriRuntime()) return invoke("agents_set_codex_enabled", { enabled });
+    throw new Error("Codex requires the Ensemble desktop app.");
   },
 
   async agentsSetAntigravityEnabled(enabled: boolean): Promise<ThemeStateDto> {
@@ -3539,15 +3556,16 @@ export const api = {
     projectKey: string,
     chatId?: string,
     model?: string,
+    providerId = "antigravity",
   ): Promise<ContextDiagnosticsDto> {
     if (isTauriRuntime()) {
-      return invoke("agents_get_context_diagnostics", { projectKey, chatId, model });
+      return invoke("agents_get_context_diagnostics", { projectKey, chatId, model, providerId });
     }
     const conv = await api.agentsLoadProjectChat(projectKey, chatId);
     const s = browserFallbackState.themeState.settings;
     const resolvedModel =
       model?.trim() ||
-      s.antigravityDefaultModel?.trim() ||
+      (providerId === "codex" ? s.codexDefaultModel : s.antigravityDefaultModel)?.trim() ||
       [...conv.messages].reverse().find((m) => m.model)?.model ||
       "gemini-4-neon-high";
     const lower = resolvedModel.toLowerCase();
@@ -3608,7 +3626,7 @@ export const api = {
     }
     const lastIn = conv.lastCallInputTokens ?? 0;
     const lastCache = conv.lastCallCacheReadTokens ?? 0;
-    const threshold = Math.max(60, Math.min(95, s.antigravityAutoCompactThreshold ?? 85));
+    const threshold = Math.max(60, Math.min(95, (providerId === "codex" ? s.codexAutoCompactThreshold : s.antigravityAutoCompactThreshold) ?? 85));
 
     return {
       chatId: conv.chatId,
@@ -3649,7 +3667,7 @@ export const api = {
       totalThinkingTokens: totalThink,
       totalTokens: totalAll,
       turnsCompleted: turns,
-      autoCompactEnabled: s.antigravityAutoCompact ?? true,
+      autoCompactEnabled: (providerId === "codex" ? s.codexAutoCompact : s.antigravityAutoCompact) ?? true,
       autoCompactThresholdPercent: threshold,
       nearAutoCompact: pct >= threshold - 10,
     };

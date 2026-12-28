@@ -111,11 +111,17 @@ pub struct AppSettingsDto {
     #[serde(default = "default_ui_button_feel")]
     pub ui_button_feel: String,
     #[serde(default)]
+    pub codex_enabled: bool,
+    #[serde(default)]
     pub antigravity_enabled: bool,
     #[serde(default = "default_antigravity_execution_mode")]
     pub antigravity_execution_mode: String,
     #[serde(default)]
+    pub codex_default_model: String,
+    #[serde(default)]
     pub antigravity_default_model: String,
+    #[serde(default = "default_antigravity_effort")]
+    pub codex_default_effort: String,
     #[serde(default = "default_antigravity_effort")]
     pub antigravity_default_effort: String,
     #[serde(default)]
@@ -123,7 +129,11 @@ pub struct AppSettingsDto {
     #[serde(default)]
     pub antigravity_show_thoughts: bool,
     #[serde(default = "default_true")]
+    pub codex_auto_compact: bool,
+    #[serde(default = "default_true")]
     pub antigravity_auto_compact: bool,
+    #[serde(default = "default_auto_compact_threshold")]
+    pub codex_auto_compact_threshold: u8,
     #[serde(default = "default_auto_compact_threshold")]
     pub antigravity_auto_compact_threshold: u8,
     #[serde(default)]
@@ -853,17 +863,22 @@ fn build_theme_state(tm: &ThemeManager) -> ThemeStateDto {
             ui_corner_style: normalize_ui_corner_style(&s.ui_corner_style),
             ui_density: normalize_ui_density(&s.ui_density),
             ui_button_feel: normalize_ui_button_feel(&s.ui_button_feel),
+            codex_enabled: s.codex_enabled && s.allow_mcp_access,
             antigravity_enabled: s.antigravity_enabled && s.allow_mcp_access,
             antigravity_execution_mode: normalize_antigravity_execution_mode(
                 &s.antigravity_execution_mode,
             ),
+            codex_default_model: s.codex_default_model.trim().to_string(),
             antigravity_default_model: s.antigravity_default_model.trim().to_string(),
+            codex_default_effort: normalize_antigravity_effort(&s.codex_default_effort),
             antigravity_default_effort: normalize_antigravity_effort(&s.antigravity_default_effort),
             antigravity_chromium_path: s.antigravity_chromium_path.trim().to_string(),
             antigravity_show_thoughts: s.antigravity_show_thoughts,
+            codex_auto_compact: s.codex_auto_compact,
             antigravity_auto_compact: s.antigravity_auto_compact,
+            codex_auto_compact_threshold: s.codex_auto_compact_threshold.clamp(60, 95),
             antigravity_auto_compact_threshold: s.antigravity_auto_compact_threshold.clamp(60, 95),
-            editor_agent_panel_open: s.editor_agent_panel_open && s.allow_mcp_access && s.antigravity_enabled,
+            editor_agent_panel_open: s.editor_agent_panel_open && s.allow_mcp_access && (s.antigravity_enabled || s.codex_enabled),
             ui_language: normalize_ui_language(&prefs.ui_language),
             prose_font: prefs.prose_font,
             code_font: prefs.code_font,
@@ -993,19 +1008,26 @@ pub fn update_app_settings(
             s.ui_button_feel = normalize_ui_button_feel(&settings.ui_button_feel);
             s.antigravity_execution_mode =
                 normalize_antigravity_execution_mode(&settings.antigravity_execution_mode);
+            s.codex_default_model = settings.codex_default_model.trim().to_string();
             s.antigravity_default_model = settings.antigravity_default_model.trim().to_string();
+            s.codex_default_effort =
+                normalize_antigravity_effort(&settings.codex_default_effort);
             s.antigravity_default_effort =
                 normalize_antigravity_effort(&settings.antigravity_default_effort);
             s.antigravity_chromium_path = settings.antigravity_chromium_path.trim().to_string();
             s.antigravity_show_thoughts = settings.antigravity_show_thoughts;
+            s.codex_auto_compact = settings.codex_auto_compact;
             s.antigravity_auto_compact = settings.antigravity_auto_compact;
+            s.codex_auto_compact_threshold = settings.codex_auto_compact_threshold.clamp(60, 95);
             s.antigravity_auto_compact_threshold = settings.antigravity_auto_compact_threshold.clamp(60, 95);
             if !settings.allow_mcp_access {
+                s.codex_enabled = false;
                 s.antigravity_enabled = false;
                 s.editor_agent_panel_open = false;
             } else {
+                s.codex_enabled = settings.codex_enabled && s.codex_enabled;
                 s.antigravity_enabled = settings.antigravity_enabled && s.antigravity_enabled;
-                s.editor_agent_panel_open = settings.editor_agent_panel_open && s.antigravity_enabled;
+                s.editor_agent_panel_open = settings.editor_agent_panel_open && (s.antigravity_enabled || s.codex_enabled);
             }
         });
 
@@ -1069,13 +1091,18 @@ pub fn reset_app_settings(
             s.ui_corner_style = defaults.ui_corner_style.clone();
             s.ui_density = defaults.ui_density.clone();
             s.ui_button_feel = defaults.ui_button_feel.clone();
+            s.codex_enabled = false;
             s.antigravity_enabled = false;
             s.antigravity_execution_mode = defaults.antigravity_execution_mode.clone();
+            s.codex_default_model = String::new();
             s.antigravity_default_model = String::new();
+            s.codex_default_effort = defaults.codex_default_effort.clone();
             s.antigravity_default_effort = defaults.antigravity_default_effort.clone();
             s.antigravity_chromium_path = String::new();
             s.antigravity_show_thoughts = defaults.antigravity_show_thoughts;
+            s.codex_auto_compact = defaults.codex_auto_compact;
             s.antigravity_auto_compact = defaults.antigravity_auto_compact;
+            s.codex_auto_compact_threshold = defaults.codex_auto_compact_threshold;
             s.antigravity_auto_compact_threshold = defaults.antigravity_auto_compact_threshold;
             s.editor_agent_panel_open = false;
         });

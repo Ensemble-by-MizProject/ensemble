@@ -17,6 +17,7 @@ import type {
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { M3LoadingIndicator } from "../ui/M3LoadingIndicator";
+import { SelectField } from "../ui/SelectField";
 import { AgentContextModal } from "./AgentContextModal";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { AgentModelPicker } from "./AgentModelPicker";
@@ -170,19 +171,21 @@ export function AgentChatDrawer({
   const [headerTitleDraft, setHeaderTitleDraft] = useState("");
 
   const [tab, setTab] = useState<DrawerTab>("chat");
-  const [model, setModel] = useState(s.antigravityDefaultModel || "");
-  const [plannerModel, setPlannerModel] = useState(
-    s.antigravityDefaultModel || "gemini-4-neon-high",
-  );
-  const [workerModel, setWorkerModel] = useState("gemini-helium-low");
+  const [providerId, setProviderId] = useState(s.antigravityEnabled ? "antigravity" : "codex");
+  const codex = providerId === "codex";
+  const defaultModel = codex ? s.codexDefaultModel : s.antigravityDefaultModel;
+  const [model, setModel] = useState(defaultModel);
+  const [plannerModel, setPlannerModel] = useState(defaultModel || (codex ? "" : "gemini-4-neon-high"));
+  const [workerModel, setWorkerModel] = useState(codex ? defaultModel : "gemini-helium-low");
+  const providerFor = (id: string) => models.find(m => m.id === id)?.providerId ?? providerId;
   const [maxReviewRounds, setMaxReviewRounds] = useState(2);
   const [requireReview, setRequireReview] = useState(true);
 
   const [haa2aOrder, setHaa2aOrder] = useState<Haa2aTurnOrder>("in-order");
   const [participants, setParticipants] = useState<AgentParticipantConfigDto[]>(
-    DEFAULT_HAA2A_ROSTER,
+    () => codex ? DEFAULT_HAA2A_ROSTER.map(p => ({ ...p, providerId, model: defaultModel })) : DEFAULT_HAA2A_ROSTER,
   );
-  const [cheapExecutorModel, setCheapExecutorModel] = useState("gemini-helium-low");
+  const [cheapExecutorModel, setCheapExecutorModel] = useState(workerModel);
   const [addingAlias, setAddingAlias] = useState("");
   const [addingRole, setAddingRole] = useState("");
 
@@ -267,20 +270,50 @@ export function AgentChatDrawer({
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
+  const switchProvider = useCallback((id: string) => {
+    const next = id === "codex" ? s.codexDefaultModel : s.antigravityDefaultModel;
+    const worker = id === "codex" ? next : "gemini-helium-low";
+    setProviderId(id);
+    setModel(next);
+    setPlannerModel(next || (id === "codex" ? "" : "gemini-4-neon-high"));
+    setWorkerModel(worker);
+    setCheapExecutorModel(worker);
+    setParticipants(prev => prev.map((p, index) => ({
+      ...p, providerId: id,
+      model: id === "codex" ? next : DEFAULT_HAA2A_ROSTER[index]?.model ?? worker,
+    })));
+    setContextDiag(null);
+  }, [s.codexDefaultModel, s.antigravityDefaultModel]);
+
+  useEffect(() => {
+    if (!s.codexEnabled && !s.antigravityEnabled) return;
+    if (codex ? !s.codexEnabled : !s.antigravityEnabled) {
+      switchProvider(codex ? "antigravity" : "codex");
+    }
+  }, [codex, s.codexEnabled, s.antigravityEnabled, switchProvider]);
+
+  const refreshChats = useCallback(async () => {
+    try {
+      setChats(await api.agentsListProjectChats(projectKey));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [projectKey]);
+
   const refreshListsAndModels = useCallback(async () => {
     try {
-      const [chatList, modelList, board] = await Promise.all([
-        api.agentsListProjectChats(projectKey),
-        api.agentsListModels("antigravity").catch(() => []),
-        api.agentsGetPeerQuotaBoard().catch(() => null),
+      const ids = [s.antigravityEnabled && "antigravity", s.codexEnabled && "codex"]
+        .filter((id): id is string => Boolean(id));
+      await Promise.all([
+        refreshChats(),
+        Promise.all(ids.map(id => api.agentsListModels(id).catch(() => [])))
+          .then(lists => setModels(lists.flat())),
+        api.agentsGetPeerQuotaBoard().then(setQuotaBoard),
       ]);
-      setChats(chatList);
-      setModels(modelList);
-      if (board) setQuotaBoard(board);
     } catch {
       // Non-blocking refresh
     }
-  }, [projectKey]);
+  }, [refreshChats, s.antigravityEnabled, s.codexEnabled]);
 
   const refreshContextDiagnostics = useCallback(
     async (chatId?: string, modelOverride?: string) => {
@@ -289,7 +322,8 @@ export function AgentChatDrawer({
         const diag = await api.agentsGetContextDiagnostics(
           projectKey,
           chatId,
-          modelOverride || model || undefined,
+          modelOverride ?? model,
+          providerId,
         );
         setContextDiag(diag);
       } catch {
@@ -298,29 +332,42 @@ export function AgentChatDrawer({
         setContextLoading(false);
       }
     },
-    [projectKey, model],
+    [projectKey, model, providerId],
   );
+
+  useEffect(() => {
+    if (open && activeConv?.chatId) void refreshContextDiagnostics(activeConv.chatId);
+  }, [open, activeConv?.chatId, refreshContextDiagnostics]);
 
   const loadConversation = useCallback(
     async (chatId?: string) => {
       try {
         const conv = await api.agentsLoadProjectChat(projectKey, chatId);
         setActiveConv(conv);
+        const lastProvider = conv.kind === "haa2a"
+          ? conv.participants.find(p => p.enabled)?.providerId
+          : [...conv.messages].reverse().find(m => m.role === "assistant")?.providerId;
+        if ((lastProvider === "codex" && s.codexEnabled) ||
+            (lastProvider === "antigravity" && s.antigravityEnabled)) {
+          switchProvider(lastProvider);
+        }
         if (conv.kind === "haa2a") {
           setTab("haa2a");
-          if (conv.participants.length > 0) setParticipants(conv.participants);
+          const available = conv.participants.filter(p =>
+            p.providerId === "codex" ? s.codexEnabled : s.antigravityEnabled);
+          if (available.length) setParticipants(available);
         } else if (conv.kind === "orchestrate") {
           setTab("orchestrate");
         } else {
           setTab("chat");
         }
         setReferencedChatIds((prev) => prev.filter((id) => id !== conv.chatId));
-        void refreshContextDiagnostics(conv.chatId);
+
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [projectKey, refreshContextDiagnostics],
+    [projectKey, s.codexEnabled, s.antigravityEnabled, switchProvider],
   );
 
   useEffect(() => {
@@ -403,7 +450,7 @@ export function AgentChatDrawer({
     () => Object.values(activeConv?.agentStats ?? {}),
     [activeConv?.agentStats],
   );
-  const minQuota = quotaBoard?.entries.find((e) => e.providerId === "antigravity")?.minRemainingPercent;
+  const minQuota = quotaBoard?.entries.find((e) => e.providerId === providerId)?.minRemainingPercent;
 
   useEffect(() => {
     if (view === "chat") {
@@ -420,9 +467,9 @@ export function AgentChatDrawer({
       try {
         const res = await api.agentsAskSideQuestion({
           turnId,
-          providerId: "antigravity",
+          providerId,
           question: clean,
-          model: model || "gemini-helium-low",
+          model: codex ? model : model || "gemini-helium-low",
         });
         setSideState((prev) =>
           prev && prev.turnId === turnId
@@ -437,7 +484,7 @@ export function AgentChatDrawer({
         );
       }
     },
-    [model],
+    [model, providerId, codex],
   );
 
   const handleCopyId = async (chatId: string) => {
@@ -467,7 +514,7 @@ export function AgentChatDrawer({
       setMoreMenuOpen(false);
       setError(null);
       setBrowserNotice(null);
-      void refreshListsAndModels();
+      void refreshChats();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -500,7 +547,7 @@ export function AgentChatDrawer({
       setView("chat");
       setMoreMenuOpen(false);
       setError(null);
-      void refreshListsAndModels();
+      void refreshChats();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -529,19 +576,19 @@ export function AgentChatDrawer({
           projectKey,
           chatId: activeConv?.chatId,
           focusInstructions: focusInstructions?.trim() || undefined,
-          providerId: "antigravity",
-          model: model || undefined,
+          providerId,
+          model,
         });
         setActiveConv(resp.conversation);
         setContextDiag(resp.diagnostics);
-        void refreshListsAndModels();
+        void refreshChats();
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
         setCompacting(false);
       }
     },
-    [compacting, streaming, projectKey, activeConv?.chatId, model, refreshListsAndModels],
+    [compacting, streaming, projectKey, activeConv?.chatId, model, providerId, refreshChats],
   );
 
   const handleClearChat = async () => {
@@ -553,7 +600,7 @@ export function AgentChatDrawer({
       setMoreMenuOpen(false);
       setError(null);
       void refreshContextDiagnostics(cleared.chatId);
-      void refreshListsAndModels();
+      void refreshChats();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -639,15 +686,15 @@ export function AgentChatDrawer({
           chatId: activeConv?.chatId,
           prompt: trimmed,
           order: haa2aOrder,
-          executionMode: execMode,
+          executionMode: codex ? "safe-mode" : execMode,
           participants,
           planAndExecute: forcePlanExecute,
           leadAlias: lead.alias,
           leadProvider: lead.providerId,
           leadModel: lead.model || undefined,
           executorAlias: execAlias,
-          executorProvider: "antigravity",
-          executorModel: cheapExecutorModel || "gemini-helium-low",
+          executorProvider: providerFor(cheapExecutorModel),
+          executorModel: cheapExecutorModel || undefined,
           maxReviewRounds,
           referencedChatIds,
         });
@@ -659,15 +706,15 @@ export function AgentChatDrawer({
           turnId,
           projectKey,
           chatId: activeConv?.chatId,
-          providerId: "antigravity",
+          providerId,
           prompt: trimmed,
-          model: model || undefined,
-          executionMode: execMode,
+          model,
+          executionMode: codex ? "safe-mode" : execMode,
           orchestrate: effectiveOrchestrate,
-          plannerProvider: "antigravity",
+          plannerProvider: providerFor(plannerModel),
           plannerModel: plannerModel || undefined,
           plannerAlias: "Agent A",
-          workerProvider: "antigravity",
+          workerProvider: providerFor(workerModel),
           workerModel: workerModel || undefined,
           workerAlias: "Agent B",
           maxReviewRounds,
@@ -677,7 +724,7 @@ export function AgentChatDrawer({
         if (resp.result.browserWarning) setBrowserNotice(resp.result.browserWarning);
         setActiveConv(resp.conversation);
       }
-      void refreshListsAndModels();
+      void refreshChats();
       void refreshContextDiagnostics(activeConv?.chatId);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -698,8 +745,8 @@ export function AgentChatDrawer({
       ...prev,
       {
         alias: clean,
-        providerId: "antigravity",
-        model: "gemini-helium-low",
+        providerId,
+        model: codex ? defaultModel : "gemini-helium-low",
         role: addingRole.trim() || "Collaborator",
         enabled: true,
       },
@@ -1230,17 +1277,24 @@ export function AgentChatDrawer({
                       />
                       <span>{t("agentDrawer.requireReview")}</span>
                     </label>
-                    <label className="agent-drawer__rounds-pick">
+                    <div className="agent-drawer__rounds-pick">
                       <span>{t("agentDrawer.maxRounds")}</span>
-                      <select
-                        value={maxReviewRounds}
-                        onChange={(e) => setMaxReviewRounds(Number(e.target.value))}
-                      >
-                        <option value={1}>1</option>
-                        <option value={2}>2</option>
-                        <option value={3}>3</option>
-                      </select>
-                    </label>
+                      <SelectField
+                        label={t("agentDrawer.maxRounds")}
+                        hideLabel
+                        size="sm"
+                        width="auto"
+                        menuMinWidth={72}
+                        className="agent-drawer__rounds-select"
+                        value={String(maxReviewRounds)}
+                        options={[
+                          { value: "1", label: "1" },
+                          { value: "2", label: "2" },
+                          { value: "3", label: "3" },
+                        ]}
+                        onChange={(val) => setMaxReviewRounds(Number(val))}
+                      />
+                    </div>
                   </div>
                 </div>
               )}
@@ -1302,7 +1356,7 @@ export function AgentChatDrawer({
                             onChange={(nextModel) =>
                               setParticipants((prev) =>
                                 prev.map((item, i) =>
-                                  i === idx ? { ...item, model: nextModel } : item,
+                                  i === idx ? { ...item, model: nextModel, providerId: providerFor(nextModel) } : item,
                                 ),
                               )
                             }
@@ -1583,6 +1637,7 @@ export function AgentChatDrawer({
               {actionsMenuOpen && (
                 <>
                   <div className="agent-drawer__menu-divider" />
+                  {!codex && (
                   <button
                     type="button"
                     role="menuitem"
@@ -1606,6 +1661,7 @@ export function AgentChatDrawer({
                       </span>
                     </span>
                   </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
@@ -1670,6 +1726,23 @@ export function AgentChatDrawer({
                 </button>
               ))}
             </div>
+            {s.codexEnabled && (s.antigravityEnabled ? (
+              <SelectField
+                label={t("settings.codex.provider")}
+                hideLabel
+                size="sm"
+                width="auto"
+                menuMinWidth={132}
+                className="agent-drawer__provider-select"
+                value={providerId}
+                disabled={streaming || compacting}
+                options={[
+                  { value: "antigravity", label: "Antigravity" },
+                  { value: "codex", label: "Codex" },
+                ]}
+                onChange={(val) => switchProvider(val)}
+              />
+            ) : <span className="agent-drawer__hint">Codex</span>)}
             {referencedChatIds.length > 0 && (
               <button
                 type="button"
@@ -1754,7 +1827,7 @@ export function AgentChatDrawer({
               {tab === "chat" && (
                 <AgentModelPicker
                   value={model}
-                  models={models}
+                  models={models.filter(m => m.providerId === providerId)}
                   align="right"
                   placement="up"
                   compact
@@ -1775,7 +1848,7 @@ export function AgentChatDrawer({
                   icon="stop"
                   onClick={() => {
                     if (activeTurnRef.current) {
-                      void api.agentsCancelTurn("antigravity", activeTurnRef.current);
+                      void api.agentsCancelTurn(providerId, activeTurnRef.current);
                     }
                   }}
                 >

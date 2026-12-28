@@ -14,6 +14,7 @@ import { AgentModelPicker } from "../editor/AgentModelPicker";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { M3LoadingIndicator } from "../ui/M3LoadingIndicator";
+import { SelectField } from "../ui/SelectField";
 import { SwitchControl } from "../ui/SwitchControl";
 
 export interface AntigravityIntegrationCardProps {
@@ -52,7 +53,7 @@ export function AntigravityIntegrationCard({
     setLoading(true);
     setError(null);
     try {
-      const list = await api.agentsGetStatus();
+      const list = await api.agentsGetStatus("antigravity");
       const agy = list.find((item) => item.providerId === "antigravity") ?? null;
       setStatus(agy);
       if (agy?.cliInstalled) {
@@ -266,27 +267,27 @@ export function AntigravityIntegrationCard({
             </div>
 
             {(s.antigravityAutoCompact ?? true) && (
-              <div className="settings-size-row" style={{ alignItems: "center", gap: 10 }}>
-                <label className="form-field__label" style={{ margin: 0 }}>
+              <div className="settings-inline-select-row">
+                <span className="settings-inline-select-row__label">
                   {t("settings.antigravity.autoCompactThresholdLabel")}
-                </label>
-                <select
-                  className="form-input"
-                  style={{ width: "auto", minWidth: 96 }}
-                  value={s.antigravityAutoCompactThreshold ?? 85}
-                  aria-label={t("settings.antigravity.autoCompactThresholdLabel")}
-                  onChange={(e) =>
+                </span>
+                <SelectField
+                  label={t("settings.antigravity.autoCompactThresholdLabel")}
+                  hideLabel
+                  width="compact"
+                  menuMinWidth={112}
+                  value={String(s.antigravityAutoCompactThreshold ?? 85)}
+                  options={[75, 80, 85, 90].map((n) => ({
+                    value: String(n),
+                    label: `${n}%`,
+                  }))}
+                  onChange={(val) =>
                     onUpdateSettings({
                       ...s,
-                      antigravityAutoCompactThreshold: Number(e.target.value),
+                      antigravityAutoCompactThreshold: Number(val),
                     })
                   }
-                >
-                  <option value={75}>75%</option>
-                  <option value={80}>80%</option>
-                  <option value={85}>85%</option>
-                  <option value={90}>90%</option>
-                </select>
+                />
               </div>
             )}
 

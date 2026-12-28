@@ -27,8 +27,16 @@ impl CloudAgentRegistry {
     pub fn with_defaults() -> Self {
         let mut reg = Self::empty();
         reg.register(Arc::new(AntigravityProvider::new()));
-        // Future cloud agents (such as GPT Astra in src/astra/) register here.
+        reg.register(Arc::new(crate::codex::CodexProvider::default()));
         reg
+    }
+
+    pub fn filtered(&self, enabled: impl Fn(&str) -> bool) -> Self {
+        let mut registry = Self::empty();
+        for provider in self.providers.values().filter(|p| enabled(p.id())) {
+            registry.register(Arc::clone(provider));
+        }
+        registry
     }
 
     pub fn register(&mut self, provider: Arc<dyn CloudAgentProvider>) {

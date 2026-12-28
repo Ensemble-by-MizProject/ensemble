@@ -152,7 +152,7 @@ export const filPHSettings = {
   "settings.mcp.otherClientsDescBefore": "Sa kahit anong MCP client na may stdio support, i-set ang command sa path ng Ensemble executable at idagdag ang",
   "settings.mcp.otherClientsDescAfter": "bilang argument nito. Ini-install din ng Install MCP Client Config ang bundled writing skills locally.",
   "settings.mcp.localModelSummary": "Local model options",
-  "settings.mcp.puristHiddenNote": "Purist mode active: nakatago ang Antigravity, local llama.cpp controls, at ang Agent drawer habang naka-off ang AI & MCP access.",
+  "settings.mcp.puristHiddenNote": "Purist mode active: nakatago ang Antigravity, Codex, local llama.cpp controls, at ang Agent drawer habang naka-off ang AI & MCP access.",
 
   // Plugins & Security
   "settings.plugins.heading": "Plugins & Security Sandbox",
@@ -332,6 +332,18 @@ export const filPHSettings = {
   "settings.customizer.previewHint": "Sa preview panel lang muna makikita ang changes hanggang i-click mo ang I-apply ang Changes. Live na nag-uupdate ang contrast ratios para malinaw basahin.",
 
   // Antigravity Native Integration
+  "settings.codex.provider": "Provider ng agent",
+  "settings.codex.enable": "Gamitin ang Codex sa editor",
+  "settings.codex.privacy": "Ipapadala ng Codex ang mga prompt at ibinahaging konteksto ng project sa pinili mong provider. Lokal na sine-save ng CLI ang mga chat.",
+  "settings.codex.missing": "I-install ang Codex CLI, saka patakbuhin ang codex login sa terminal.",
+  "settings.codex.checking": "Sinusuri ang Codex…",
+  "settings.codex.connect": "Irehistro ang MCP bridge",
+  "settings.codex.connected": "Nakarehistro ang Ensemble sa Codex.",
+  "settings.codex.failed": "Hindi mairehistro ang Ensemble. Tingnan ang codex mcp list at subukang muli.",
+  "settings.codex.bridge": "Irehistro ang app sa Codex profile mo para magamit ang mga tool ng Ensemble. Magagamit din ito ng ibang Codex session habang naka-on ang MCP. Patakbuhin ang codex mcp remove ensemble para alisin ito.",
+  "settings.codex.model": "Default na modelo ng Codex",
+  "settings.codex.context": "Pumili ng modelo para gamitin ang pinakamalaking alam na context window nito. Ginagamit ng Auto ang settings ng CLI. Tantiya ang kapasidad hanggang sa iulat ito ng Codex.",
+
   "settings.antigravity.heading": "Google Antigravity Integration",
   "settings.antigravity.subtitle": "I-connect ang Ensemble sa local agy CLI mo para sa native plugin/MCP/skills setup, quota-aware orchestration, at in-editor Agent drawer. Kailangan naka-install at naka-login ang agy CLI sa terminal.",
   "settings.antigravity.refresh": "I-refresh ang Status",

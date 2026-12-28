@@ -249,10 +249,10 @@ pub async fn run_orchestrated_turn(
                     turn_id: format!("{}-exec-{}", req.turn_id, round),
                     provider_id: worker.id().to_string(),
                     prompt: worker_prompt,
-                    model: req.worker_model.clone(),
+                    model: if chosen_worker_id == req.worker_provider { req.worker_model.clone() } else { None },
                     effort: req.effort,
                     execution_mode: req.execution_mode,
-                    conversation_id: if round == 1 {
+                    conversation_id: if round == 1 && chosen_worker_id == req.worker_provider {
                         req.conversation_id.clone()
                     } else {
                         None

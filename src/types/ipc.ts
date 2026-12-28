@@ -531,12 +531,17 @@ export interface AppSettingsDto {
   uiCornerStyle: UiCornerStyle;
   uiDensity: UiDensityStyle;
   uiButtonFeel: UiButtonFeel;
+  codexEnabled: boolean;
   antigravityEnabled: boolean;
   antigravityExecutionMode: AgentExecutionMode;
+  codexDefaultModel: string;
   antigravityDefaultModel: string;
+  codexDefaultEffort: AgentEffortLevel;
   antigravityDefaultEffort: AgentEffortLevel;
   antigravityChromiumPath: string;
   antigravityShowThoughts?: boolean;
+  codexAutoCompact: boolean;
+  codexAutoCompactThreshold: number;
   antigravityAutoCompact?: boolean;
   antigravityAutoCompactThreshold?: number;
   editorAgentPanelOpen: boolean;

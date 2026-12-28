@@ -30,6 +30,9 @@ export interface SelectFieldProps {
   error?: string;
   disabled?: boolean;
   hideLabel?: boolean;
+  size?: "sm" | "md";
+  width?: "full" | "md" | "compact" | "auto";
+  menuMinWidth?: number;
   className?: string;
 }
 
@@ -44,6 +47,9 @@ export function SelectField({
   error,
   disabled = false,
   hideLabel = false,
+  size = "md",
+  width = "full",
+  menuMinWidth,
   className = "",
 }: SelectFieldProps) {
   const { t } = useI18n();
@@ -82,14 +88,16 @@ export function SelectField({
     const estimatedH = Math.min(240, Math.max(44, options.length * 38 + 10));
     const openUp = spaceBelow < Math.min(estimatedH, 180) && spaceAbove > spaceBelow;
 
-    const width = Math.min(Math.max(rect.width, 160), Math.max(160, vw - margin * 2));
-    const left = Math.min(Math.max(margin, rect.left), Math.max(margin, vw - width - margin));
+    const minMenuW = menuMinWidth ?? (size === "sm" ? 112 : 148);
+    const maxViewportW = Math.max(80, vw - margin * 2);
+    const computedWidth = Math.min(Math.max(rect.width, minMenuW), maxViewportW);
+    const left = Math.min(Math.max(margin, rect.left), Math.max(margin, vw - computedWidth - margin));
 
     if (openUp) {
       setMenuStyle({
         position: "fixed",
         left,
-        width,
+        width: computedWidth,
         bottom: vh - rect.top + gap,
         top: undefined,
         maxHeight: Math.max(100, Math.min(240, spaceAbove - gap)),
@@ -98,13 +106,13 @@ export function SelectField({
       setMenuStyle({
         position: "fixed",
         left,
-        width,
+        width: computedWidth,
         top: rect.bottom + gap,
         bottom: undefined,
         maxHeight: Math.max(100, Math.min(240, spaceBelow - gap)),
       });
     }
-  }, [options.length]);
+  }, [options.length, menuMinWidth, size]);
 
   useLayoutEffect(() => {
     if (!open) {
@@ -205,8 +213,13 @@ export function SelectField({
 
   const hasError = Boolean(error);
 
+  const sizeClass = size === "sm" ? " select-field--sm" : "";
+  const widthClass = width !== "full" ? ` select-field--w-${width}` : "";
+
   return (
-    <div className={`select-field${hasError ? " has-error" : ""}${disabled ? " is-disabled" : ""}${className ? ` ${className}` : ""}`}>
+    <div
+      className={`select-field${sizeClass}${widthClass}${hasError ? " has-error" : ""}${disabled ? " is-disabled" : ""}${className ? ` ${className}` : ""}`}
+    >
       <label
         id={labelId}
         htmlFor={fieldId}
@@ -235,8 +248,8 @@ export function SelectField({
             {selectedOption ? selectedOption.label : resolvedPlaceholder}
           </span>
           <Icon
-            name={open ? "keyboard_arrow_up" : "keyboard_arrow_down"}
-            size={18}
+            name="keyboard_arrow_down"
+            size={size === "sm" ? 16 : 18}
             className="select-field__chevron"
           />
         </button>

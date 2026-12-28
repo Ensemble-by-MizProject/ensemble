@@ -152,7 +152,7 @@ export const enSettings = {
   "settings.mcp.otherClientsDescBefore": "In any MCP client that supports stdio, set the command to the path of the Ensemble executable and add",
   "settings.mcp.otherClientsDescAfter": "as its argument. Install MCP Client Config also installs the bundled writing skills locally.",
   "settings.mcp.localModelSummary": "Local model options",
-  "settings.mcp.puristHiddenNote": "Purist mode active: Antigravity, local llama.cpp controls, and the editor Agent drawer stay hidden while AI & MCP access is turned off.",
+  "settings.mcp.puristHiddenNote": "Purist mode active: Antigravity, Codex, local llama.cpp controls, and the editor Agent drawer stay hidden while AI & MCP access is turned off.",
 
   // Plugins & Security
   "settings.plugins.heading": "Plugins & Security Sandbox",
@@ -332,6 +332,18 @@ export const enSettings = {
   "settings.customizer.previewHint": "Preview changes stay local to this panel until you select Apply Changes. Contrast ratios update live to keep buttons and links readable.",
 
   // Antigravity Native Integration
+  "settings.codex.provider": "Agent provider",
+  "settings.codex.enable": "Use Codex in the editor",
+  "settings.codex.privacy": "Codex sends prompts and shared project context to your configured provider. The CLI saves chat threads locally.",
+  "settings.codex.missing": "Install the Codex CLI, then run codex login in a terminal.",
+  "settings.codex.checking": "Checking Codex…",
+  "settings.codex.connect": "Register MCP bridge",
+  "settings.codex.connected": "Ensemble is registered in Codex.",
+  "settings.codex.failed": "Could not register Ensemble. Check codex mcp list and retry.",
+  "settings.codex.bridge": "Register this app in your Codex profile to use Ensemble tools. Other Codex sessions can also use this bridge while MCP is on. Run codex mcp remove ensemble to unregister it.",
+  "settings.codex.model": "Default Codex model",
+  "settings.codex.context": "Choose a model to request its largest known context window. Auto uses your CLI settings. The context meter estimates capacity until Codex reports it.",
+
   "settings.antigravity.heading": "Google Antigravity Integration",
   "settings.antigravity.subtitle": "Connect Ensemble to your local agy CLI for native plugin/MCP/skills setup, quota-aware orchestration, and the in-editor Agent drawer. Requires agy CLI installed and signed in via terminal.",
   "settings.antigravity.refresh": "Refresh Status",

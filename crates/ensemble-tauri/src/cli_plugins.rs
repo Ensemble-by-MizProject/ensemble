@@ -163,6 +163,9 @@ pub enum AgentCliAction {
     },
     /// Run a HAA2A (Human and Agent to Agent) group chat round or plan & execute with a cheaper model
     Haa2a {
+        /// Provider for every participant in this room
+        #[arg(long, default_value = "antigravity")]
+        provider: String,
         /// Turn order: in-order or all-at-once
         #[arg(long, default_value = "in-order")]
         order: String,
@@ -1964,11 +1967,12 @@ fn run_agent_cli(action: AgentCliAction) -> i32 {
                 if let Some(dir) = report.plugin_dir {
                     println!("  Plugin dir: {}", dir);
                 }
-                println!(
-                    "  Skills synced: {} bundled, {} community",
-                    report.bundled_skills_synced, report.community_skills_synced
-                );
-                println!("  MCP config updated: {}, agy mcp add: {}", report.mcp_config_updated, report.agy_mcp_registered);
+                if report.provider_id == "antigravity" {
+                    println!("  Skills synced: {} bundled, {} community",
+                        report.bundled_skills_synced, report.community_skills_synced);
+                    println!("  agy mcp add: {}", report.agy_mcp_registered);
+                }
+                println!("  MCP config updated: {}", report.mcp_config_updated);
                 for w in report.warnings {
                     println!("  Warning: {}", w);
                 }
@@ -2045,7 +2049,10 @@ fn run_agent_cli(action: AgentCliAction) -> i32 {
                     .await
                 };
                 match res {
-                    Ok(_) => {
+                    Ok(result) => {
+                        if !side_question && !result.conversation_id.is_empty() {
+                            eprintln!("Conversation ID: {}", result.conversation_id);
+                        }
                         println!();
                         0
                     }
@@ -2101,6 +2108,7 @@ fn run_agent_cli(action: AgentCliAction) -> i32 {
                     }
                     _ => {}
                 });
+                let registry = registry.filtered(|id| id == planner_provider || id == worker_provider);
                 let res = run_orchestrated_turn(
                     &registry,
                     OrchestratorRequest {
@@ -2149,6 +2157,7 @@ fn run_agent_cli(action: AgentCliAction) -> i32 {
                 }
             }
             AgentCliAction::Haa2a {
+                provider,
                 order,
                 agents,
                 execute_with,
@@ -2167,8 +2176,19 @@ fn run_agent_cli(action: AgentCliAction) -> i32 {
                         return 1;
                     }
                 };
+                let registry = registry.filtered(|id| id == provider);
+                if registry.get(&provider).is_none() {
+                    eprintln!("Unknown cloud agent provider '{provider}'.");
+                    return 1;
+                }
                 let participants: Vec<AgentParticipantConfig> = if agents.trim().is_empty() {
-                    default_haa2a_participants()
+                    default_haa2a_participants().into_iter().map(|mut p| {
+                        if p.provider_id != provider {
+                            p.provider_id = provider.clone();
+                            p.model = None;
+                        }
+                        p
+                    }).collect()
                 } else {
                     agents
                         .split(',')
@@ -2180,7 +2200,7 @@ fn run_agent_cli(action: AgentCliAction) -> i32 {
                             let (alias, model) = clean.split_once(':').unwrap_or((clean, ""));
                             Some(AgentParticipantConfig {
                                 alias: alias.trim().to_string(),
-                                provider_id: "antigravity".to_string(),
+                                provider_id: provider.clone(),
                                 model: (!model.trim().is_empty())
                                     .then(|| model.trim().to_string()),
                                 role: "Participant".to_string(),
@@ -2205,13 +2225,13 @@ fn run_agent_cli(action: AgentCliAction) -> i32 {
                         Haa2aPlanExecuteRequest {
                             turn_id: uuid::Uuid::new_v4().to_string(),
                             prompt: prompt_text,
-                            lead_provider: "antigravity".to_string(),
+                            lead_provider: provider.clone(),
                             lead_model: participants.first().and_then(|p| p.model.clone()),
                             lead_alias: participants
                                 .first()
                                 .map(|p| p.alias.clone())
                                 .unwrap_or_else(|| "Lead".to_string()),
-                            executor_provider: "antigravity".to_string(),
+                            executor_provider: provider.clone(),
                             executor_model: Some(execute_with.trim().to_string()),
                             executor_alias: "Executor".to_string(),
                             history: Vec::new(),

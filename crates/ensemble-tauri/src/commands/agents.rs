@@ -31,8 +31,29 @@ fn to_core_usage(u: &TokenUsageCounts) -> AgentTokenUsage {
     }
 }
 
+fn provider_enabled(s: &ensemble_theme::AppSettings, id: &str) -> bool {
+    s.allow_mcp_access && match id {
+        "antigravity" => s.antigravity_enabled,
+        "codex" => s.codex_enabled,
+        _ => false,
+    }
+}
+
+fn enabled_registry(state: &AppState) -> ensemble_third_party_agents_integration::CloudAgentRegistry {
+    let tm = ThemeManager::instance();
+    state.agent_registry.filtered(|id| provider_enabled(tm.settings(), id))
+}
+
+fn context_preferences(s: &ensemble_theme::AppSettings, id: &str) -> (&'static str, bool, u8) {
+    if id == "codex" {
+        ("codex", s.codex_auto_compact, s.codex_auto_compact_threshold.clamp(60, 95))
+    } else {
+        ("antigravity", s.antigravity_auto_compact, s.antigravity_auto_compact_threshold.clamp(60, 95))
+    }
+}
+
 fn ensure_ai_enabled(
-    require_antigravity: bool,
+    id: &str,
 ) -> AppResult<(String, AgentExecutionMode, AgentEffortLevel, String, String)> {
     let tm = ThemeManager::instance();
     let s = tm.settings();
@@ -41,15 +62,15 @@ fn ensure_ai_enabled(
             "AI and MCP integration is disabled in Ensemble Settings. Turn it on to use external agents.".to_string(),
         ));
     }
-    if require_antigravity && !s.antigravity_enabled {
+    if !provider_enabled(s, id) {
         return Err(AppError::Validation(
-            "Antigravity integration is disabled. Enable it in Settings > AI & MCP Server.".to_string(),
+            format!("Enable {id} in Settings > AI & MCP Server before sending a message."),
         ));
     }
     Ok((
-        s.antigravity_default_model.clone(),
-        AgentExecutionMode::from_setting(&s.antigravity_execution_mode),
-        AgentEffortLevel::from_setting(&s.antigravity_default_effort),
+        preferred_model(s, id).to_string(),
+        if id == "codex" { AgentExecutionMode::SafeMode } else { AgentExecutionMode::from_setting(&s.antigravity_execution_mode) },
+        AgentEffortLevel::from_setting(if id == "codex" { &s.codex_default_effort } else { &s.antigravity_default_effort }),
         s.antigravity_chromium_path.clone(),
         match s.mcp_access_mode {
             ensemble_theme::McpAccessMode::AskBeforeWrite => "ask-before-write".to_string(),
@@ -57,6 +78,15 @@ fn ensure_ai_enabled(
             ensemble_theme::McpAccessMode::ReadOnly => "read-only".to_string(),
         },
     ))
+}
+
+// A missing model inherits the saved preference. An explicit empty selection requests CLI Auto.
+fn selected_model(model: Option<String>, default: &str) -> Option<String> {
+    model.or_else(|| Some(default.to_string())).filter(|m| !m.trim().is_empty())
+}
+
+fn preferred_model<'a>(settings: &'a ensemble_theme::AppSettings, id: &str) -> &'a str {
+    if id == "codex" { &settings.codex_default_model } else { &settings.antigravity_default_model }
 }
 
 fn model_context_limit_tokens(model_id: &str) -> u64 {
@@ -166,9 +196,9 @@ pub struct CompactProjectChatResponse {
 fn compute_context_diagnostics(
     conv: &AgentConversation,
     model_override: Option<&str>,
-    auto_compact_enabled: bool,
-    auto_compact_threshold: u8,
+    preferences: (&str, bool, u8),
 ) -> ContextDiagnosticsDto {
+    let (pid, auto_compact_enabled, auto_compact_threshold) = preferences;
     let resolved_model = model_override
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -177,12 +207,16 @@ fn compute_context_diagnostics(
             conv.messages
                 .iter()
                 .rev()
-                .find(|m| !m.model.trim().is_empty())
+                .find(|m| m.provider_id == pid && !m.model.trim().is_empty())
                 .map(|m| m.model.clone())
         })
         .unwrap_or_default();
 
-    let limit = model_context_limit_tokens(&resolved_model);
+    let limit = if pid == "codex" {
+        ensemble_third_party_agents_integration::codex::context_limit(&resolved_model).unwrap_or(200_000)
+    } else {
+        model_context_limit_tokens(&resolved_model)
+    };
     let active_start = conv.compacted_up_to_count.min(conv.messages.len());
     let active_slice = &conv.messages[active_start..];
 
@@ -301,7 +335,7 @@ fn compute_context_diagnostics(
     ContextDiagnosticsDto {
         chat_id: conv.chat_id.clone(),
         model_id: resolved_model.clone(),
-        model_display_name: friendly_model_name(&resolved_model),
+        model_display_name: if pid == "codex" && resolved_model.is_empty() { "Auto (Codex)".into() } else { friendly_model_name(&resolved_model) },
         context_limit_tokens: limit,
         used_tokens,
         percent_used: (percent_used * 10.0).round() / 10.0,
@@ -474,7 +508,7 @@ async fn compact_conversation_internal(
         let can_call_provider = {
             let tm = ThemeManager::instance();
             let s = tm.settings();
-            s.allow_mcp_access && s.antigravity_enabled
+            provider_enabled(s, provider_id)
         };
         if can_call_provider {
             if let Some(provider) = state.agent_registry.get(provider_id) {
@@ -516,7 +550,7 @@ async fn compact_conversation_internal(
                             turn_id: format!("compact-{}", Utc::now().timestamp_millis()),
                             provider_id: provider_id.to_string(),
                             prompt: compact_prompt,
-                            model: model.or_else(|| Some("gemini-helium-low".to_string())),
+                            model: model.or_else(|| (provider_id == "antigravity").then(|| "gemini-helium-low".to_string())),
                             effort: AgentEffortLevel::Low,
                             execution_mode: AgentExecutionMode::SafeMode,
                             conversation_id: None,
@@ -603,6 +637,7 @@ fn format_conv_stats_summary(conv: &AgentConversation) -> String {
 
 #[tauri::command]
 pub async fn agents_get_status(
+    provider_id: Option<String>,
     state: State<'_, AppState>,
 ) -> AppResult<Vec<AgentProviderStatus>> {
     let chromium_override = {
@@ -612,6 +647,7 @@ pub async fn agents_get_status(
     };
     Ok(state
         .agent_registry
+        .filtered(|id| provider_id.as_deref().is_none_or(|requested| requested == id))
         .detect_all_statuses(chromium_override.as_deref())
         .await)
 }
@@ -654,8 +690,7 @@ pub async fn agents_get_peer_quota_board(
         let raw = tm.settings().antigravity_chromium_path.trim().to_string();
         (!raw.is_empty()).then_some(raw)
     };
-    Ok(state
-        .agent_registry
+    Ok(enabled_registry(&state)
         .build_peer_quota_board(chromium_override.as_deref())
         .await)
 }
@@ -710,7 +745,33 @@ pub async fn agents_set_antigravity_enabled(
     let mut tm = ThemeManager::instance();
     tm.update_settings(|s| {
         s.antigravity_enabled = enabled;
-        if !enabled {
+        if !enabled && !s.codex_enabled {
+            s.editor_agent_panel_open = false;
+        }
+    });
+    Ok(build_current_theme_state(&tm))
+}
+
+#[tauri::command]
+pub async fn agents_set_codex_enabled(
+    enabled: bool,
+    state: State<'_, AppState>,
+) -> AppResult<ThemeStateDto> {
+    if enabled {
+        let provider = state.agent_registry.get("codex")
+            .ok_or_else(|| AppError::Validation("Codex provider unavailable.".into()))?;
+        let status = provider.detect_status(None).await;
+        if !status.cli_installed || !status.signed_in {
+            return Err(AppError::Validation("Install the Codex CLI and run 'codex login' first.".into()));
+        }
+    }
+    let mut tm = ThemeManager::instance();
+    if enabled && !tm.settings().allow_mcp_access {
+        return Err(AppError::Validation("Enable AI & MCP Server first.".into()));
+    }
+    tm.update_settings(|s| {
+        s.codex_enabled = enabled;
+        if !enabled && !s.antigravity_enabled {
             s.editor_agent_panel_open = false;
         }
     });
@@ -798,29 +859,23 @@ pub fn agents_clear_project_chat(
 }
 
 #[tauri::command]
-pub fn agents_get_context_diagnostics(
+pub async fn agents_get_context_diagnostics(
     project_key: String,
     chat_id: Option<String>,
     model: Option<String>,
+    provider_id: Option<String>,
 ) -> AppResult<ContextDiagnosticsDto> {
+    let pid = provider_id.as_deref().unwrap_or("antigravity");
     let store = AgentChatStore::from_app_paths();
     let conv = store
         .load_or_create_conversation(&project_key, chat_id.as_deref())
         .map_err(AppError::Validation)?;
     let settings = ThemeManager::instance().settings().clone();
-    let effective_model = model
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            let m = settings.antigravity_default_model.trim();
-            (!m.is_empty()).then_some(m)
-        });
+    let effective_model = selected_model(model, preferred_model(&settings, pid));
     Ok(compute_context_diagnostics(
         &conv,
-        effective_model,
-        settings.antigravity_auto_compact,
-        settings.antigravity_auto_compact_threshold,
+        effective_model.as_deref(),
+        context_preferences(&settings, pid),
     ))
 }
 
@@ -840,13 +895,7 @@ pub async fn agents_compact_project_chat(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("antigravity");
-    let model = payload
-        .model
-        .filter(|m| !m.trim().is_empty())
-        .or_else(|| {
-            let m = settings.antigravity_default_model.trim();
-            (!m.is_empty()).then(|| m.to_string())
-        });
+    let model = selected_model(payload.model, preferred_model(&settings, pid));
 
     let (summary_text, messages_compacted, tokens_saved) = compact_conversation_internal(
         &state,
@@ -862,8 +911,7 @@ pub async fn agents_compact_project_chat(
     let diagnostics = compute_context_diagnostics(
         &conv,
         model.as_deref(),
-        settings.antigravity_auto_compact,
-        settings.antigravity_auto_compact_threshold,
+        context_preferences(&settings, pid),
     );
     Ok(CompactProjectChatResponse {
         compaction_count: conv.compaction_count,
@@ -950,7 +998,7 @@ pub async fn agents_send_message(
     state: State<'_, AppState>,
 ) -> AppResult<SendAgentMessageResponse> {
     let (default_model, default_mode, default_effort, chromium_path, mcp_access_mode) =
-        ensure_ai_enabled(true)?;
+        ensure_ai_enabled(&payload.provider_id)?;
     let trimmed_prompt = payload.prompt.trim().to_string();
     if trimmed_prompt.is_empty() {
         return Err(AppError::Validation("Enter a message before sending.".to_string()));
@@ -962,10 +1010,7 @@ pub async fn agents_send_message(
         let mut conv = store
             .load_or_create_conversation(&payload.project_key, payload.chat_id.as_deref())
             .map_err(AppError::Validation)?;
-        let model = payload
-            .model
-            .filter(|m| !m.trim().is_empty())
-            .or_else(|| (!default_model.trim().is_empty()).then_some(default_model));
+        let model = selected_model(payload.model, &default_model);
         let (summary_text, messages_compacted, tokens_saved) = compact_conversation_internal(
             &state,
             &mut conv,
@@ -1024,10 +1069,7 @@ pub async fn agents_send_message(
         .as_deref()
         .map(AgentEffortLevel::from_setting)
         .unwrap_or(default_effort);
-    let model = payload
-        .model
-        .filter(|m| !m.trim().is_empty())
-        .or_else(|| (!default_model.trim().is_empty()).then_some(default_model));
+    let model = selected_model(payload.model, &default_model);
     let chromium_override = (!chromium_path.trim().is_empty()).then_some(chromium_path);
 
     let store = AgentChatStore::from_app_paths();
@@ -1072,22 +1114,19 @@ pub async fn agents_send_message(
     let _ = store.save_conversation(&conv);
 
     // Auto-compact before dispatching if the conversation is approaching the model context limit.
-    let (auto_compact_on, auto_compact_pct) = {
+    let preferences = {
         let tm = ThemeManager::instance();
         let s = tm.settings();
-        (
-            s.antigravity_auto_compact,
-            s.antigravity_auto_compact_threshold.clamp(60, 95),
-        )
+        context_preferences(s, &payload.provider_id)
     };
+    let (_, auto_compact_on, auto_compact_pct) = preferences;
     if auto_compact_on {
         let active_msgs = conv.messages.len().saturating_sub(conv.compacted_up_to_count);
         if active_msgs >= 6 {
             let pre_diag = compute_context_diagnostics(
                 &conv,
                 model.as_deref(),
-                auto_compact_on,
-                auto_compact_pct,
+                preferences,
             );
             if pre_diag.percent_used >= f64::from(auto_compact_pct) {
                 let _ = app_handle.emit(
@@ -1149,8 +1188,13 @@ pub async fn agents_send_message(
         let worker_provider = payload
             .worker_provider
             .unwrap_or_else(|| payload.provider_id.clone());
+        ensure_ai_enabled(&planner_provider)?;
+        ensure_ai_enabled(&worker_provider)?;
+        let planner_default = (planner_provider == payload.provider_id).then(|| model.clone()).flatten();
+        let worker_default = (worker_provider == payload.provider_id).then(|| model.clone()).flatten();
+        let registry = state.agent_registry.filtered(|id| id == planner_provider || id == worker_provider);
         run_orchestrated_turn(
-            &state.agent_registry,
+            &registry,
             OrchestratorRequest {
                 turn_id: payload.turn_id.clone(),
                 prompt: effective_prompt,
@@ -1158,13 +1202,13 @@ pub async fn agents_send_message(
                 planner_model: payload
                     .planner_model
                     .filter(|s| !s.trim().is_empty())
-                    .or_else(|| model.clone()),
+                    .or(planner_default),
                 planner_alias: payload.planner_alias,
                 worker_provider,
                 worker_model: payload
                     .worker_model
                     .filter(|s| !s.trim().is_empty())
-                    .or_else(|| model.clone()),
+                    .or(worker_default),
                 worker_alias: payload.worker_alias,
                 effort,
                 execution_mode,
@@ -1273,10 +1317,12 @@ pub async fn agents_send_message(
             }
             result.response_text = cleaned_response;
         }
+        let alias = state.agent_registry.get(&result.provider_id)
+            .map(|p| p.display_name()).unwrap_or("Agent");
         let usage_core = to_core_usage(&result.usage_tokens);
         AgentChatStore::record_agent_turn_stats(
             &mut conv,
-            "Antigravity",
+            alias,
             &result.provider_id,
             &result.model,
             "chat",
@@ -1289,7 +1335,7 @@ pub async fn agents_send_message(
             id: format!("{}-assistant", payload.turn_id),
             chat_id: conv.chat_id.clone(),
             role: "assistant".to_string(),
-            sender_alias: "Antigravity".to_string(),
+            sender_alias: alias.to_string(),
             provider_id: result.provider_id.clone(),
             model: result.model.clone(),
             turn_kind: "chat".to_string(),
@@ -1350,8 +1396,11 @@ pub async fn agents_run_haa2a_turn(
     app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<RunHaa2aTurnResponse> {
+    let pid = payload.lead_provider.clone()
+        .or_else(|| payload.participants.first().map(|p| p.provider_id.clone()))
+        .unwrap_or_else(|| "antigravity".into());
     let (_default_model, default_mode, default_effort, chromium_path, mcp_access_mode) =
-        ensure_ai_enabled(true)?;
+        ensure_ai_enabled(&pid)?;
     let trimmed_prompt = payload.prompt.trim().to_string();
     if trimmed_prompt.is_empty() {
         return Err(AppError::Validation("Enter a message for the HAA2A room.".to_string()));
@@ -1426,22 +1475,19 @@ pub async fn agents_run_haa2a_turn(
     conv.updated_at = Utc::now().to_rfc3339();
     let _ = store.save_conversation(&conv);
 
-    let (auto_compact_on, auto_compact_pct) = {
+    let preferences = {
         let tm = ThemeManager::instance();
         let s = tm.settings();
-        (
-            s.antigravity_auto_compact,
-            s.antigravity_auto_compact_threshold.clamp(60, 95),
-        )
+        context_preferences(s, &pid)
     };
+    let (_, auto_compact_on, auto_compact_pct) = preferences;
     if auto_compact_on {
         let active_msgs = conv.messages.len().saturating_sub(conv.compacted_up_to_count);
         if active_msgs >= 6 {
             let pre_diag = compute_context_diagnostics(
                 &conv,
                 payload.lead_model.as_deref(),
-                auto_compact_on,
-                auto_compact_pct,
+                preferences,
             );
             if pre_diag.percent_used >= f64::from(auto_compact_pct) {
                 let _ = app_handle.emit(
@@ -1459,7 +1505,7 @@ pub async fn agents_run_haa2a_turn(
                     &state,
                     &mut conv,
                     None,
-                    "antigravity",
+                    &pid,
                     payload.lead_model.clone(),
                     true,
                 )
@@ -1492,12 +1538,12 @@ pub async fn agents_run_haa2a_turn(
     let result = if effective_plan_and_execute {
         let lead_provider = payload
             .lead_provider
-            .unwrap_or_else(|| "antigravity".to_string());
+            .unwrap_or_else(|| pid.clone());
         let executor_provider = payload
             .executor_provider
-            .unwrap_or_else(|| "antigravity".to_string());
+            .unwrap_or_else(|| pid.clone());
         run_haa2a_plan_and_execute(
-            &state.agent_registry,
+            &enabled_registry(&state),
             Haa2aPlanExecuteRequest {
                 turn_id: payload.turn_id.clone(),
                 prompt: effective_prompt,
@@ -1532,7 +1578,7 @@ pub async fn agents_run_haa2a_turn(
             .map(Haa2aTurnOrder::from_setting)
             .unwrap_or(Haa2aTurnOrder::InOrder);
         run_haa2a_discussion(
-            &state.agent_registry,
+            &enabled_registry(&state),
             Haa2aTurnRequest {
                 turn_id: payload.turn_id.clone(),
                 prompt: effective_prompt,
@@ -1619,7 +1665,7 @@ pub async fn agents_ask_side_question(
     app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<AgentTurnResult> {
-    let (default_model, _mode, default_effort, _chromium, _mcp_mode) = ensure_ai_enabled(true)?;
+    let (default_model, _mode, default_effort, _chromium, _mcp_mode) = ensure_ai_enabled(&payload.provider_id)?;
     let question = payload.question.trim().to_string();
     if question.is_empty() {
         return Err(AppError::Validation("Enter a side question first.".to_string()));
@@ -1628,10 +1674,7 @@ pub async fn agents_ask_side_question(
         .agent_registry
         .get(&payload.provider_id)
         .ok_or_else(|| AppError::Validation(format!("Unknown provider '{}'.", payload.provider_id)))?;
-    let model = payload
-        .model
-        .filter(|m| !m.trim().is_empty())
-        .or_else(|| (!default_model.trim().is_empty()).then_some(default_model));
+    let model = selected_model(payload.model, &default_model);
     let effort = payload
         .effort
         .as_deref()
@@ -1668,12 +1711,38 @@ pub fn agents_cancel_turn(
     let Some(provider) = state.agent_registry.get(&provider_id) else {
         return Ok(false);
     };
-    Ok(provider.cancel_turn(&turn_id))
+    let mut cancelled = provider.cancel_turn(&turn_id);
+    for peer in state.agent_registry.list() {
+        if peer.id() != provider.id() {
+            cancelled |= peer.cancel_turn(&turn_id);
+        }
+    }
+    Ok(cancelled)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_auto_overrides_a_saved_model() {
+        assert_eq!(selected_model(None, "writer").as_deref(), Some("writer"));
+        assert_eq!(selected_model(Some(String::new()), "writer"), None);
+    }
+
+    #[test]
+    fn codex_is_opt_in_and_respects_master_switch() {
+        let mut s = ensemble_theme::AppSettings { allow_mcp_access: true, ..Default::default() };
+        assert!(!provider_enabled(&s, "codex"));
+        s.codex_enabled = true;
+        assert!(provider_enabled(&s, "codex"));
+        assert!(!provider_enabled(&s, "antigravity"));
+        assert!(!provider_enabled(&s, "unknown"));
+        s.codex_auto_compact_threshold = 99;
+        assert_eq!(context_preferences(&s, "codex"), ("codex", true, 95));
+        s.allow_mcp_access = false;
+        assert!(!provider_enabled(&s, "codex"));
+    }
 
     #[test]
     fn slash_command_parser_handles_plan_follow_up_and_grill_me() {

@@ -19,6 +19,7 @@ import type {
 } from "../../types/ipc";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { SelectField } from "../ui/SelectField";
 import { M3LoadingIndicator } from "../ui/M3LoadingIndicator";
 import { EmptyStateCard, ErrorStateCard } from "../ui/StateCards";
 import { AltchaStatusBadge, type AltchaBadgeStatus } from "./AltchaStatusBadge";
@@ -1186,21 +1187,16 @@ export function MarketplaceItemDetailView({
                           onSubmit={(e) => void handleSubmitReport(e)}
                         >
                           <div className="marketplace-comment-field">
-                            <label htmlFor={`report-reason-${comment.id}`}>
-                              {t("marketplace.comments.reasonLabel")}
-                            </label>
-                            <select
+                            <SelectField
                               id={`report-reason-${comment.id}`}
-                              className="marketplace-comment-input"
+                              label={t("marketplace.comments.reasonLabel")}
                               value={reportReason}
-                              onChange={(e) => setReportReason(e.target.value as ReportReasonValue)}
-                            >
-                              {reportReasonOptions.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
+                              options={reportReasonOptions.map((opt) => ({
+                                value: opt.value,
+                                label: opt.label,
+                              }))}
+                              onChange={(val) => setReportReason(val as ReportReasonValue)}
+                            />
                           </div>
                           <div className="marketplace-comment-field">
                             <label htmlFor={`report-details-${comment.id}`}>

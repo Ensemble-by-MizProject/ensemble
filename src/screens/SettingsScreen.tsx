@@ -3,6 +3,7 @@ import { useI18n, type TranslationKey, type UiLanguageCode } from "../i18n";
 import { api } from "../lib/tauri";
 import { LocalModelForm } from "../components/LocalModelForm";
 import { AppearanceCustomizerCard } from "../components/settings/AppearanceCustomizerCard";
+import { CodexIntegrationCard } from "../components/settings/CodexIntegrationCard";
 import { AntigravityIntegrationCard } from "../components/settings/AntigravityIntegrationCard";
 import { InsecureHttpWarningModal } from "../components/modals/InsecureHttpWarningModal";
 import { Button } from "../components/ui/Button";
@@ -105,7 +106,7 @@ export const CATEGORIES: CategoryMeta[] = [
     id: "mcp",
     label: "AI & MCP Server",
     icon: "hub",
-    keywords: "mcp ipc streamable http bearer 26303 ask write read-only approval revision reload client config revoke llama.cpp local model prompt antigravity agy agent quota orchestrator side question chromium",
+    keywords: "mcp ipc streamable http bearer 26303 ask write read-only approval revision reload client config revoke llama.cpp local model prompt antigravity agy openai codex agent quota orchestrator side question chromium",
   },
   {
     id: "plugins",
@@ -568,7 +569,7 @@ export function SettingsScreen({
   const showMcpServer = isSearching
     ? matchesFilter(
         normalizedQuery,
-        "ai embedded mcp server local ipc streamable http bearer 26303 ask write read-only approval revision reload install client config reset mcp defaults antigravity agy agent quota orchestrator side question chromium",
+        "ai embedded mcp server local ipc streamable http bearer 26303 ask write read-only approval revision reload install client config reset mcp defaults antigravity agy openai codex agent quota orchestrator side question chromium",
         mcpStatus.endpoint || mcpStatus.ipcPath,
       )
     : activeCategory === "mcp";
@@ -875,16 +876,18 @@ export function SettingsScreen({
                     </p>
                   </div>
                 </div>
-                <SelectField
-                  label={t("settings.languageSelectLabel")}
-                  value={themeState.settings.uiLanguage ?? "en"}
-                  options={locales.map((loc) => ({
-                    value: loc.code,
-                    label: loc.label,
-                  }))}
-                  helperText={t("settings.languageHelper")}
-                  onChange={(val) => updateSetting("uiLanguage", val as UiLanguageCode)}
-                />
+                <div className="settings-select-constrained">
+                  <SelectField
+                    label={t("settings.languageSelectLabel")}
+                    value={themeState.settings.uiLanguage ?? "en"}
+                    options={locales.map((loc) => ({
+                      value: loc.code,
+                      label: loc.label,
+                    }))}
+                    helperText={t("settings.languageHelper")}
+                    onChange={(val) => updateSetting("uiLanguage", val as UiLanguageCode)}
+                  />
+                </div>
               </section>
             )}
 
@@ -992,13 +995,15 @@ export function SettingsScreen({
                   </div>
                 </div>
 
-                <SelectField
-                  label={t("settings.menuStyle.label")}
-                  value={themeState.settings.contextMenuStyle || "material-expressive"}
-                  options={menuStyleOptions}
-                  helperText={t("settings.menuStyle.helper")}
-                  onChange={(val) => updateSetting("contextMenuStyle", val as ContextMenuStyle)}
-                />
+                <div className="settings-select-constrained">
+                  <SelectField
+                    label={t("settings.menuStyle.label")}
+                    value={themeState.settings.contextMenuStyle || "material-expressive"}
+                    options={menuStyleOptions}
+                    helperText={t("settings.menuStyle.helper")}
+                    onChange={(val) => updateSetting("contextMenuStyle", val as ContextMenuStyle)}
+                  />
+                </div>
               </section>
             )}
 
@@ -1324,42 +1329,34 @@ export function SettingsScreen({
                     disabled={!themeState.settings.allowMcpAccess}
                     onChange={(checked) => updateSetting("mcpAllowFullChapterRead", checked)}
                   />
-                  <div
-                    className="settings-size-row"
-                    style={{
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 12,
-                      padding: "6px 2px",
-                    }}
-                  >
-                    <div>
-                      <div className="form-field__label" style={{ margin: 0 }}>
+                  <div className="settings-inline-select-row">
+                    <div className="settings-inline-select-row__text">
+                      <span className="settings-inline-select-row__label">
                         {t("settings.mcp.chapterReadLimitLabel")}
-                      </div>
-                      <p className="form-field__helper" style={{ margin: "2px 0 0" }}>
+                      </span>
+                      <p className="settings-inline-select-row__desc">
                         {t("settings.mcp.chapterReadLimitDesc")}
                       </p>
                     </div>
-                    <select
-                      className="form-input"
-                      style={{ width: "auto", minWidth: 112 }}
-                      aria-label={t("settings.mcp.chapterReadLimitLabel")}
+                    <SelectField
+                      label={t("settings.mcp.chapterReadLimitLabel")}
+                      hideLabel
+                      width="md"
+                      menuMinWidth={160}
                       disabled={
                         !themeState.settings.allowMcpAccess ||
                         Boolean(themeState.settings.mcpAllowFullChapterRead) ||
                         themeState.settings.mcpAccessMode === "always-allow"
                       }
-                      value={themeState.settings.mcpChapterReadLimit ?? 3}
-                      onChange={(e) =>
-                        updateSetting("mcpChapterReadLimit", Number(e.target.value))
-                      }
-                    >
-                      <option value={1}>1 chapter</option>
-                      <option value={3}>3 chapters</option>
-                      <option value={5}>5 chapters</option>
-                      <option value={10}>10 chapters</option>
-                    </select>
+                      value={String(themeState.settings.mcpChapterReadLimit ?? 3)}
+                      options={[
+                        { value: "1", label: "1 chapter" },
+                        { value: "3", label: "3 chapters" },
+                        { value: "5", label: "5 chapters" },
+                        { value: "10", label: "10 chapters" },
+                      ]}
+                      onChange={(val) => updateSetting("mcpChapterReadLimit", Number(val))}
+                    />
                   </div>
                   <SwitchControl
                     label={t("settings.mcp.httpEnabledLabel")}
@@ -1454,19 +1451,16 @@ export function SettingsScreen({
               </div>
             )}
 
-            {showMcpServer && (
-              <AntigravityIntegrationCard
+            {showMcpServer && [AntigravityIntegrationCard, CodexIntegrationCard].map((ProviderCard) => (
+              <ProviderCard key={ProviderCard.name}
                 themeState={themeState}
                 onUpdateSettings={onUpdateSettings}
                 onThemeStateChange={(next) => {
-                  if (onThemeStateChange) {
-                    onThemeStateChange(next);
-                  } else {
-                    onUpdateSettings(next.settings);
-                  }
+                  if (onThemeStateChange) onThemeStateChange(next);
+                  else onUpdateSettings(next.settings);
                 }}
               />
-            )}
+            ))}
 
             {showLocalModel && themeState.settings.allowMcpAccess && (
               <details

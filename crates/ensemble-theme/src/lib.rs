@@ -108,11 +108,17 @@ pub struct AppSettings {
     #[serde(default = "default_ui_button_feel")]
     pub ui_button_feel: String,
     #[serde(default)]
+    pub codex_enabled: bool,
+    #[serde(default)]
     pub antigravity_enabled: bool,
     #[serde(default = "default_antigravity_execution_mode")]
     pub antigravity_execution_mode: String,
     #[serde(default)]
+    pub codex_default_model: String,
+    #[serde(default)]
     pub antigravity_default_model: String,
+    #[serde(default = "default_antigravity_effort")]
+    pub codex_default_effort: String,
     #[serde(default = "default_antigravity_effort")]
     pub antigravity_default_effort: String,
     #[serde(default)]
@@ -120,7 +126,11 @@ pub struct AppSettings {
     #[serde(default)]
     pub antigravity_show_thoughts: bool,
     #[serde(default = "default_true")]
+    pub codex_auto_compact: bool,
+    #[serde(default = "default_true")]
     pub antigravity_auto_compact: bool,
+    #[serde(default = "default_auto_compact_threshold")]
+    pub codex_auto_compact_threshold: u8,
     #[serde(default = "default_auto_compact_threshold")]
     pub antigravity_auto_compact_threshold: u8,
     #[serde(default)]
@@ -211,13 +221,18 @@ impl Default for AppSettings {
             ui_corner_style: default_ui_corner_style(),
             ui_density: default_ui_density(),
             ui_button_feel: default_ui_button_feel(),
+            codex_enabled: false,
             antigravity_enabled: false,
             antigravity_execution_mode: default_antigravity_execution_mode(),
+            codex_default_model: String::new(),
             antigravity_default_model: String::new(),
+            codex_default_effort: default_antigravity_effort(),
             antigravity_default_effort: default_antigravity_effort(),
             antigravity_chromium_path: String::new(),
             antigravity_show_thoughts: false,
+            codex_auto_compact: true,
             antigravity_auto_compact: true,
+            codex_auto_compact_threshold: default_auto_compact_threshold(),
             antigravity_auto_compact_threshold: default_auto_compact_threshold(),
             editor_agent_panel_open: false,
         }

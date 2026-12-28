@@ -460,6 +460,7 @@ pub fn run() {
             commands::agents::agents_get_peer_quota_board,
             commands::agents::agents_install_integration,
             commands::agents::agents_set_antigravity_enabled,
+            commands::agents::agents_set_codex_enabled,
             commands::agents::agents_list_project_chats,
             commands::agents::agents_create_project_chat,
             commands::agents::agents_load_project_chat,

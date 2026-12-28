@@ -177,13 +177,18 @@ const DEFAULT_THEME_STATE: ThemeStateDto = {
     uiCornerStyle: "editorial",
     uiDensity: "comfortable",
     uiButtonFeel: "standard",
+    codexEnabled: false,
     antigravityEnabled: false,
     antigravityExecutionMode: "safe-mode",
+    codexDefaultModel: "",
     antigravityDefaultModel: "",
+    codexDefaultEffort: "medium",
     antigravityDefaultEffort: "medium",
     antigravityChromiumPath: "",
     antigravityShowThoughts: false,
+    codexAutoCompact: true,
     antigravityAutoCompact: true,
+    codexAutoCompactThreshold: 85,
     antigravityAutoCompactThreshold: 85,
     editorAgentPanelOpen: false,
     uiLanguage: "en",
@@ -1967,7 +1972,7 @@ export function App() {
           view === "editor" &&
           workspace.hasProject &&
           themeState.settings.allowMcpAccess &&
-          themeState.settings.antigravityEnabled
+          (themeState.settings.antigravityEnabled || themeState.settings.codexEnabled)
             ? () =>
                 void handleUpdateSettings({
                   ...themeState.settings,
@@ -2115,7 +2120,7 @@ export function App() {
               }}
             />
 
-            {themeState.settings.allowMcpAccess && themeState.settings.antigravityEnabled && (
+            {themeState.settings.allowMcpAccess && (themeState.settings.antigravityEnabled || themeState.settings.codexEnabled) && (
               <AgentChatDrawer
                 open={Boolean(themeState.settings.editorAgentPanelOpen)}
                 projectKey={
