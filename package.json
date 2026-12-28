@@ -32,7 +32,7 @@
     "@tiptap/extension-underline": "^2.11.5",
     "@tiptap/pm": "^2.11.5",
     "@tiptap/react": "^2.11.5",
-    "@tiptap/starter-kit": "^2.11.5",
+    "@tiptap/starter-kit": "^3.35.3",
     "codemirror": "^6.0.1",
     "entities": "8.1.0",
     "material-symbols": "^0.51.0",
