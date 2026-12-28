@@ -6,9 +6,6 @@
   <strong>Next-Gen Desktop AO3 Writing Studio, Work Skin Composer & Narrative Workspace</strong>
 </p>
 
->[!NOTE]
->A rust implementation of this software is in the works, check [here](https://github.com/Mizumo-prjkt/ensemble/tree/rust-impl).
-
 <p align="left">
   Ensemble is a desktop creative writing studio built for Archive of Our Own (AO3) authors using <strong>Tauri v2</strong>, <strong>React 19</strong>, <strong>TypeScript</strong>, and a 10-crate <strong>Rust</strong> backend workspace. It combines a TipTap/ProseMirror rich text editor, CodeMirror 6 Raw HTML and Work Skin CSS editors, an isolated Shadow DOM live <code>#workskin</code> preview, AO3 HTML sanitization and inline diagnostics, visual lore mapping (<code>.grph</code>), revision snapshots, sandboxed <code>.er</code> plugins, an embedded Model Context Protocol (MCP) server, native cloud agent integrations (Google Antigravity <code>agy</code> and OpenAI Codex), and optional local <code>llama.cpp</code> tooling inside portable <code>.ao3proj</code> archives (PKZIP by default, with opt-in Beta native Zstandard compression and an experimental <code>.eff</code> preview format).
 </p>
