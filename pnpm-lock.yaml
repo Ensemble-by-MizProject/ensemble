@@ -78,8 +78,8 @@ importers:
         specifier: 8.1.0
         version: 8.1.0
       material-symbols:
-        specifier: ^0.50.0
-        version: 0.50.0
+        specifier: ^0.51.0
+        version: 0.51.0
       react:
         specifier: ^19.1.0
         version: 19.3.1
@@ -958,8 +958,8 @@ packages:
     resolution: {integrity: sha512-+Az7Ojz3iRGu8KYMvJ6xVhvrxP3eE+vEtJX75Ow88XBpcQNV/0lGX5ZynIIBftREo4DC2jsveAMDaeltmm8QvQ==}
     hasBin: true
 
-  material-symbols@0.50.0:
-    resolution: {integrity: sha512-JLw3iFGJrlgSmeH3IEsBxkB254KnaQijCDeFSEVkT/hTJr+MKYfSrm4iVLvMggTYnZdPZSyjr912Lq5frLu4eA==}
+  material-symbols@0.51.0:
+    resolution: {integrity: sha512-zGDrLDNIZchjZVDHelmwJlqDLQgHH4Pff7h448fiBxJwSFvsVk7fmCJlREVNYlXKYH10FKvNDd0uH7ES+cCzHg==}
 
   mdurl@2.1.0:
     resolution: {integrity: sha512-1+HBaOx0zi/dQWht8rNv9MYf9qqpqL/kxI0hXImU6Y547zM6Sni8BQibt7ifgMcYtQg41ao3Ivd6cnSM86inpg==}
@@ -1956,7 +1956,7 @@ snapshots:
       punycode.js: 2.3.1
       uc.micro: 3.0.0
 
-  material-symbols@0.50.0: {}
+  material-symbols@0.51.0: {}
 
   mdurl@2.1.0: {}
 
