@@ -2,6 +2,34 @@
 
 Pure Rust (`#![forbid(unsafe_code)]`) crate housing native integrations for external cloud coding/writing agents that connect to Ensemble's local MCP server.
 
+## Use Google Antigravity (`agy`)
+
+1. Install the Antigravity CLI (`agy`) on your `PATH` (or at `~/.gemini/antigravity/bin/agy` / `~/.local/bin/agy`) and run `agy login`.
+2. In **Settings > AI & MCP Server**, enable MCP access, expand **Google Antigravity Integration**, then turn on **Enable Antigravity Inside Ensemble**.
+3. Choose **Connect & Sync Plugin**. This writes the native plugin bundle at `~/.gemini/config/plugins/ensemble/` (`plugin.json`, plugin-scoped `mcp_config.json` pointing to `ensemble --mcp-bridge` under `ensemble-ao3-typewriter`, `rules/AGENTS.md`, and bundled + enabled community skills under `skills/`), prunes duplicate global Ensemble entries from `~/.gemini/antigravity/mcp_config.json` and `~/.gemini/config/mcp_config.json`, then runs `agy plugin validate` and `agy plugin enable ensemble`.
+4. Open a project and click **Agent** in the editor titlebar. Direct chats persist per-project `chat-*` threads and separate `agy` conversation IDs. Side questions (`/yeah-side-question` or `/side`) run without attaching to a main thread.
+
+Ensemble runs `agy --output-format=stream-json` for each turn (adding `--sandbox` in **Safe Mode (Default)**, or allowing browser verification in **Full Power (Browser Access)** when a Chromium browser is detected or configured via **Chromium Browser Path**). The `--effort` flag is skipped automatically when the chosen model ID already embeds `-low`, `-medium`, `-high`, or `-xhigh`. Authentication stays strictly inside `agy`'s own config; Ensemble only checks whether auth state files exist and never reads OAuth token contents.
+
+**Show agent thoughts in chat** is off by default and reveals collapsible reasoning blocks when `agy` emits them. The Context Diagnostics popup (`CTX` pill in the Agent drawer header) estimates 512,000 tokens for Gemini/Neon/Carbon/Helium/Hydrogen/Orchestrator models (200,000 otherwise), tracks recorded tool calls and cache telemetry, supports manual `/compact [focus]`, and auto-compacts older turns at the selected threshold (default 85%).
+
+### CLI checks (`agy`)
+
+```sh
+ensemble agent status
+ensemble agent usage
+ensemble agent models antigravity
+ensemble agent install antigravity
+ensemble agent ask --provider antigravity "Suggest a title for a story about a lighthouse."
+ensemble agent ask --provider antigravity --conversation THREAD_ID "Suggest a shorter version."
+ensemble agent ask --provider antigravity --side-question "What is an epigraph?"
+ensemble agent orchestrate "Outline Chapter 2 and verify pacing."
+ensemble agent haa2a --order in-order "Review the opening scene beat by beat."
+ensemble agent chats
+```
+
+Replace `THREAD_ID` with the conversation ID returned after the first reply. Add `--full-power` to `ask`, `orchestrate`, or `haa2a` to skip `--sandbox` when Chromium is configured.
+
 ## Use Codex
 
 1. Install the Codex CLI on your PATH and run `codex login`. Verify the account with `codex login status`.
@@ -39,6 +67,7 @@ src/
   browser_check.rs  Chromium browser detection & setup guidance for Full Power mode
   registry.rs       CloudAgentRegistry & read-only Peer Cloud Quota Board
   orchestrator.rs   Quota-aware Planner -> Worker cloud orchestrator
+  haa2a.rs          HAA2A (Human and Agent to Agent) group chat & plan/execute runner
   prompt.rs         Shared manuscript and MCP context
   codex/            Codex CLI discovery, MCP registration and app-server protocol
   antigravity/      Google Antigravity (agy CLI) native integration
