@@ -41,6 +41,11 @@ interface PluginOverlaysState {
 
 const pluginOverlaysKey = new PluginKey<PluginOverlaysState>("pluginOverlays");
 
+function readTopInset(el: HTMLElement): number {
+  const inset = Number.parseFloat(window.getComputedStyle(el).paddingTop);
+  return Number.isFinite(inset) ? inset : 0;
+}
+
 function buildOverlayDecorations(
   doc: PmNode,
   overlays: PluginOverlayDescriptorDto[],
@@ -452,6 +457,8 @@ export const RichTextEditor = forwardRef<
       blockIndex,
       ratio,
       viewportOffsetY,
+      scrollTop: scrollEl?.scrollTop ?? 0,
+      topInset: scrollEl ? readTopInset(scrollEl) : 0,
     });
   };
 
@@ -1012,6 +1019,8 @@ export const RichTextEditor = forwardRef<
               blockIndex: topBlockIndex,
               ratio,
               viewportOffsetY,
+              scrollTop: scrollEl.scrollTop,
+              topInset: readTopInset(scrollEl),
             });
           });
         }}

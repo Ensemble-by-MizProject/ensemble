@@ -20,6 +20,8 @@ export interface EditorSyncAnchor {
   blockIndex?: number;
   ratio: number;
   viewportOffsetY?: number;
+  scrollTop?: number;
+  topInset?: number;
   seq: number;
 }
 
@@ -680,6 +682,35 @@ export const Ao3LivePreview = forwardRef<Ao3LivePreviewHandle, Ao3LivePreviewPro
         root
           .querySelectorAll("#chapter-content > .ao3-sync-active")
           .forEach((el) => el.classList.remove("ao3-sync-active"));
+
+        // The preview renders its own chapter title above chapter-content; map
+        // editor top padding onto that header so scrolling to the top reveals it.
+        if (
+          anchor.source === "rich" &&
+          anchor.blockIndex === 0 &&
+          targetEl !== null &&
+          targetEl === contentEl.firstElementChild &&
+          anchor.topInset &&
+          anchor.topInset > 0 &&
+          anchor.scrollTop !== undefined &&
+          anchor.scrollTop < anchor.topInset
+        ) {
+          const scrollRect = scrollEl.getBoundingClientRect();
+          const contentTop =
+            targetEl.getBoundingClientRect().top -
+            scrollRect.top +
+            scrollEl.scrollTop;
+          const progress = Math.max(
+            0,
+            Math.min(1, anchor.scrollTop / anchor.topInset),
+          );
+          suppressReverseSyncUntilRef.current = Date.now() + 220;
+          scrollEl.scrollTo({
+            top: Math.round(progress * contentTop),
+            behavior: "auto",
+          });
+          return;
+        }
 
         if (targetEl) {
           let topBlock: HTMLElement | null = targetEl;
