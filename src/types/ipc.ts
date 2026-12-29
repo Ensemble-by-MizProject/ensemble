@@ -208,6 +208,15 @@ export interface AgentParticipantStatsDto {
   lastActiveAt: string;
 }
 
+export interface AgentActivityStepDto {
+  kind: string;
+  label: string;
+  detail?: string | null;
+  state: string;
+  senderAlias?: string | null;
+  timestamp?: string;
+}
+
 export interface AgentChatMessageDto {
   id: string;
   chatId?: string;
@@ -219,6 +228,7 @@ export interface AgentChatMessageDto {
   reviewVerdict?: ReviewVerdict | null;
   text: string;
   thinkingText?: string | null;
+  activitySteps?: AgentActivityStepDto[];
   durationSeconds?: number;
   usageTokens?: TokenUsageCountsDto;
   createdAt: string;
@@ -263,6 +273,41 @@ export interface AgentConversationDto {
   lastCallCacheReadTokens?: number;
   toolCallCounts?: Record<string, number>;
   toolEstimatedTokens?: Record<string, number>;
+}
+
+export interface AgentConversationWindowDto extends AgentConversationDto {
+  totalMessages: number;
+  windowStart: number;
+  windowEnd: number;
+  hasOlder: boolean;
+  hasNewer: boolean;
+}
+
+export interface ActiveAgentTurnSnapshotDto {
+  turnId: string;
+  projectKey: string;
+  chatId: string;
+  providerId: string;
+  turnKind: string;
+  status: "running" | "completed" | "failed" | "cancelled" | string;
+  activePhase: string | null;
+  streamingText: string;
+  streamingThinking: string;
+  liveActivitySteps: AgentActivityStepDto[];
+  liveSteps: AgentChatMessageDto[];
+  browserWarning: string | null;
+  error: string | null;
+  startedAt: string;
+  updatedAt: string;
+}
+
+export interface AgentTurnFinishedEventDto {
+  turnId: string;
+  projectKey: string;
+  chatId: string;
+  status: string;
+  error: string | null;
+  totalMessages: number;
 }
 
 export interface ContextToolBreakdownDto {
@@ -329,6 +374,7 @@ export interface OrchestratorStepOutputDto {
   model: string;
   text: string;
   thinkingText?: string | null;
+  activitySteps?: AgentActivityStepDto[];
   durationSeconds: number;
   usageTokens: TokenUsageCountsDto;
   reviewVerdict?: ReviewVerdict | null;
@@ -339,6 +385,7 @@ export interface AgentTurnResultDto {
   conversationId: string;
   responseText: string;
   thinkingText: string;
+  activitySteps?: AgentActivityStepDto[];
   model: string;
   providerId: string;
   durationSeconds: number;
@@ -370,9 +417,16 @@ export interface RunHaa2aTurnResponseDto {
 export type AgentStreamEventDto =
   | { kind: "init"; turn_id: string; provider_id: string; conversation_id: string; model: string }
   | { kind: "phase"; turn_id: string; phase: string; label: string }
-  | { kind: "thinking-delta"; turn_id: string; text: string }
+  | { kind: "thinking-delta"; turn_id: string; text: string; sender_alias?: string | null }
   | { kind: "text-delta"; turn_id: string; text: string }
-  | { kind: "tool-call"; turn_id: string; tool_name: string; state: string }
+  | {
+      kind: "tool-call";
+      turn_id: string;
+      tool_name: string;
+      state: string;
+      detail?: string | null;
+      sender_alias?: string | null;
+    }
   | { kind: "usage"; turn_id: string; counts: TokenUsageCountsDto }
   | {
       kind: "step-message";
@@ -383,6 +437,7 @@ export type AgentStreamEventDto =
       turn_kind: string;
       text: string;
       thinking_text?: string | null;
+      activity_steps?: AgentActivityStepDto[];
       review_verdict: ReviewVerdict | null;
       duration_seconds: number;
       usage_tokens: TokenUsageCountsDto;
@@ -1517,11 +1572,45 @@ export interface LoreGraphDto {
   rawDsl: string;
 }
 
+export interface LoreGraphEntryDto {
+  key: string;
+  fileName: string;
+  title: string;
+  nodeCount: number;
+  connectorCount: number;
+  isDefault: boolean;
+}
+
+export interface AgenticNoteFileDto {
+  scope: "shared" | "agent" | string;
+  agentName: string | null;
+  path: string;
+  content: string;
+  sizeBytes: number;
+  isBinary: boolean;
+}
+
+export interface AgenticHistoryItemDto {
+  id: string;
+  timestamp: string;
+  agentName: string;
+  model: string;
+  role: string;
+  action: string;
+  summary: string;
+  chapterIndex: number;
+  wordCountDelta: number;
+}
+
 export interface LoreWorkspaceDto {
   entities: LoreEntityDto[];
   historyEvents: LoreHistoryEventDto[];
   conflicts: LoreConflictDto[];
   graph: LoreGraphDto;
+  graphs: LoreGraphEntryDto[];
+  activeGraphKey: string;
+  agenticNotes: AgenticNoteFileDto[];
+  agenticHistory: AgenticHistoryItemDto[];
 }
 
 export interface Ao3AuthStatusDto {

@@ -74,7 +74,8 @@ export function WorkspaceTools({ tool, plugins, snapshotCount, liveSkills, catal
             entities: lore.entities.map(item => item.name),
             timeline: lore.historyEvents.map(item => item.title),
             conflicts: lore.conflicts.map(item => item.title),
-            graph: lore.graph.nodes.map(item => item.label),
+            graph: lore.graphs.map(item => item.fileName),
+            notes: lore.agenticNotes.map(item => item.path),
           };
           for (const tab of LORE_TAB_DEFS) {
             const records = titles[tab.id];

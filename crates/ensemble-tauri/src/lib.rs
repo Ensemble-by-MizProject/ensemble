@@ -1,3 +1,4 @@
+pub mod agent_runtime;
 pub mod cli_plugins;
 pub mod commands;
 pub mod error;
@@ -397,6 +398,9 @@ pub fn run() {
             commands::lore::add_lore_entity,
             commands::lore::delete_lore_entity,
             commands::lore::add_lore_history_event,
+            commands::lore::create_lore_graph,
+            commands::lore::delete_lore_graph,
+            commands::lore::delete_agentic_note,
             commands::lore::update_lore_graph_dsl,
             commands::lore::upsert_lore_graph_node,
             commands::lore::move_lore_graph_node,
@@ -464,6 +468,8 @@ pub fn run() {
             commands::agents::agents_list_project_chats,
             commands::agents::agents_create_project_chat,
             commands::agents::agents_load_project_chat,
+            commands::agents::agents_load_project_chat_window,
+            commands::agents::agents_get_active_turn,
             commands::agents::agents_delete_project_chat,
             commands::agents::agents_rename_project_chat,
             commands::agents::agents_fork_project_chat,

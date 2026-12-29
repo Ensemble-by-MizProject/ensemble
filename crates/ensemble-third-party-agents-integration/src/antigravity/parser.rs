@@ -19,6 +19,7 @@ pub enum ParsedAgyLine {
     ToolCall {
         tool_name: String,
         state: String,
+        detail: Option<String>,
     },
     Usage {
         counts: TokenUsageCounts,
@@ -29,6 +30,7 @@ pub enum ParsedAgyLine {
         response: String,
         thinking: String,
         error: String,
+        denied_actions: Vec<String>,
         duration_seconds: f64,
         usage: TokenUsageCounts,
     },
@@ -248,7 +250,19 @@ pub fn parse_agy_stream_line(line: &str) -> Option<ParsedAgyLine> {
                     .and_then(Value::as_str)
                     .unwrap_or("tool")
                     .to_string();
-                return Some(ParsedAgyLine::ToolCall { tool_name, state });
+                let detail = su
+                    .get("summary")
+                    .or_else(|| su.get("tool_input"))
+                    .or_else(|| su.get("arguments"))
+                    .or_else(|| su.get("args"))
+                    .or_else(|| su.get("input"))
+                    .or_else(|| su.get("target"))
+                    .and_then(crate::types::summarize_tool_detail);
+                return Some(ParsedAgyLine::ToolCall {
+                    tool_name,
+                    state,
+                    detail,
+                });
             }
             None
         }
@@ -282,6 +296,33 @@ pub fn parse_agy_stream_line(line: &str) -> Option<ParsedAgyLine> {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string(),
+                denied_actions: res
+                    .get("denied_actions")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| {
+                                let action = item
+                                    .get("action")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .trim();
+                                let display = item
+                                    .get("display_name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .trim();
+                                match (action.is_empty(), display.is_empty()) {
+                                    (false, false) => Some(format!("{} ({})", display, action)),
+                                    (true, false) => Some(display.to_string()),
+                                    (false, true) => Some(action.to_string()),
+                                    (true, true) => None,
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 duration_seconds: res
                     .get("duration_seconds")
                     .and_then(Value::as_f64)

@@ -1,17 +1,35 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "../../i18n";
+import {
+  cancelStoreTurn,
+  compactProjectChat,
+  createStoreChat,
+  getAgentChatDraft,
+  hydrateProjectSession,
+  jumpToLatest,
+  loadNewerBlock,
+  loadOlderBlock,
+  patchAgentChatSession,
+  refreshChats as refreshStoreChats,
+  refreshContextDiagnostics as refreshStoreContextDiagnostics,
+  refreshListsAndModels as refreshStoreListsAndModels,
+  runStoreSideQuestion,
+  sendStoreMessage,
+  setAgentChatDraft,
+  setConversationFromFull,
+  switchSessionProvider,
+  useAgentChatSession,
+  WINDOW_PAGE_SIZE,
+  type DrawerTab,
+  type DrawerView,
+  type SideAnswerState,
+} from "../../lib/agentChatStore";
 import { api, copyToClipboard } from "../../lib/tauri";
 import type {
-  AgentChatMessageDto,
-  AgentConversationDto,
   AgentConversationKind,
-  AgentConversationSummaryDto,
   AgentExecutionMode,
-  AgentModelInfoDto,
   AgentParticipantConfigDto,
-  ContextDiagnosticsDto,
   Haa2aTurnOrder,
-  PeerQuotaBoardDto,
   ThemeStateDto,
 } from "../../types/ipc";
 import { Button } from "../ui/Button";
@@ -33,17 +51,7 @@ export interface AgentChatDrawerProps {
   onOpenSettings: () => void;
 }
 
-interface SideAnswerState {
-  question: string;
-  answer: string;
-  loading: boolean;
-  error: string | null;
-  turnId: string;
-}
-
-type DrawerView = "chat" | "history";
 type DrawerPanelPopover = "none" | "stats" | "quota";
-type DrawerTab = "chat" | "orchestrate" | "haa2a";
 
 const SIDE_CMD_PREFIX = "/yeah-side-question";
 const SIDE_SHORT_PREFIX = "/side";
@@ -86,30 +94,6 @@ function detectLeadingSlashCommand(text: string): { cmd: string; body: string } 
   return { cmd, body: (m[2] || "").trim() };
 }
 
-const DEFAULT_HAA2A_ROSTER: AgentParticipantConfigDto[] = [
-  {
-    alias: "Lead",
-    providerId: "antigravity",
-    model: "gemini-4-neon-high",
-    role: "Lead planner and reviewer",
-    enabled: true,
-  },
-  {
-    alias: "Critic",
-    providerId: "antigravity",
-    model: "claude-sonnet-5-5-medium",
-    role: "Continuity and voice critic",
-    enabled: true,
-  },
-  {
-    alias: "Drafter",
-    providerId: "antigravity",
-    model: "gemini-helium-low",
-    role: "Fast low-cost executor",
-    enabled: true,
-  },
-];
-
 function verdictBadgeText(verdict: string | null | undefined): string | null {
   if (verdict === "approved") return "APPROVED";
   if (verdict === "revise") return "REVISE";
@@ -151,64 +135,154 @@ export function AgentChatDrawer({
   const promptId = useId();
   const newAliasId = useId();
   const s = themeState.settings;
+  const sess = useAgentChatSession(projectKey);
 
-  const [view, setView] = useState<DrawerView>("chat");
-  const [chats, setChats] = useState<AgentConversationSummaryDto[]>([]);
-  const [activeConv, setActiveConv] = useState<AgentConversationDto | null>(null);
-  const [models, setModels] = useState<AgentModelInfoDto[]>([]);
-  const [quotaBoard, setQuotaBoard] = useState<PeerQuotaBoardDto | null>(null);
-  const [contextDiag, setContextDiag] = useState<ContextDiagnosticsDto | null>(null);
+  // Ephemeral UI chrome only; drafts, messages, live turns, and settings live in agentChatStore.
   const [contextPopupOpen, setContextPopupOpen] = useState(false);
-  const [contextLoading, setContextLoading] = useState(false);
-  const [compacting, setCompacting] = useState(false);
   const [activePopover, setActivePopover] = useState<DrawerPanelPopover>("none");
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [configExpanded, setConfigExpanded] = useState(false);
-
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [editingTitleDraft, setEditingTitleDraft] = useState("");
   const [headerRenaming, setHeaderRenaming] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState("");
-
-  const [tab, setTab] = useState<DrawerTab>("chat");
-  const [providerId, setProviderId] = useState(s.antigravityEnabled ? "antigravity" : "codex");
-  const codex = providerId === "codex";
-  const defaultModel = codex ? s.codexDefaultModel : s.antigravityDefaultModel;
-  const [model, setModel] = useState(defaultModel);
-  const [plannerModel, setPlannerModel] = useState(defaultModel || (codex ? "" : "gemini-4-neon-high"));
-  const [workerModel, setWorkerModel] = useState(codex ? defaultModel : "gemini-helium-low");
-  const providerFor = (id: string) => models.find(m => m.id === id)?.providerId ?? providerId;
-  const [maxReviewRounds, setMaxReviewRounds] = useState(2);
-  const [requireReview, setRequireReview] = useState(true);
-
-  const [haa2aOrder, setHaa2aOrder] = useState<Haa2aTurnOrder>("in-order");
-  const [participants, setParticipants] = useState<AgentParticipantConfigDto[]>(
-    () => codex ? DEFAULT_HAA2A_ROSTER.map(p => ({ ...p, providerId, model: defaultModel })) : DEFAULT_HAA2A_ROSTER,
-  );
-  const [cheapExecutorModel, setCheapExecutorModel] = useState(workerModel);
   const [addingAlias, setAddingAlias] = useState("");
   const [addingRole, setAddingRole] = useState("");
-
-  const [referencedChatIds, setReferencedChatIds] = useState<string[]>([]);
-  const [execMode, setExecMode] = useState<AgentExecutionMode>(
-    s.antigravityExecutionMode === "full-power" ? "full-power" : "safe-mode",
-  );
-
-  const [prompt, setPrompt] = useState("");
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
-  const [streaming, setStreaming] = useState(false);
-  const [streamingText, setStreamingText] = useState("");
-  const [streamingThinking, setStreamingThinking] = useState("");
-  const [liveSteps, setLiveSteps] = useState<AgentChatMessageDto[]>([]);
-  const [activePhase, setActivePhase] = useState<string | null>(null);
-  const [browserNotice, setBrowserNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [sideState, setSideState] = useState<SideAnswerState | null>(null);
 
-  const activeTurnRef = useRef<string | null>(null);
+  const {
+    view,
+    tab,
+    chats,
+    conversation: activeConv,
+    models,
+    quotaBoard,
+    contextDiag,
+    contextLoading,
+    compacting,
+    providerId,
+    model,
+    plannerModel,
+    workerModel,
+    cheapExecutorModel,
+    maxReviewRounds,
+    requireReview,
+    haa2aOrder,
+    participants,
+    referencedChatIds,
+    execMode,
+    showThoughtsLocal,
+    streaming,
+    streamingText,
+    streamingThinking,
+    liveSteps,
+    liveActivitySteps,
+    activePhase,
+    browserNotice,
+    error,
+    sideState,
+    loadingOlder,
+    loadingNewer,
+  } = sess;
+
+  const codex = providerId === "codex";
+  const defaultModel = codex ? s.codexDefaultModel : s.antigravityDefaultModel;
+  const prompt = getAgentChatDraft(sess);
+
+  const setView = useCallback(
+    (next: DrawerView | ((p: DrawerView) => DrawerView)) =>
+      patchAgentChatSession(projectKey, (p) => ({
+        view: typeof next === "function" ? next(p.view) : next,
+      })),
+    [projectKey],
+  );
+  const setTab = useCallback(
+    (next: DrawerTab) => patchAgentChatSession(projectKey, { tab: next }),
+    [projectKey],
+  );
+  const setModel = useCallback(
+    (next: string) => patchAgentChatSession(projectKey, { model: next }),
+    [projectKey],
+  );
+  const setPlannerModel = useCallback(
+    (next: string) => patchAgentChatSession(projectKey, { plannerModel: next }),
+    [projectKey],
+  );
+  const setWorkerModel = useCallback(
+    (next: string) => patchAgentChatSession(projectKey, { workerModel: next }),
+    [projectKey],
+  );
+  const setCheapExecutorModel = useCallback(
+    (next: string) => patchAgentChatSession(projectKey, { cheapExecutorModel: next }),
+    [projectKey],
+  );
+  const setMaxReviewRounds = useCallback(
+    (next: number) => patchAgentChatSession(projectKey, { maxReviewRounds: next }),
+    [projectKey],
+  );
+  const setRequireReview = useCallback(
+    (next: boolean | ((p: boolean) => boolean)) =>
+      patchAgentChatSession(projectKey, (p) => ({
+        requireReview: typeof next === "function" ? next(p.requireReview) : next,
+      })),
+    [projectKey],
+  );
+  const setHaa2aOrder = useCallback(
+    (next: Haa2aTurnOrder) => patchAgentChatSession(projectKey, { haa2aOrder: next }),
+    [projectKey],
+  );
+  const setParticipants = useCallback(
+    (next: AgentParticipantConfigDto[] | ((p: AgentParticipantConfigDto[]) => AgentParticipantConfigDto[])) =>
+      patchAgentChatSession(projectKey, (p) => ({
+        participants: typeof next === "function" ? next(p.participants) : next,
+      })),
+    [projectKey],
+  );
+  const setReferencedChatIds = useCallback(
+    (next: string[] | ((p: string[]) => string[])) =>
+      patchAgentChatSession(projectKey, (p) => ({
+        referencedChatIds: typeof next === "function" ? next(p.referencedChatIds) : next,
+      })),
+    [projectKey],
+  );
+  const setExecMode = useCallback(
+    (next: AgentExecutionMode | ((p: AgentExecutionMode) => AgentExecutionMode)) =>
+      patchAgentChatSession(projectKey, (p) => ({
+        execMode: typeof next === "function" ? next(p.execMode) : next,
+      })),
+    [projectKey],
+  );
+  const setShowThoughtsLocal = useCallback(
+    (next: boolean | ((p: boolean) => boolean)) =>
+      patchAgentChatSession(projectKey, (p) => ({
+        showThoughtsLocal: typeof next === "function" ? next(p.showThoughtsLocal) : next,
+      })),
+    [projectKey],
+  );
+  const setError = useCallback(
+    (next: string | null) => patchAgentChatSession(projectKey, { error: next }),
+    [projectKey],
+  );
+  const setSideState = useCallback(
+    (next: SideAnswerState | null) => patchAgentChatSession(projectKey, { sideState: next }),
+    [projectKey],
+  );
+  const setPrompt = useCallback(
+    (next: string | ((prev: string) => string)) => {
+      const current = getAgentChatDraft(sess);
+      const val = typeof next === "function" ? next(current) : next;
+      setAgentChatDraft(projectKey, sess.activeChatId, val);
+    },
+    [projectKey, sess],
+  );
+  const providerFor = (id: string) => models.find((m) => m.id === id)?.providerId ?? providerId;
+
+  const feedRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const pendingPrependRef = useRef<{ prevHeight: number; prevTop: number } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -270,20 +344,15 @@ export function AgentChatDrawer({
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
-  const switchProvider = useCallback((id: string) => {
-    const next = id === "codex" ? s.codexDefaultModel : s.antigravityDefaultModel;
-    const worker = id === "codex" ? next : "gemini-helium-low";
-    setProviderId(id);
-    setModel(next);
-    setPlannerModel(next || (id === "codex" ? "" : "gemini-4-neon-high"));
-    setWorkerModel(worker);
-    setCheapExecutorModel(worker);
-    setParticipants(prev => prev.map((p, index) => ({
-      ...p, providerId: id,
-      model: id === "codex" ? next : DEFAULT_HAA2A_ROSTER[index]?.model ?? worker,
-    })));
-    setContextDiag(null);
-  }, [s.codexDefaultModel, s.antigravityDefaultModel]);
+  const switchProvider = useCallback(
+    (id: string) => {
+      switchSessionProvider(projectKey, id, {
+        antigravityDefaultModel: s.antigravityDefaultModel,
+        codexDefaultModel: s.codexDefaultModel,
+      });
+    },
+    [projectKey, s.codexDefaultModel, s.antigravityDefaultModel],
+  );
 
   useEffect(() => {
     if (!s.codexEnabled && !s.antigravityEnabled) return;
@@ -293,81 +362,51 @@ export function AgentChatDrawer({
   }, [codex, s.codexEnabled, s.antigravityEnabled, switchProvider]);
 
   const refreshChats = useCallback(async () => {
-    try {
-      setChats(await api.agentsListProjectChats(projectKey));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
+    await refreshStoreChats(projectKey);
   }, [projectKey]);
 
   const refreshListsAndModels = useCallback(async () => {
-    try {
-      const ids = [s.antigravityEnabled && "antigravity", s.codexEnabled && "codex"]
-        .filter((id): id is string => Boolean(id));
-      await Promise.all([
-        refreshChats(),
-        Promise.all(ids.map(id => api.agentsListModels(id).catch(() => [])))
-          .then(lists => setModels(lists.flat())),
-        api.agentsGetPeerQuotaBoard().then(setQuotaBoard),
-      ]);
-    } catch {
-      // Non-blocking refresh
-    }
-  }, [refreshChats, s.antigravityEnabled, s.codexEnabled]);
+    await refreshStoreListsAndModels(projectKey, {
+      antigravityEnabled: s.antigravityEnabled,
+      codexEnabled: s.codexEnabled,
+    });
+  }, [projectKey, s.antigravityEnabled, s.codexEnabled]);
 
   const refreshContextDiagnostics = useCallback(
     async (chatId?: string, modelOverride?: string) => {
-      setContextLoading(true);
-      try {
-        const diag = await api.agentsGetContextDiagnostics(
-          projectKey,
-          chatId,
-          modelOverride ?? model,
-          providerId,
-        );
-        setContextDiag(diag);
-      } catch {
-        // Non-blocking diagnostics refresh
-      } finally {
-        setContextLoading(false);
-      }
+      await refreshStoreContextDiagnostics(projectKey, chatId, modelOverride);
     },
-    [projectKey, model, providerId],
+    [projectKey],
   );
 
   useEffect(() => {
     if (open && activeConv?.chatId) void refreshContextDiagnostics(activeConv.chatId);
-  }, [open, activeConv?.chatId, refreshContextDiagnostics]);
+  }, [open, activeConv?.chatId, model, providerId, refreshContextDiagnostics]);
 
   const loadConversation = useCallback(
     async (chatId?: string) => {
-      try {
-        const conv = await api.agentsLoadProjectChat(projectKey, chatId);
-        setActiveConv(conv);
-        const lastProvider = conv.kind === "haa2a"
-          ? conv.participants.find(p => p.enabled)?.providerId
-          : [...conv.messages].reverse().find(m => m.role === "assistant")?.providerId;
-        if ((lastProvider === "codex" && s.codexEnabled) ||
-            (lastProvider === "antigravity" && s.antigravityEnabled)) {
-          switchProvider(lastProvider);
-        }
-        if (conv.kind === "haa2a") {
-          setTab("haa2a");
-          const available = conv.participants.filter(p =>
-            p.providerId === "codex" ? s.codexEnabled : s.antigravityEnabled);
-          if (available.length) setParticipants(available);
-        } else if (conv.kind === "orchestrate") {
-          setTab("orchestrate");
-        } else {
-          setTab("chat");
-        }
-        setReferencedChatIds((prev) => prev.filter((id) => id !== conv.chatId));
-
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      }
+      stickToBottomRef.current = true;
+      await hydrateProjectSession(
+        projectKey,
+        {
+          antigravityEnabled: s.antigravityEnabled,
+          codexEnabled: s.codexEnabled,
+          antigravityDefaultModel: s.antigravityDefaultModel,
+          codexDefaultModel: s.codexDefaultModel,
+          execMode: s.antigravityExecutionMode === "full-power" ? "full-power" : "safe-mode",
+        },
+        chatId,
+        Boolean(chatId),
+      );
     },
-    [projectKey, s.codexEnabled, s.antigravityEnabled, switchProvider],
+    [
+      projectKey,
+      s.antigravityEnabled,
+      s.codexEnabled,
+      s.antigravityDefaultModel,
+      s.codexDefaultModel,
+      s.antigravityExecutionMode,
+    ],
   );
 
   useEffect(() => {
@@ -376,75 +415,6 @@ export function AgentChatDrawer({
     void loadConversation();
   }, [open, projectKey, refreshListsAndModels, loadConversation]);
 
-  useEffect(() => {
-    if (!open) return;
-    let unlistenChat: (() => void) | null = null;
-    let unlistenSide: (() => void) | null = null;
-    let disposed = false;
-
-    void api
-      .onAgentChatStream((ev) => {
-        if (disposed || ev.turn_id !== activeTurnRef.current) return;
-        if (ev.kind === "thinking-delta") {
-          setStreamingThinking((prev) => prev + ev.text);
-        } else if (ev.kind === "text-delta") {
-          setStreamingText((prev) => prev + ev.text);
-        } else if (ev.kind === "phase") {
-          setActivePhase(ev.label);
-        } else if (ev.kind === "step-message") {
-          setStreamingText("");
-          setStreamingThinking("");
-          setLiveSteps((prev) => [
-            ...prev,
-            {
-              id: `live-${Date.now()}-${prev.length}`,
-              role: "assistant",
-              senderAlias: ev.sender_alias,
-              providerId: ev.provider_id,
-              model: ev.model,
-              turnKind: ev.turn_kind,
-              reviewVerdict: ev.review_verdict,
-              text: ev.text,
-              thinkingText: ev.thinking_text ?? null,
-              durationSeconds: ev.duration_seconds,
-              usageTokens: ev.usage_tokens,
-              createdAt: new Date().toISOString(),
-            },
-          ]);
-        } else if (ev.kind === "browser-setup-required") {
-          setBrowserNotice(ev.message);
-        } else if (ev.kind === "error") {
-          setError(ev.message);
-        }
-      })
-      .then((fn) => {
-        if (disposed) fn();
-        else unlistenChat = fn;
-      });
-
-    void api
-      .onAgentSideQuestionStream((ev) => {
-        if (disposed) return;
-        setSideState((prev) => {
-          if (!prev || prev.turnId !== ev.turn_id) return prev;
-          if (ev.kind === "text-delta") return { ...prev, answer: prev.answer + ev.text };
-          if (ev.kind === "error") return { ...prev, loading: false, error: ev.message };
-          if (ev.kind === "done") return { ...prev, loading: false, answer: prev.answer || ev.result.responseText };
-          return prev;
-        });
-      })
-      .then((fn) => {
-        if (disposed) fn();
-        else unlistenSide = fn;
-      });
-
-    return () => {
-      disposed = true;
-      unlistenChat?.();
-      unlistenSide?.();
-    };
-  }, [open]);
-
   const messages = activeConv?.messages ?? [];
   const statsList = useMemo(
     () => Object.values(activeConv?.agentStats ?? {}),
@@ -452,39 +422,52 @@ export function AgentChatDrawer({
   );
   const minQuota = quotaBoard?.entries.find((e) => e.providerId === providerId)?.minRemainingPercent;
 
+  const triggerLoadOlder = useCallback(() => {
+    const el = feedRef.current;
+    if (!activeConv?.hasOlder || loadingOlder) return;
+    if (el) {
+      pendingPrependRef.current = { prevHeight: el.scrollHeight, prevTop: el.scrollTop };
+    }
+    void loadOlderBlock(projectKey).then((ok) => {
+      if (!ok) {
+        pendingPrependRef.current = null;
+      }
+    });
+  }, [activeConv?.hasOlder, loadingOlder, projectKey]);
+
+  const handleFeedScroll = useCallback(() => {
+    const el = feedRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = !activeConv?.hasNewer && distFromBottom < 140;
+    if (el.scrollTop < 120 && activeConv?.hasOlder && !loadingOlder) {
+      triggerLoadOlder();
+    } else if (distFromBottom < 120 && activeConv?.hasNewer && !loadingNewer) {
+      void loadNewerBlock(projectKey);
+    }
+  }, [activeConv?.hasOlder, activeConv?.hasNewer, loadingOlder, loadingNewer, projectKey, triggerLoadOlder]);
+
   useEffect(() => {
-    if (view === "chat") {
+    const el = feedRef.current;
+    const pending = pendingPrependRef.current;
+    if (!el || !pending) return;
+    pendingPrependRef.current = null;
+    window.requestAnimationFrame(() => {
+      el.scrollTop = pending.prevTop + (el.scrollHeight - pending.prevHeight);
+    });
+  }, [messages.length, activeConv?.windowStart]);
+
+  useEffect(() => {
+    if (view === "chat" && stickToBottomRef.current && !activeConv?.hasNewer && !pendingPrependRef.current) {
       feedEndRef.current?.scrollIntoView({ block: "end" });
     }
-  }, [messages.length, liveSteps.length, streamingText, view]);
+  }, [messages.length, liveSteps.length, streamingText, view, activeConv?.hasNewer]);
 
   const askSideQuestion = useCallback(
     async (question: string) => {
-      const clean = question.trim();
-      if (!clean) return;
-      const turnId = `side-${Date.now()}`;
-      setSideState({ question: clean, answer: "", loading: true, error: null, turnId });
-      try {
-        const res = await api.agentsAskSideQuestion({
-          turnId,
-          providerId,
-          question: clean,
-          model: codex ? model : model || "gemini-helium-low",
-        });
-        setSideState((prev) =>
-          prev && prev.turnId === turnId
-            ? { ...prev, loading: false, answer: res.responseText || prev.answer }
-            : prev,
-        );
-      } catch (err) {
-        setSideState((prev) =>
-          prev && prev.turnId === turnId
-            ? { ...prev, loading: false, error: err instanceof Error ? err.message : String(err) }
-            : prev,
-        );
-      }
+      await runStoreSideQuestion(projectKey, question);
     },
-    [model, providerId, codex],
+    [projectKey],
   );
 
   const handleCopyId = async (chatId: string) => {
@@ -502,19 +485,14 @@ export function AgentChatDrawer({
       tab === "haa2a" ? "haa2a" : tab === "orchestrate" ? "orchestrate" : "direct",
   ) => {
     try {
-      const created = await api.agentsCreateProjectChat(
+      stickToBottomRef.current = true;
+      await createStoreChat(
         projectKey,
-        kind,
-        undefined,
+        kind === "direct" ? "chat" : kind,
         kind === "haa2a" ? participants : undefined,
       );
-      setActiveConv(created);
-      setView("chat");
       setActivePopover("none");
       setMoreMenuOpen(false);
-      setError(null);
-      setBrowserNotice(null);
-      void refreshChats();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -529,10 +507,12 @@ export function AgentChatDrawer({
     }
     try {
       const updated = await api.agentsRenameProjectChat(projectKey, chatId, clean);
-      if (activeConv?.chatId === chatId) setActiveConv(updated);
-      setChats((prev) =>
-        prev.map((c) => (c.chatId === chatId ? { ...c, title: updated.title, titleLockedByUser: true } : c)),
-      );
+      if (activeConv?.chatId === chatId) setConversationFromFull(projectKey, updated);
+      patchAgentChatSession(projectKey, (prev) => ({
+        chats: prev.chats.map((c) =>
+          c.chatId === chatId ? { ...c, title: updated.title, titleLockedByUser: true } : c,
+        ),
+      }));
       setEditingChatId(null);
       if (isHeader) setHeaderRenaming(false);
     } catch (err) {
@@ -543,7 +523,8 @@ export function AgentChatDrawer({
   const handleForkChat = async (chatId: string) => {
     try {
       const forked = await api.agentsForkProjectChat(projectKey, chatId);
-      setActiveConv(forked);
+      stickToBottomRef.current = true;
+      setConversationFromFull(projectKey, forked);
       setView("chat");
       setMoreMenuOpen(false);
       setError(null);
@@ -556,8 +537,10 @@ export function AgentChatDrawer({
   const handleDeleteChat = async (chatId: string) => {
     try {
       const nextList = await api.agentsDeleteProjectChat(projectKey, chatId);
-      setChats(nextList);
-      setReferencedChatIds((prev) => prev.filter((id) => id !== chatId));
+      patchAgentChatSession(projectKey, (prev) => ({
+        chats: nextList,
+        referencedChatIds: prev.referencedChatIds.filter((id) => id !== chatId),
+      }));
       if (activeConv?.chatId === chatId) {
         await loadConversation(nextList[0]?.chatId);
       }
@@ -568,37 +551,18 @@ export function AgentChatDrawer({
 
   const handleCompactChat = useCallback(
     async (focusInstructions?: string) => {
-      if (compacting || streaming) return;
-      setCompacting(true);
-      setError(null);
-      try {
-        const resp = await api.agentsCompactProjectChat({
-          projectKey,
-          chatId: activeConv?.chatId,
-          focusInstructions: focusInstructions?.trim() || undefined,
-          providerId,
-          model,
-        });
-        setActiveConv(resp.conversation);
-        setContextDiag(resp.diagnostics);
-        void refreshChats();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setCompacting(false);
-      }
+      await compactProjectChat(projectKey, focusInstructions);
     },
-    [compacting, streaming, projectKey, activeConv?.chatId, model, providerId, refreshChats],
+    [projectKey],
   );
 
   const handleClearChat = async () => {
     if (!activeConv) return;
     try {
       const cleared = await api.agentsClearProjectChat(projectKey, activeConv.chatId);
-      setActiveConv(cleared);
-      setLiveSteps([]);
+      setConversationFromFull(projectKey, cleared);
+      patchAgentChatSession(projectKey, { liveSteps: [], liveActivitySteps: [], error: null });
       setMoreMenuOpen(false);
-      setError(null);
       void refreshContextDiagnostics(cleared.chatId);
       void refreshChats();
     } catch (err) {
@@ -636,106 +600,24 @@ export function AgentChatDrawer({
 
     const isPlanSlash = slash?.cmd === "/plan";
     const isFollowUpSlash = slash?.cmd === "/follow-up";
-    const forcePlanExecute = isPlanSlash;
-
-    if (streaming) return;
-    const turnId = `turn-${Date.now()}`;
-    activeTurnRef.current = turnId;
-    setPrompt("");
-    setError(null);
-    setBrowserNotice(null);
-    setStreaming(true);
-    setStreamingText("");
-    setStreamingThinking("");
-    setLiveSteps([]);
-    setActivePhase(
-      isFollowUpSlash
+    stickToBottomRef.current = true;
+    await sendStoreMessage(projectKey, {
+      trimmed,
+      youLabel: t("agentDrawer.you"),
+      initialPhase: isFollowUpSlash
         ? t("agentDrawer.followUpPhase")
         : tab === "orchestrate" || (tab === "chat" && isPlanSlash)
           ? t("agentDrawer.phaseStarting")
           : tab === "haa2a"
-            ? forcePlanExecute
+            ? isPlanSlash
               ? t("agentDrawer.haa2aPlanPhase")
               : t("agentDrawer.haa2aPhase")
             : t("agentDrawer.thinking"),
-    );
-
-    const optimisticUser: AgentChatMessageDto = {
-      id: `${turnId}-user`,
-      chatId: activeConv?.chatId,
-      role: "user",
-      senderAlias: t("agentDrawer.you"),
-      providerId: "human",
-      model: "",
-      turnKind: tab,
-      text: trimmed,
-      createdAt: new Date().toISOString(),
-    };
-    setActiveConv((prev) =>
-      prev ? { ...prev, messages: [...prev.messages, optimisticUser] } : prev,
-    );
-
-    try {
-      if (tab === "haa2a") {
-        const lead = participants.find((p) => p.enabled) ?? participants[0] ?? DEFAULT_HAA2A_ROSTER[0];
-        const execAlias =
-          participants.find((p) => p.model === cheapExecutorModel)?.alias || "Drafter";
-        const resp = await api.agentsRunHaa2aTurn({
-          turnId,
-          projectKey,
-          chatId: activeConv?.chatId,
-          prompt: trimmed,
-          order: haa2aOrder,
-          executionMode: codex ? "safe-mode" : execMode,
-          participants,
-          planAndExecute: forcePlanExecute,
-          leadAlias: lead.alias,
-          leadProvider: lead.providerId,
-          leadModel: lead.model || undefined,
-          executorAlias: execAlias,
-          executorProvider: providerFor(cheapExecutorModel),
-          executorModel: cheapExecutorModel || undefined,
-          maxReviewRounds,
-          referencedChatIds,
-        });
-        setActiveConv(resp.conversation);
-      } else {
-        const effectiveOrchestrate =
-          isFollowUpSlash ? false : tab === "orchestrate" || isPlanSlash;
-        const resp = await api.agentsSendMessage({
-          turnId,
-          projectKey,
-          chatId: activeConv?.chatId,
-          providerId,
-          prompt: trimmed,
-          model,
-          executionMode: codex ? "safe-mode" : execMode,
-          orchestrate: effectiveOrchestrate,
-          plannerProvider: providerFor(plannerModel),
-          plannerModel: plannerModel || undefined,
-          plannerAlias: "Agent A",
-          workerProvider: providerFor(workerModel),
-          workerModel: workerModel || undefined,
-          workerAlias: "Agent B",
-          maxReviewRounds,
-          requirePlannerReview: isFollowUpSlash ? false : requireReview || isPlanSlash,
-          referencedChatIds,
-        });
-        if (resp.result.browserWarning) setBrowserNotice(resp.result.browserWarning);
-        setActiveConv(resp.conversation);
-      }
-      void refreshChats();
-      void refreshContextDiagnostics(activeConv?.chatId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      activeTurnRef.current = null;
-      setStreaming(false);
-      setStreamingText("");
-      setStreamingThinking("");
-      setLiveSteps([]);
-      setActivePhase(null);
-    }
+      isPlanSlash,
+      isFollowUpSlash,
+      codex,
+      providerFor,
+    });
   };
 
   const handleAddParticipant = () => {
@@ -975,6 +857,22 @@ export function AgentChatDrawer({
                     </span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="agent-drawer__menu-item"
+                  onClick={() => {
+                    setShowThoughtsLocal((prev) => !prev);
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  <Icon name="psychology" size={15} />
+                  <span>
+                    {showThoughtsLocal
+                      ? t("agentDrawer.hideActivityThoughts")
+                      : t("agentDrawer.showActivityThoughts")}
+                  </span>
+                </button>
                 <button
                   type="button"
                   role="menuitem"
@@ -1462,7 +1360,37 @@ export function AgentChatDrawer({
             </div>
           )}
 
-          <div className="agent-drawer__feed" role="log" aria-live="polite">
+          <div
+            ref={feedRef}
+            className="agent-drawer__feed"
+            role="log"
+            aria-live="polite"
+            onScroll={handleFeedScroll}
+          >
+            {activeConv && (activeConv.hasOlder || activeConv.totalMessages > WINDOW_PAGE_SIZE) && (
+              <div className="agent-drawer__window-bar">
+                <span className="agent-drawer__window-meta">
+                  {t("agentDrawer.windowRange", {
+                    start: activeConv.totalMessages === 0 ? 0 : activeConv.windowStart + 1,
+                    end: activeConv.windowEnd,
+                    total: activeConv.totalMessages,
+                  })}
+                </span>
+                {activeConv.hasOlder && (
+                  <Button
+                    variant="text"
+                    size="sm"
+                    icon="expand_less"
+                    disabled={loadingOlder}
+                    onClick={triggerLoadOlder}
+                  >
+                    {loadingOlder
+                      ? t("agentDrawer.loadingOlder")
+                      : t("agentDrawer.loadOlder", { count: activeConv.windowStart })}
+                  </Button>
+                )}
+              </div>
+            )}
             {messages.length === 0 && !streaming && (
               <div className="agent-drawer__empty">
                 <Icon name="forum" size={24} />
@@ -1488,7 +1416,31 @@ export function AgentChatDrawer({
               const tok = msg.usageTokens?.totalTokens ?? 0;
               const thinkTok = msg.usageTokens?.thinkingTokens ?? 0;
               const dur = msg.durationSeconds ?? 0;
-              const showThoughts = Boolean(s.antigravityShowThoughts) && Boolean(msg.thinkingText?.trim());
+              const steps = msg.activitySteps ?? [];
+              const thoughtsVisible =
+                (showThoughtsLocal || Boolean(s.antigravityShowThoughts)) &&
+                Boolean(msg.thinkingText?.trim());
+              const hasActivity = steps.length > 0 || thoughtsVisible;
+              const toolCount = steps.length;
+              const summaryText = (() => {
+                if (dur > 0 && toolCount > 0) {
+                  return t("agentDrawer.workedForTools", {
+                    sec: dur.toFixed(1),
+                    count: toolCount,
+                    unit: toolCount === 1 ? t("agentDrawer.toolOne") : t("agentDrawer.toolMany"),
+                  });
+                }
+                if (toolCount > 0) {
+                  return t("agentDrawer.usedTools", {
+                    count: toolCount,
+                    unit: toolCount === 1 ? t("agentDrawer.toolOne") : t("agentDrawer.toolMany"),
+                  });
+                }
+                if (dur > 0) {
+                  return t("agentDrawer.workedFor", { sec: dur.toFixed(1) });
+                }
+                return t("agentDrawer.thoughtsLabel");
+              })();
               return (
                 <article key={msg.id} className={`agent-drawer__msg is-${msg.role}`}>
                   <div className="agent-drawer__msg-meta">
@@ -1505,22 +1457,64 @@ export function AgentChatDrawer({
                     </span>
                     {msg.model && <code>{msg.model}</code>}
                   </div>
-                  {showThoughts && msg.thinkingText && (
-                    <details className="agent-drawer__thoughts">
-                      <summary className="agent-drawer__thoughts-summary">
-                        <Icon name="psychology" size={14} />
-                        <span>{t("agentDrawer.thoughtsLabel")}</span>
+                  {hasActivity && (
+                    <details className="agent-drawer__activity">
+                      <summary className="agent-drawer__activity-summary">
+                        <Icon
+                          name={toolCount > 0 ? "construction" : "psychology"}
+                          size={14}
+                        />
+                        <span className="agent-drawer__activity-title">{summaryText}</span>
                         {thinkTok > 0 && (
                           <span className="agent-drawer__thoughts-tok">{`${thinkTok} tok`}</span>
                         )}
                         <Icon
                           name="expand_more"
                           size={15}
-                          className="agent-drawer__thoughts-chev"
+                          className="agent-drawer__activity-chev"
                         />
                       </summary>
-                      <div className="agent-drawer__thoughts-body">
-                        <AgentMarkdown text={msg.thinkingText} />
+                      <div className="agent-drawer__activity-body">
+                        {steps.length > 0 && (
+                          <ul className="agent-drawer__activity-list">
+                            {steps.map((st, idx) => (
+                              <li
+                                key={`${msg.id}-act-${idx}`}
+                                className={`agent-drawer__activity-item is-${st.state}`}
+                              >
+                                <Icon
+                                  name={
+                                    st.state === "failed"
+                                      ? "error"
+                                      : st.state === "completed"
+                                        ? "check_circle"
+                                        : "progress_activity"
+                                  }
+                                  size={13}
+                                  className="agent-drawer__activity-icon"
+                                />
+                                <span className="agent-drawer__activity-label">{st.label}</span>
+                                {st.senderAlias && st.senderAlias !== msg.senderAlias && (
+                                  <span className="agent-drawer__activity-sender">
+                                    {st.senderAlias}
+                                  </span>
+                                )}
+                                {st.detail && (
+                                  <code className="agent-drawer__activity-detail">{st.detail}</code>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {thoughtsVisible && msg.thinkingText && (
+                          <div className="agent-drawer__activity-thoughts">
+                            <div className="agent-drawer__activity-thoughts-head">
+                              <Icon name="psychology" size={13} />
+                              <span>{t("agentDrawer.thoughtsLabel")}</span>
+                            </div>
+                            <AgentMarkdown text={msg.thinkingText} />
+                          </div>
+                        )}
                       </div>
                     </details>
                   )}
@@ -1578,19 +1572,74 @@ export function AgentChatDrawer({
                   />
                   <span>{activePhase || t("agentDrawer.thinking")}</span>
                 </div>
-                {Boolean(s.antigravityShowThoughts) && streamingThinking && (
-                  <details className="agent-drawer__thoughts" open>
-                    <summary className="agent-drawer__thoughts-summary">
-                      <Icon name="psychology" size={14} />
-                      <span>{t("agentDrawer.thoughtsLiveLabel")}</span>
+                {(liveActivitySteps.length > 0 ||
+                  ((showThoughtsLocal || Boolean(s.antigravityShowThoughts)) &&
+                    streamingThinking)) && (
+                  <details className="agent-drawer__activity" open>
+                    <summary className="agent-drawer__activity-summary">
+                      <Icon
+                        name={liveActivitySteps.length > 0 ? "construction" : "psychology"}
+                        size={14}
+                      />
+                      <span className="agent-drawer__activity-title">
+                        {liveActivitySteps.length > 0
+                          ? t("agentDrawer.usedToolsLive", {
+                              count: liveActivitySteps.length,
+                              unit:
+                                liveActivitySteps.length === 1
+                                  ? t("agentDrawer.toolOne")
+                                  : t("agentDrawer.toolMany"),
+                            })
+                          : t("agentDrawer.thoughtsLiveLabel")}
+                      </span>
                       <Icon
                         name="expand_more"
                         size={15}
-                        className="agent-drawer__thoughts-chev"
+                        className="agent-drawer__activity-chev"
                       />
                     </summary>
-                    <div className="agent-drawer__thoughts-body">
-                      <AgentMarkdown text={streamingThinking} />
+                    <div className="agent-drawer__activity-body">
+                      {liveActivitySteps.length > 0 && (
+                        <ul className="agent-drawer__activity-list">
+                          {liveActivitySteps.map((st, idx) => (
+                            <li
+                              key={`live-act-${idx}`}
+                              className={`agent-drawer__activity-item is-${st.state}`}
+                            >
+                              <Icon
+                                name={
+                                  st.state === "failed"
+                                    ? "error"
+                                    : st.state === "completed"
+                                      ? "check_circle"
+                                      : "progress_activity"
+                                }
+                                size={13}
+                                className="agent-drawer__activity-icon"
+                              />
+                              <span className="agent-drawer__activity-label">{st.label}</span>
+                              {st.senderAlias && (
+                                <span className="agent-drawer__activity-sender">
+                                  {st.senderAlias}
+                                </span>
+                              )}
+                              {st.detail && (
+                                <code className="agent-drawer__activity-detail">{st.detail}</code>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {(showThoughtsLocal || Boolean(s.antigravityShowThoughts)) &&
+                        streamingThinking && (
+                          <div className="agent-drawer__activity-thoughts">
+                            <div className="agent-drawer__activity-thoughts-head">
+                              <Icon name="psychology" size={13} />
+                              <span>{t("agentDrawer.thoughtsLiveLabel")}</span>
+                            </div>
+                            <AgentMarkdown text={streamingThinking} />
+                          </div>
+                        )}
                     </div>
                   </details>
                 )}
@@ -1604,6 +1653,42 @@ export function AgentChatDrawer({
               <div className="agent-drawer__notice is-error" role="alert">
                 <Icon name="error" size={15} />
                 <span>{error}</span>
+              </div>
+            )}
+            {activeConv?.hasNewer && (
+              <div className="agent-drawer__window-bar">
+                <span className="agent-drawer__window-meta">
+                  {t("agentDrawer.windowRange", {
+                    start: activeConv.windowStart + 1,
+                    end: activeConv.windowEnd,
+                    total: activeConv.totalMessages,
+                  })}
+                </span>
+                <div className="agent-drawer__window-actions">
+                  <Button
+                    variant="text"
+                    size="sm"
+                    icon="expand_more"
+                    disabled={loadingNewer}
+                    onClick={() => void loadNewerBlock(projectKey)}
+                  >
+                    {loadingNewer
+                      ? t("agentDrawer.loadingNewer")
+                      : t("agentDrawer.loadNewer")}
+                  </Button>
+                  <Button
+                    variant="tonal"
+                    size="sm"
+                    icon="vertical_align_bottom"
+                    disabled={loadingNewer}
+                    onClick={() => {
+                      stickToBottomRef.current = true;
+                      void jumpToLatest(projectKey);
+                    }}
+                  >
+                    {t("agentDrawer.jumpToLatest")}
+                  </Button>
+                </div>
               </div>
             )}
             <div ref={feedEndRef} />
@@ -1847,9 +1932,7 @@ export function AgentChatDrawer({
                   size="sm"
                   icon="stop"
                   onClick={() => {
-                    if (activeTurnRef.current) {
-                      void api.agentsCancelTurn(providerId, activeTurnRef.current);
-                    }
+                    void cancelStoreTurn(projectKey);
                   }}
                 >
                   {t("agentDrawer.cancel")}

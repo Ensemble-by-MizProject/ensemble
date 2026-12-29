@@ -88,12 +88,12 @@ export function AntigravityIntegrationCard({
     }
   };
 
-  const handleConnect = async () => {
+  const handleConnect = async (force = false) => {
     setBusy("install");
     setError(null);
     setInstallReport(null);
     try {
-      const report = await api.agentsInstallIntegration("antigravity");
+      const report = await api.agentsInstallIntegration("antigravity", force);
       setInstallReport(report);
       await refreshAll();
     } catch (err) {
@@ -322,12 +322,23 @@ export function AntigravityIntegrationCard({
                 size="sm"
                 icon="hub"
                 disabled={!cliReady || busy !== null}
-                onClick={() => void handleConnect()}
+                onClick={() => void handleConnect(false)}
               >
                 {busy === "install"
                   ? t("settings.antigravity.connecting")
                   : t("settings.antigravity.connectBtn")}
               </Button>
+              {(status?.integrationInstalled || status?.pluginInstalled || status?.mcpRegistered) && (
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  icon="restart_alt"
+                  disabled={!cliReady || busy !== null}
+                  onClick={() => void handleConnect(true)}
+                >
+                  {t("settings.agents.forceReinstall")}
+                </Button>
+              )}
               <Button
                 variant="outlined"
                 size="sm"

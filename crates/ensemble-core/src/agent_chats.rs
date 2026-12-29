@@ -105,6 +105,20 @@ pub struct AgentParticipantStats {
     pub last_active_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentActivityStepRecord {
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    pub state: String,
+    #[serde(default)]
+    pub sender_alias: Option<String>,
+    #[serde(default)]
+    pub timestamp: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentChatMessageRecord {
@@ -124,6 +138,8 @@ pub struct AgentChatMessageRecord {
     pub text: String,
     #[serde(default)]
     pub thinking_text: Option<String>,
+    #[serde(default)]
+    pub activity_steps: Vec<AgentActivityStepRecord>,
     #[serde(default)]
     pub duration_seconds: f64,
     #[serde(default)]
@@ -202,6 +218,102 @@ pub struct AgentConversation {
     pub tool_call_counts: BTreeMap<String, u32>,
     #[serde(default)]
     pub tool_estimated_tokens: BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationWindow {
+    pub chat_id: String,
+    pub project_key: String,
+    pub title: String,
+    #[serde(default)]
+    pub title_locked_by_user: bool,
+    #[serde(default)]
+    pub agent_titled: bool,
+    #[serde(default)]
+    pub forked_from: Option<String>,
+    #[serde(default)]
+    pub kind: AgentConversationKind,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub participants: Vec<AgentParticipantConfig>,
+    #[serde(default)]
+    pub provider_sessions: BTreeMap<String, String>,
+    #[serde(default)]
+    pub messages: Vec<AgentChatMessageRecord>,
+    #[serde(default)]
+    pub agent_stats: BTreeMap<String, AgentParticipantStats>,
+    #[serde(default)]
+    pub compacted_summary: Option<String>,
+    #[serde(default)]
+    pub compacted_up_to_count: usize,
+    #[serde(default)]
+    pub compaction_count: u32,
+    #[serde(default)]
+    pub compacted_tokens_saved: u64,
+    #[serde(default)]
+    pub last_call_input_tokens: u64,
+    #[serde(default)]
+    pub last_call_cache_read_tokens: u64,
+    #[serde(default)]
+    pub tool_call_counts: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub tool_estimated_tokens: BTreeMap<String, u64>,
+    pub total_messages: usize,
+    pub window_start: usize,
+    pub window_end: usize,
+    pub has_older: bool,
+    pub has_newer: bool,
+}
+
+impl AgentConversation {
+    pub fn slice_window(
+        &self,
+        before_index: Option<usize>,
+        after_index: Option<usize>,
+        limit: usize,
+    ) -> AgentConversationWindow {
+        let clamped_limit = if limit == 0 { 20 } else { limit.clamp(1, 100) };
+        let total = self.messages.len();
+        let (start, end) = if let Some(before) = before_index {
+            let e = before.min(total);
+            (e.saturating_sub(clamped_limit), e)
+        } else if let Some(after) = after_index {
+            let s = after.min(total);
+            (s, s.saturating_add(clamped_limit).min(total))
+        } else {
+            (total.saturating_sub(clamped_limit), total)
+        };
+        AgentConversationWindow {
+            chat_id: self.chat_id.clone(),
+            project_key: self.project_key.clone(),
+            title: self.title.clone(),
+            title_locked_by_user: self.title_locked_by_user,
+            agent_titled: self.agent_titled,
+            forked_from: self.forked_from.clone(),
+            kind: self.kind,
+            created_at: self.created_at.clone(),
+            updated_at: self.updated_at.clone(),
+            participants: self.participants.clone(),
+            provider_sessions: self.provider_sessions.clone(),
+            messages: self.messages[start..end].to_vec(),
+            agent_stats: self.agent_stats.clone(),
+            compacted_summary: self.compacted_summary.clone(),
+            compacted_up_to_count: self.compacted_up_to_count,
+            compaction_count: self.compaction_count,
+            compacted_tokens_saved: self.compacted_tokens_saved,
+            last_call_input_tokens: self.last_call_input_tokens,
+            last_call_cache_read_tokens: self.last_call_cache_read_tokens,
+            tool_call_counts: self.tool_call_counts.clone(),
+            tool_estimated_tokens: self.tool_estimated_tokens.clone(),
+            total_messages: total,
+            window_start: start,
+            window_end: end,
+            has_older: start > 0,
+            has_newer: end < total,
+        }
+    }
 }
 
 pub fn estimate_text_tokens(text: &str) -> u64 {
@@ -493,6 +605,7 @@ impl AgentChatStore {
                 review_verdict: None,
                 text: m.text,
                 thinking_text: m.thinking_text,
+                activity_steps: Vec::new(),
                 duration_seconds: 0.0,
                 usage_tokens: AgentTokenUsage::default(),
                 created_at: m.created_at,
@@ -614,6 +727,18 @@ impl AgentChatStore {
             }
         }
         self.create_conversation(&key, AgentConversationKind::Direct, None, None)
+    }
+
+    pub fn load_conversation_window(
+        &self,
+        project_key: &str,
+        chat_id: Option<&str>,
+        before_index: Option<usize>,
+        after_index: Option<usize>,
+        limit: usize,
+    ) -> Result<AgentConversationWindow, String> {
+        let conv = self.load_or_create_conversation(project_key, chat_id)?;
+        Ok(conv.slice_window(before_index, after_index, limit))
     }
 
     pub fn create_conversation(
@@ -990,7 +1115,7 @@ impl AgentChatStore {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            let clipped: String = prev.chars().take(1200).collect();
+            let clipped: String = prev.chars().take(4000).collect();
             lines.push(format!("Prior summary:\n{}", clipped));
         }
         if let Some(f) = focus.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1051,8 +1176,12 @@ impl AgentChatStore {
         conv.compaction_count = conv.compaction_count.saturating_add(1);
         conv.compacted_tokens_saved = conv.compacted_tokens_saved.saturating_add(tokens_saved);
         conv.provider_sessions.clear();
-        conv.last_call_input_tokens = estimate_text_tokens(&summary);
+        conv.last_call_input_tokens = 0;
         conv.last_call_cache_read_tokens = 0;
+        // Tool telemetry describes the active provider session; compaction
+        // clears that session, so only post-compaction tool calls belong here.
+        conv.tool_call_counts.clear();
+        conv.tool_estimated_tokens.clear();
 
         let prefix = if auto_triggered {
             "Auto-compacted context"
@@ -1074,6 +1203,7 @@ impl AgentChatStore {
             review_verdict: None,
             text: label,
             thinking_text: None,
+            activity_steps: Vec::new(),
             duration_seconds: 0.0,
             usage_tokens: AgentTokenUsage::default(),
             created_at: now.clone(),
@@ -1136,6 +1266,7 @@ mod tests {
             review_verdict: Some("approved".into()),
             text: "VERDICT: APPROVED. Strong pacing.".into(),
             thinking_text: None,
+            activity_steps: Vec::new(),
             duration_seconds: 2.4,
             usage_tokens: AgentTokenUsage {
                 input_tokens: 400,
@@ -1180,6 +1311,87 @@ mod tests {
     }
 
     #[test]
+    fn windowed_conversation_paginates_backscroll_and_forward_cleanly() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let store = AgentChatStore::new(tmp.path());
+        let mut conv = store
+            .create_conversation("harbor-rain", AgentConversationKind::Haa2a, None, None)
+            .expect("create");
+
+        let empty_win = conv.slice_window(None, None, 20);
+        assert_eq!(empty_win.total_messages, 0);
+        assert_eq!(empty_win.window_start, 0);
+        assert_eq!(empty_win.window_end, 0);
+        assert!(!empty_win.has_older);
+        assert!(!empty_win.has_newer);
+        assert!(empty_win.messages.is_empty());
+
+        for i in 0..85usize {
+            conv.messages.push(AgentChatMessageRecord {
+                id: format!("msg-{i}"),
+                chat_id: conv.chat_id.clone(),
+                role: if i % 2 == 0 { "user" } else { "assistant" }.into(),
+                sender_alias: if i % 2 == 0 { "You" } else { "Lead" }.into(),
+                provider_id: "antigravity".into(),
+                model: "gemini-4-neon-high".into(),
+                turn_kind: "haa2a".into(),
+                review_verdict: None,
+                text: format!("Message #{i}"),
+                thinking_text: None,
+                activity_steps: Vec::new(),
+                duration_seconds: 0.0,
+                usage_tokens: AgentTokenUsage::default(),
+                created_at: Utc::now().to_rfc3339(),
+                orchestrator_trace: None,
+                browser_warning: None,
+            });
+        }
+        store.save_conversation(&conv).expect("save");
+
+        let tail = store
+            .load_conversation_window("harbor-rain", Some(&conv.chat_id), None, None, 20)
+            .expect("tail");
+        assert_eq!(tail.total_messages, 85);
+        assert_eq!((tail.window_start, tail.window_end), (65, 85));
+        assert!(tail.has_older);
+        assert!(!tail.has_newer);
+        assert_eq!(tail.messages.first().map(|m| m.id.as_str()), Some("msg-65"));
+        assert_eq!(tail.messages.last().map(|m| m.id.as_str()), Some("msg-84"));
+
+        let older = store
+            .load_conversation_window("harbor-rain", Some(&conv.chat_id), Some(65), None, 20)
+            .expect("older");
+        assert_eq!((older.window_start, older.window_end), (45, 65));
+        assert!(older.has_older);
+        assert!(older.has_newer);
+        assert_eq!(older.messages.first().map(|m| m.id.as_str()), Some("msg-45"));
+
+        let top = store
+            .load_conversation_window("harbor-rain", Some(&conv.chat_id), Some(5), None, 20)
+            .expect("top");
+        assert_eq!((top.window_start, top.window_end), (0, 5));
+        assert!(!top.has_older);
+        assert!(top.has_newer);
+        assert_eq!(top.messages.len(), 5);
+
+        let forward = store
+            .load_conversation_window("harbor-rain", Some(&conv.chat_id), None, Some(25), 20)
+            .expect("forward");
+        assert_eq!((forward.window_start, forward.window_end), (25, 45));
+        assert!(forward.has_older);
+        assert!(forward.has_newer);
+
+        let clamped_zero = conv.slice_window(None, None, 0);
+        assert_eq!(clamped_zero.messages.len(), 20);
+        let clamped_hi = conv.slice_window(None, None, 999);
+        assert_eq!(clamped_hi.messages.len(), 85);
+        let oob_after = conv.slice_window(None, Some(500), 20);
+        assert_eq!((oob_after.window_start, oob_after.window_end), (85, 85));
+        assert!(!oob_after.has_newer);
+        assert!(oob_after.has_older);
+    }
+
+    #[test]
     fn rename_once_by_agent_user_lock_and_fork_preserve_history() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let store = AgentChatStore::new(tmp.path());
@@ -1198,6 +1410,7 @@ mod tests {
             review_verdict: None,
             text: "Check pacing".into(),
             thinking_text: None,
+            activity_steps: Vec::new(),
             duration_seconds: 0.0,
             usage_tokens: AgentTokenUsage::default(),
             created_at: Utc::now().to_rfc3339(),

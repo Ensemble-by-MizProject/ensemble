@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::{record_activity_step, summarize_tool_detail, AgentActivityStep};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
@@ -151,6 +152,8 @@ impl Server {
             .ok_or_else(|| failure("Missing Codex turn ID"))?;
         let mut counts = TokenUsageCounts::default();
         let mut output = String::new();
+        let mut thinking_text = String::new();
+        let mut activity_steps: Vec<AgentActivityStep> = Vec::new();
         let mut message_started = false;
         let mut final_text = None;
         loop {
@@ -171,6 +174,18 @@ impl Server {
                         });
                     }
                 }
+                "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
+                    if let Some(delta) = p["delta"].as_str().or_else(|| p["text"].as_str()) {
+                        if !delta.is_empty() {
+                            thinking_text.push_str(delta);
+                            sink(AgentStreamEvent::ThinkingDelta {
+                                turn_id: turn_id(),
+                                text: delta.to_owned(),
+                                sender_alias: None,
+                            });
+                        }
+                    }
+                }
                 method @ ("item/started" | "item/completed") => {
                     let done = method == "item/completed";
                     match item["type"].as_str() {
@@ -186,11 +201,57 @@ impl Server {
                             }
                             message_started = false;
                         }
-                        Some(kind @ ("mcpToolCall" | "commandExecution" | "webSearch")) => {
+                        Some("reasoning") if done => {
+                            if thinking_text.trim().is_empty() {
+                                let extracted = extract_codex_reasoning(item);
+                                if !extracted.is_empty() {
+                                    thinking_text = extracted.clone();
+                                    sink(AgentStreamEvent::ThinkingDelta {
+                                        turn_id: turn_id(),
+                                        text: extracted,
+                                        sender_alias: None,
+                                    });
+                                }
+                            }
+                        }
+                        Some(kind @ ("mcpToolCall" | "commandExecution" | "webSearch" | "fileChange")) => {
+                            let tool_name = item["tool"]
+                                .as_str()
+                                .or_else(|| item["name"].as_str())
+                                .unwrap_or(kind)
+                                .to_owned();
+                            let state = if done {
+                                if item["status"].as_str() == Some("failed")
+                                    || item["error"].is_string()
+                                {
+                                    "failed"
+                                } else {
+                                    "completed"
+                                }
+                            } else {
+                                "running"
+                            };
+                            let detail = item
+                                .get("arguments")
+                                .or_else(|| item.get("command"))
+                                .or_else(|| item.get("query"))
+                                .or_else(|| item.get("changes"))
+                                .or_else(|| item.get("path"))
+                                .and_then(summarize_tool_detail);
+                            record_activity_step(
+                                &mut activity_steps,
+                                "tool",
+                                &tool_name,
+                                detail.clone(),
+                                state,
+                                None,
+                            );
                             sink(AgentStreamEvent::ToolCall {
                                 turn_id: turn_id(),
-                                tool_name: item["tool"].as_str().unwrap_or(kind).into(),
-                                state: if done { "completed" } else { "started" }.into(),
+                                tool_name,
+                                state: state.into(),
+                                detail,
+                                sender_alias: None,
                             });
                         }
                         _ => {}
@@ -235,7 +296,8 @@ impl Server {
         Ok(AgentTurnResult {
             conversation_id: thread_id.into(),
             response_text,
-            thinking_text: String::new(),
+            thinking_text: thinking_text.trim().to_owned(),
+            activity_steps,
             model,
             provider_id: "codex".into(),
             duration_seconds: started.elapsed().as_secs_f64(),
@@ -256,4 +318,26 @@ impl Server {
             let _ = self.child.kill().await;
         }
     }
+}
+
+fn extract_codex_reasoning(item: &Value) -> String {
+    let mut parts = Vec::new();
+    for key in ["summary", "content"] {
+        if let Some(arr) = item.get(key).and_then(Value::as_array) {
+            for entry in arr {
+                if let Some(text) = entry.as_str().or_else(|| entry["text"].as_str()) {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        parts.push(trimmed.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    if parts.is_empty() {
+        if let Some(text) = item["text"].as_str() {
+            return text.trim().to_owned();
+        }
+    }
+    parts.join("\n\n")
 }

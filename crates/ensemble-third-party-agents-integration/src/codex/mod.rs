@@ -60,8 +60,10 @@ async fn bridge_matches(exe: &str) -> Result<bool> {
     }
 }
 
-async fn install(exe: &str) -> Result<bool> {
-    if bridge_matches(exe).await? {
+async fn install_with_force(exe: &str, force: bool) -> Result<bool> {
+    if force {
+        let _ = cli(&["mcp", "remove", "ensemble"]).await;
+    } else if bridge_matches(exe).await? {
         return Ok(false);
     }
     if !cli(&["mcp", "add", "ensemble", "--", exe, "--mcp-bridge"])
@@ -277,7 +279,28 @@ impl CloudAgentProvider for CodexProvider {
         _: &'a Path,
     ) -> BoxFuture<'a, IntegrationInstallReport> {
         Box::pin(async move {
-            let result = install(exe).await;
+            let result = install_with_force(exe, false).await;
+            IntegrationInstallReport {
+                provider_id: self.id().into(),
+                success: result.is_ok(),
+                plugin_dir: None,
+                mcp_config_updated: matches!(result, Ok(true)),
+                agy_mcp_registered: false,
+                bundled_skills_synced: 0,
+                community_skills_synced: 0,
+                validation_output: String::new(),
+                warnings: vec![],
+                errors: result.err().map(|e| e.to_string()).into_iter().collect(),
+            }
+        })
+    }
+    fn reinstall_integration<'a>(
+        &'a self,
+        exe: &'a str,
+        _: &'a Path,
+    ) -> BoxFuture<'a, IntegrationInstallReport> {
+        Box::pin(async move {
+            let result = install_with_force(exe, true).await;
             IntegrationInstallReport {
                 provider_id: self.id().into(),
                 success: result.is_ok(),

@@ -1723,7 +1723,7 @@ fn test_tool_annotations_and_lore_schema_requirements() {
             "fetch_skill",
             "list_image_embeds",
         ];
-        let expected_destructive = ["delete_chapter", "reload_project", "manage_lore_data"];
+        let expected_destructive = ["delete_chapter", "reload_project"];
 
         for tool in tools {
             let name = tool
@@ -1794,8 +1794,8 @@ fn test_tool_annotations_and_lore_schema_requirements() {
             .and_then(|v| v.as_str())
             .unwrap_or("");
         assert!(
-            id_desc.contains("REQUIRED") && id_desc.contains("add_entity"),
-            "missing id requirement docs: {}",
+            id_desc.contains("add_entity") && id_desc.contains("slug"),
+            "missing id slug docs: {}",
             id_desc
         );
 
@@ -1803,17 +1803,40 @@ fn test_tool_annotations_and_lore_schema_requirements() {
             .call_tool(
                 "manage_lore_data",
                 json!({
-                    "action": "add_entity",
-                    "name": "Mafuyu Asahina"
+                    "action": "add_entity"
                 }),
             )
             .await;
-        assert!(is_err, "add_entity without id must fail: {}", err_val);
+        assert!(is_err, "add_entity without id or name must fail: {}", err_val);
         let msg = err_val
             .get("_rawText")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        assert!(msg.contains("'id'"), "unexpected error message: {}", err_val);
+        assert!(msg.contains("'id'") || msg.contains("'name'"), "unexpected error message: {}", err_val);
+
+        let (added_val, add_err) = client
+            .call_tool(
+                "manage_lore_data",
+                json!({
+                    "action": "add_entity",
+                    "name": "Mafuyu Asahina",
+                    "category": "character"
+                }),
+            )
+            .await;
+        assert!(!add_err, "add_entity with name only should derive slug id: {}", added_val);
+        assert_eq!(added_val.get("entityId").and_then(|v| v.as_str()), Some("mafuyu_asahina"));
+        assert_eq!(added_val.get("name").and_then(|v| v.as_str()), Some("Mafuyu Asahina"));
+
+        let (graph_val, graph_err) = client
+            .call_tool("get_lore_graph", json!({ "includeGrammar": false }))
+            .await;
+        assert!(!graph_err, "get_lore_graph failed: {}", graph_val);
+        let avail = graph_val
+            .get("availableGraphs")
+            .and_then(|v| v.as_array())
+            .expect("availableGraphs array");
+        assert!(avail.iter().any(|g| g.get("name").and_then(|v| v.as_str()) == Some("data")));
     });
 
     server.stop();

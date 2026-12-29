@@ -117,6 +117,21 @@ fn parses_live_agy_stream_json_events() {
         }
         other => panic!("unexpected result event: {:?}", other),
     }
+
+    let denied = r#"{"event":"result","result":{"conversation_id":"6600bdae","status":"SUCCESS","response":"","denied_actions":[{"action":"mcp","display_name":"McpTool"}]}}"#;
+    match parse_agy_stream_line(denied) {
+        Some(ParsedAgyLine::Result {
+            status,
+            response,
+            denied_actions,
+            ..
+        }) => {
+            assert_eq!(status, "SUCCESS");
+            assert!(response.is_empty());
+            assert_eq!(denied_actions, vec!["McpTool (mcp)".to_string()]);
+        }
+        other => panic!("unexpected result event: {:?}", other),
+    }
 }
 
 #[test]
@@ -133,6 +148,25 @@ fn build_agy_args_always_attaches_prompt_with_equals_and_honors_sandbox() {
     assert!(safe_args.contains(&"--conversation=conv-123".to_string()));
     assert!(!safe_args.iter().any(|a| a.starts_with("--effort=")));
     assert!(safe_args.contains(&"-p=hello world".to_string()));
+    let settings_arg = safe_args
+        .iter()
+        .find_map(|a| a.strip_prefix("--settings="))
+        .expect("session permission settings arg");
+    let settings_json: serde_json::Value =
+        serde_json::from_str(settings_arg).expect("valid --settings JSON");
+    let allow = settings_json
+        .pointer("/permissions/allow")
+        .and_then(serde_json::Value::as_array)
+        .expect("permissions.allow");
+    assert!(allow.iter().any(|v| {
+        v.as_str() == Some("mcp(ensemble_ensemble-ao3-typewriter/write_agentic_file)")
+    }));
+    assert!(allow.iter().any(|v| {
+        v.as_str() == Some("mcp(ensemble_ensemble-ao3-typewriter/update_chapter_html)")
+    }));
+    assert!(!safe_args
+        .iter()
+        .any(|a| a == "--dangerously-skip-permissions"));
 
     let full_args = build_agy_args(
         "research",
@@ -307,6 +341,7 @@ impl CloudAgentProvider for MockCloudProvider {
                 conversation_id: "conv-mock".into(),
                 response_text: text,
                 thinking_text: String::new(),
+                activity_steps: Vec::new(),
                 model: req.model.unwrap_or_else(|| "mock-model".into()),
                 provider_id: id,
                 duration_seconds: 0.5,
@@ -436,6 +471,7 @@ impl CloudAgentProvider for ScriptedProvider {
                 conversation_id: "conv-script".into(),
                 response_text,
                 thinking_text: String::new(),
+                activity_steps: Vec::new(),
                 model: req.model.unwrap_or_else(|| "script-model".into()),
                 provider_id: id,
                 duration_seconds: 0.2,

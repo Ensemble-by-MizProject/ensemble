@@ -1,5 +1,5 @@
 use crate::error::AgentIntegrationError;
-use crate::orchestrator::{add_usage, run_orchestrated_turn};
+use crate::orchestrator::{add_usage, make_step_sink, merge_step_activity, run_orchestrated_turn};
 use crate::registry::CloudAgentRegistry;
 use crate::traits::StreamSink;
 use crate::types::{
@@ -8,7 +8,6 @@ use crate::types::{
     OrchestratorStepOutput, TokenUsageCounts,
 };
 use ensemble_core::AgentParticipantConfig;
-use std::sync::Arc;
 use tokio::task::JoinSet;
 
 /// Resolves which enabled participant indices should respond to `prompt`.
@@ -55,8 +54,13 @@ pub fn resolve_target_participants(
 fn format_haa2a_history(history: &[Haa2aMessageInput], extra: &[OrchestratorStepOutput]) -> String {
     let mut lines = Vec::new();
     let cap = 24usize;
-    let start = history.len().saturating_sub(cap);
-    for m in &history[start..] {
+    let recent: Vec<&Haa2aMessageInput> = history
+        .iter()
+        .filter(|m| m.role != "system" && m.turn_kind != "compaction")
+        .rev()
+        .take(cap)
+        .collect();
+    for m in recent.into_iter().rev() {
         let who = if m.sender_alias.trim().is_empty() {
             m.role.as_str()
         } else {
@@ -121,7 +125,6 @@ pub async fn run_haa2a_discussion(
         req.order.as_str(),
         target_indices.len()
     )];
-    let silent_sink: StreamSink = Arc::new(|_| {});
 
     match req.order {
         Haa2aTurnOrder::InOrder => {
@@ -162,6 +165,13 @@ pub async fn run_haa2a_discussion(
                     req.prompt.trim()
                 );
 
+                let (step_sink, step_buf) = make_step_sink(
+                    req.turn_id.clone(),
+                    participant.alias.clone(),
+                    true,
+                    false,
+                    on_event.clone(),
+                );
                 let turn_res = provider
                     .run_turn(
                         AgentTurnRequest {
@@ -177,7 +187,7 @@ pub async fn run_haa2a_discussion(
                             chromium_override: req.chromium_override.clone(),
                             studio_context: req.studio_context.clone(),
                         },
-                        silent_sink.clone(),
+                        step_sink,
                     )
                     .await;
 
@@ -196,6 +206,11 @@ pub async fn run_haa2a_discussion(
                         ));
                         let step_thinking = (!res.thinking_text.trim().is_empty())
                             .then(|| res.thinking_text.clone());
+                        let step_activity = merge_step_activity(
+                            res.activity_steps,
+                            step_buf.lock().drain(..).collect(),
+                            &participant.alias,
+                        );
                         on_event(AgentStreamEvent::StepMessage {
                             turn_id: req.turn_id.clone(),
                             sender_alias: participant.alias.clone(),
@@ -204,6 +219,7 @@ pub async fn run_haa2a_discussion(
                             turn_kind: "haa2a".to_string(),
                             text: res.response_text.clone(),
                             thinking_text: step_thinking.clone(),
+                            activity_steps: step_activity.clone(),
                             review_verdict: None,
                             duration_seconds: res.duration_seconds,
                             usage_tokens: res.usage_tokens.clone(),
@@ -215,6 +231,7 @@ pub async fn run_haa2a_discussion(
                             model: used_model,
                             text: res.response_text,
                             thinking_text: step_thinking,
+                            activity_steps: step_activity,
                             duration_seconds: res.duration_seconds,
                             usage_tokens: res.usage_tokens,
                             review_verdict: None,
@@ -223,6 +240,7 @@ pub async fn run_haa2a_discussion(
                     }
                     Err(err) => {
                         trace.push(format!("{} failed: {}", participant.alias, err));
+                        let step_activity = step_buf.lock().drain(..).collect();
                         step_messages.push(OrchestratorStepOutput {
                             stage: "haa2a".to_string(),
                             sender_alias: participant.alias.clone(),
@@ -230,6 +248,7 @@ pub async fn run_haa2a_discussion(
                             model: participant.model.clone().unwrap_or_default(),
                             text: format!("Could not respond: {}", err),
                             thinking_text: None,
+                            activity_steps: step_activity,
                             duration_seconds: 0.0,
                             usage_tokens: TokenUsageCounts::default(),
                             review_verdict: None,
@@ -259,6 +278,7 @@ pub async fn run_haa2a_discussion(
                         model: participant.model.clone().unwrap_or_default(),
                         text: format!("Unknown provider '{}'.", participant.provider_id),
                         thinking_text: None,
+                        activity_steps: Vec::new(),
                         duration_seconds: 0.0,
                         usage_tokens: TokenUsageCounts::default(),
                         review_verdict: None,
@@ -298,9 +318,15 @@ pub async fn run_haa2a_discussion(
                 let chrome = req.chromium_override.clone();
                 let studio_ctx = req.studio_context.clone();
                 let event_sink = on_event.clone();
-                let sink_silent = silent_sink.clone();
 
                 join_set.spawn(async move {
+                    let (step_sink, step_buf) = make_step_sink(
+                        turn_id.clone(),
+                        participant.alias.clone(),
+                        false,
+                        false,
+                        event_sink.clone(),
+                    );
                     let res = provider
                         .run_turn(
                             AgentTurnRequest {
@@ -316,7 +342,7 @@ pub async fn run_haa2a_discussion(
                                 chromium_override: chrome,
                                 studio_context: studio_ctx,
                             },
-                            sink_silent,
+                            step_sink,
                         )
                         .await;
                     let step = match res {
@@ -328,6 +354,11 @@ pub async fn run_haa2a_discussion(
                             };
                             let step_thinking = (!ok.thinking_text.trim().is_empty())
                                 .then(|| ok.thinking_text.clone());
+                            let step_activity = merge_step_activity(
+                                ok.activity_steps,
+                                step_buf.lock().drain(..).collect(),
+                                &participant.alias,
+                            );
                             event_sink(AgentStreamEvent::StepMessage {
                                 turn_id: turn_id.clone(),
                                 sender_alias: participant.alias.clone(),
@@ -336,6 +367,7 @@ pub async fn run_haa2a_discussion(
                                 turn_kind: "haa2a".to_string(),
                                 text: ok.response_text.clone(),
                                 thinking_text: step_thinking.clone(),
+                                activity_steps: step_activity.clone(),
                                 review_verdict: None,
                                 duration_seconds: ok.duration_seconds,
                                 usage_tokens: ok.usage_tokens.clone(),
@@ -347,6 +379,7 @@ pub async fn run_haa2a_discussion(
                                 model: used_model,
                                 text: ok.response_text,
                                 thinking_text: step_thinking,
+                                activity_steps: step_activity,
                                 duration_seconds: ok.duration_seconds,
                                 usage_tokens: ok.usage_tokens,
                                 review_verdict: None,
@@ -360,6 +393,7 @@ pub async fn run_haa2a_discussion(
                             model: participant.model.clone().unwrap_or_default(),
                             text: format!("Could not respond: {}", err),
                             thinking_text: None,
+                            activity_steps: step_buf.lock().drain(..).collect(),
                             duration_seconds: 0.0,
                             usage_tokens: TokenUsageCounts::default(),
                             review_verdict: None,

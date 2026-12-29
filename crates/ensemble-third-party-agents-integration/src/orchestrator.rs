@@ -2,10 +2,82 @@ use crate::error::AgentIntegrationError;
 use crate::registry::CloudAgentRegistry;
 use crate::traits::StreamSink;
 use crate::types::{
-    AgentExecutionMode, AgentStreamEvent, AgentTurnRequest, AgentTurnResult, OrchestratorRequest,
-    OrchestratorStepOutput, PeerQuotaBoard, ReviewVerdict, TokenUsageCounts,
+    record_activity_step, AgentActivityStep, AgentExecutionMode, AgentStreamEvent,
+    AgentTurnRequest, AgentTurnResult, OrchestratorRequest, OrchestratorStepOutput, PeerQuotaBoard,
+    ReviewVerdict, TokenUsageCounts,
 };
+use parking_lot::Mutex;
 use std::sync::Arc;
+
+pub(crate) fn make_step_sink(
+    outer_turn_id: String,
+    sender_alias: String,
+    forward_thinking: bool,
+    forward_text: bool,
+    on_event: StreamSink,
+) -> (StreamSink, Arc<Mutex<Vec<AgentActivityStep>>>) {
+    let steps = Arc::new(Mutex::new(Vec::new()));
+    let steps_sink = Arc::clone(&steps);
+    let sink: StreamSink = Arc::new(move |event| match event {
+        AgentStreamEvent::ToolCall {
+            tool_name,
+            state,
+            detail,
+            ..
+        } => {
+            record_activity_step(
+                &mut steps_sink.lock(),
+                "tool",
+                &tool_name,
+                detail.clone(),
+                &state,
+                Some(&sender_alias),
+            );
+            on_event(AgentStreamEvent::ToolCall {
+                turn_id: outer_turn_id.clone(),
+                tool_name,
+                state,
+                detail,
+                sender_alias: Some(sender_alias.clone()),
+            });
+        }
+        AgentStreamEvent::ThinkingDelta { text, .. } if forward_thinking => {
+            on_event(AgentStreamEvent::ThinkingDelta {
+                turn_id: outer_turn_id.clone(),
+                text,
+                sender_alias: Some(sender_alias.clone()),
+            });
+        }
+        AgentStreamEvent::TextDelta { text, .. } if forward_text => {
+            on_event(AgentStreamEvent::TextDelta {
+                turn_id: outer_turn_id.clone(),
+                text,
+            });
+        }
+        _ => {}
+    });
+    (sink, steps)
+}
+
+pub(crate) fn merge_step_activity(
+    result_steps: Vec<AgentActivityStep>,
+    collected: Vec<AgentActivityStep>,
+    sender_alias: &str,
+) -> Vec<AgentActivityStep> {
+    if !collected.is_empty() {
+        collected
+    } else {
+        result_steps
+            .into_iter()
+            .map(|mut s| {
+                if s.sender_alias.is_none() {
+                    s.sender_alias = Some(sender_alias.to_string());
+                }
+                s
+            })
+            .collect()
+    }
+}
 
 pub(crate) fn add_usage(acc: &mut TokenUsageCounts, add: &TokenUsageCounts) {
     acc.input_tokens = acc.input_tokens.saturating_add(add.input_tokens);
@@ -140,7 +212,14 @@ pub async fn run_orchestrated_turn(
         quota_summary,
         req.prompt.trim()
     );
-    let silent_sink: StreamSink = Arc::new(|_| {});
+    let plan_alias = format!("{} (Planner)", planner_alias);
+    let (plan_sink, plan_steps_buf) = make_step_sink(
+        req.turn_id.clone(),
+        plan_alias.clone(),
+        true,
+        false,
+        on_event.clone(),
+    );
     let plan_result = planner
         .run_turn(
             AgentTurnRequest {
@@ -156,7 +235,7 @@ pub async fn run_orchestrated_turn(
                 chromium_override: req.chromium_override.clone(),
                 studio_context: req.studio_context.clone(),
             },
-            silent_sink.clone(),
+            plan_sink,
         )
         .await?;
 
@@ -176,25 +255,32 @@ pub async fn run_orchestrated_turn(
     ));
     let plan_thinking = (!plan_result.thinking_text.trim().is_empty())
         .then(|| plan_result.thinking_text.clone());
+    let plan_activity = merge_step_activity(
+        plan_result.activity_steps,
+        plan_steps_buf.lock().drain(..).collect(),
+        &plan_alias,
+    );
     on_event(AgentStreamEvent::StepMessage {
         turn_id: req.turn_id.clone(),
-        sender_alias: format!("{} (Planner)", planner_alias),
+        sender_alias: plan_alias.clone(),
         provider_id: planner.id().to_string(),
         model: plan_model.clone(),
         turn_kind: "plan".to_string(),
         text: plan_result.response_text.clone(),
         thinking_text: plan_thinking.clone(),
+        activity_steps: plan_activity.clone(),
         review_verdict: None,
         duration_seconds: plan_result.duration_seconds,
         usage_tokens: plan_result.usage_tokens.clone(),
     });
     step_messages.push(OrchestratorStepOutput {
         stage: "plan".to_string(),
-        sender_alias: format!("{} (Planner)", planner_alias),
+        sender_alias: plan_alias,
         provider_id: planner.id().to_string(),
         model: plan_model,
         text: plan_result.response_text.clone(),
         thinking_text: plan_thinking,
+        activity_steps: plan_activity,
         duration_seconds: plan_result.duration_seconds,
         usage_tokens: plan_result.usage_tokens.clone(),
         review_verdict: None,
@@ -243,6 +329,18 @@ pub async fn run_orchestrated_turn(
             revision_block
         );
 
+        let exec_alias = if max_rounds > 1 && round > 1 {
+            format!("{} (Executor r{})", worker_alias, round)
+        } else {
+            format!("{} (Executor)", worker_alias)
+        };
+        let (exec_sink, exec_steps_buf) = make_step_sink(
+            req.turn_id.clone(),
+            exec_alias.clone(),
+            true,
+            true,
+            on_event.clone(),
+        );
         let worker_result = worker
             .run_turn(
                 AgentTurnRequest {
@@ -262,7 +360,7 @@ pub async fn run_orchestrated_turn(
                     chromium_override: req.chromium_override.clone(),
                     studio_context: req.studio_context.clone(),
                 },
-                on_event.clone(),
+                exec_sink,
             )
             .await?;
 
@@ -281,13 +379,13 @@ pub async fn run_orchestrated_turn(
             if exec_model.is_empty() { "auto" } else { &exec_model },
             worker_result.duration_seconds
         ));
-        let exec_alias = if max_rounds > 1 && round > 1 {
-            format!("{} (Executor r{})", worker_alias, round)
-        } else {
-            format!("{} (Executor)", worker_alias)
-        };
         let exec_thinking = (!worker_result.thinking_text.trim().is_empty())
             .then(|| worker_result.thinking_text.clone());
+        let exec_activity = merge_step_activity(
+            worker_result.activity_steps.clone(),
+            exec_steps_buf.lock().drain(..).collect(),
+            &exec_alias,
+        );
         on_event(AgentStreamEvent::StepMessage {
             turn_id: req.turn_id.clone(),
             sender_alias: exec_alias.clone(),
@@ -296,6 +394,7 @@ pub async fn run_orchestrated_turn(
             turn_kind: "execute".to_string(),
             text: worker_result.response_text.clone(),
             thinking_text: exec_thinking.clone(),
+            activity_steps: exec_activity.clone(),
             review_verdict: None,
             duration_seconds: worker_result.duration_seconds,
             usage_tokens: worker_result.usage_tokens.clone(),
@@ -307,6 +406,7 @@ pub async fn run_orchestrated_turn(
             model: exec_model,
             text: worker_result.response_text.clone(),
             thinking_text: exec_thinking,
+            activity_steps: exec_activity,
             duration_seconds: worker_result.duration_seconds,
             usage_tokens: worker_result.usage_tokens.clone(),
             review_verdict: None,
@@ -346,6 +446,14 @@ pub async fn run_orchestrated_turn(
             worker_result.response_text
         );
 
+        let rev_alias = format!("{} (Verifier r{})", planner_alias, round);
+        let (rev_sink, rev_steps_buf) = make_step_sink(
+            req.turn_id.clone(),
+            rev_alias.clone(),
+            true,
+            false,
+            on_event.clone(),
+        );
         let review_result = planner
             .run_turn(
                 AgentTurnRequest {
@@ -361,7 +469,7 @@ pub async fn run_orchestrated_turn(
                     chromium_override: req.chromium_override.clone(),
                     studio_context: req.studio_context.clone(),
                 },
-                silent_sink.clone(),
+                rev_sink,
             )
             .await?;
 
@@ -385,9 +493,13 @@ pub async fn run_orchestrated_turn(
             stored_verdict.as_str(),
             review_result.duration_seconds
         ));
-        let rev_alias = format!("{} (Verifier r{})", planner_alias, round);
         let rev_thinking = (!review_result.thinking_text.trim().is_empty())
             .then(|| review_result.thinking_text.clone());
+        let rev_activity = merge_step_activity(
+            review_result.activity_steps,
+            rev_steps_buf.lock().drain(..).collect(),
+            &rev_alias,
+        );
         on_event(AgentStreamEvent::StepMessage {
             turn_id: req.turn_id.clone(),
             sender_alias: rev_alias.clone(),
@@ -396,6 +508,7 @@ pub async fn run_orchestrated_turn(
             turn_kind: "review".to_string(),
             text: review_result.response_text.clone(),
             thinking_text: rev_thinking.clone(),
+            activity_steps: rev_activity.clone(),
             review_verdict: Some(stored_verdict),
             duration_seconds: review_result.duration_seconds,
             usage_tokens: review_result.usage_tokens.clone(),
@@ -407,6 +520,7 @@ pub async fn run_orchestrated_turn(
             model: rev_model,
             text: review_result.response_text.clone(),
             thinking_text: rev_thinking,
+            activity_steps: rev_activity,
             duration_seconds: review_result.duration_seconds,
             usage_tokens: review_result.usage_tokens.clone(),
             review_verdict: Some(stored_verdict),

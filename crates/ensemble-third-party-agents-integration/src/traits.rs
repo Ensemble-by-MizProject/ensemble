@@ -37,6 +37,14 @@ pub trait CloudAgentProvider: Send + Sync {
         skills_root: &'a Path,
     ) -> BoxFuture<'a, IntegrationInstallReport>;
 
+    fn reinstall_integration<'a>(
+        &'a self,
+        executable_path: &'a str,
+        skills_root: &'a Path,
+    ) -> BoxFuture<'a, IntegrationInstallReport> {
+        self.install_integration(executable_path, skills_root)
+    }
+
     fn run_turn(
         &self,
         req: AgentTurnRequest,

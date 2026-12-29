@@ -19,13 +19,13 @@ export function CodexIntegrationCard({
   const [error, setError] = useState("");
   const [models, setModels] = useState<AgentModelInfoDto[]>([]);
 
-  const refresh = async (action?: "install" | "toggle") => {
+  const refresh = async (action?: "install" | "reinstall" | "toggle") => {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
-      if (action === "install") {
-        const report = await api.agentsInstallIntegration("codex");
+      if (action === "install" || action === "reinstall") {
+        const report = await api.agentsInstallIntegration("codex", action === "reinstall");
         if (!report.success) throw new Error(report.errors.join(" ") || t("settings.codex.failed"));
       }
       let enabled = s.codexEnabled;
@@ -82,10 +82,41 @@ export function CodexIntegrationCard({
           <p className="settings-card__subtitle">{t("settings.codex.bridge")}</p>
           {status.notes.map((note) => <span key={note} role="status">{note}</span>)}
           <div className="settings-actions-row">
-            {status.mcpRegistered
-              ? <span role="status">{t("settings.codex.connected")}</span>
-              : <Button variant="outlined" size="sm" icon="hub" disabled={busy}
-                  onClick={() => void refresh("install")}>{t("settings.codex.connect")}</Button>}
+            {status.mcpRegistered ? (
+              <>
+                <span role="status">{t("settings.codex.connected")}</span>
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  icon="restart_alt"
+                  disabled={busy}
+                  onClick={() => void refresh("reinstall")}
+                >
+                  {t("settings.agents.forceReinstall")}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  icon="hub"
+                  disabled={busy}
+                  onClick={() => void refresh("install")}
+                >
+                  {t("settings.codex.connect")}
+                </Button>
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  icon="restart_alt"
+                  disabled={busy}
+                  onClick={() => void refresh("reinstall")}
+                >
+                  {t("settings.agents.forceReinstall")}
+                </Button>
+              </>
+            )}
           </div>
         </>}
         {s.codexEnabled && <>

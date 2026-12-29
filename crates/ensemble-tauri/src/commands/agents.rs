@@ -1,11 +1,14 @@
+use crate::agent_runtime::{
+    ActiveAgentTurnSnapshot, AgentSessionRuntime, AgentTurnFinishedEvent,
+};
 use crate::commands::theme::{build_current_theme_state, ThemeStateDto};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use chrono::Utc;
 use ensemble_core::{
-    derive_chat_title, estimate_text_tokens, AgentChatMessageRecord, AgentChatStore,
-    AgentConversation, AgentConversationKind, AgentConversationSummary, AgentParticipantConfig,
-    AgentTokenUsage,
+    derive_chat_title, estimate_text_tokens, AgentActivityStepRecord, AgentChatMessageRecord,
+    AgentChatStore, AgentConversation, AgentConversationKind, AgentConversationSummary,
+    AgentConversationWindow, AgentParticipantConfig, AgentTokenUsage,
 };
 use ensemble_mcp::{all_tool_definitions, list_available_skills, McpAgentInstaller};
 use ensemble_theme::ThemeManager;
@@ -193,6 +196,111 @@ pub struct CompactProjectChatResponse {
     pub diagnostics: ContextDiagnosticsDto,
 }
 
+fn is_compactable_message(msg: &AgentChatMessageRecord) -> bool {
+    msg.role != "system" && msg.turn_kind != "compaction"
+}
+
+/// Token footprint of a message as it appears in the model context. Reported
+/// provider usage is intentionally excluded: Antigravity reports the sum over
+/// every internal tool step in a turn, not the size of the visible message.
+fn estimate_message_context_tokens(msg: &AgentChatMessageRecord) -> u64 {
+    if !is_compactable_message(msg) {
+        return 0;
+    }
+    let text = estimate_text_tokens(&msg.text);
+    if msg.role == "user" {
+        text
+    } else {
+        text.saturating_add(
+            msg.thinking_text
+                .as_deref()
+                .map(estimate_text_tokens)
+                .unwrap_or(0),
+        )
+    }
+}
+
+fn active_conversational_message_count(conv: &AgentConversation) -> usize {
+    let start = conv.compacted_up_to_count.min(conv.messages.len());
+    conv.messages[start..]
+        .iter()
+        .filter(|m| is_compactable_message(m))
+        .count()
+}
+
+fn estimated_system_and_extensions_tokens() -> u64 {
+    let enabled_skills_count = list_available_skills(&McpAgentInstaller::local_skills_root())
+        .into_iter()
+        .filter(|sk| sk.enabled && sk.security_passed)
+        .count();
+    let mcp_tools_count = all_tool_definitions().len();
+    750u64
+        .saturating_add((mcp_tools_count as u64).saturating_mul(190))
+        .saturating_add((enabled_skills_count as u64).saturating_mul(65))
+}
+
+/// Picks the message index where compacted history ends and retained raw
+/// history begins. Keeps up to four recent conversational messages, then drops
+/// older retained messages until the post-compaction estimate fits well under
+/// the auto-compact threshold.
+fn select_compaction_boundary(
+    conv: &AgentConversation,
+    context_limit_tokens: u64,
+    target_percent: u8,
+) -> Option<usize> {
+    let total = conv.messages.len();
+    let prev_end = conv.compacted_up_to_count.min(total);
+    let active_indices: Vec<usize> = (prev_end..total)
+        .filter(|&i| is_compactable_message(&conv.messages[i]))
+        .collect();
+    if active_indices.is_empty() {
+        return None;
+    }
+
+    let target_tokens = context_limit_tokens
+        .saturating_mul(u64::from(target_percent.clamp(1, 95)))
+        / 100;
+    let summary_reserve = estimate_text_tokens(conv.compacted_summary.as_deref().unwrap_or(""))
+        .max(1500);
+    let retained_budget = target_tokens.saturating_sub(
+        estimated_system_and_extensions_tokens().saturating_add(summary_reserve),
+    );
+
+    let max_keep = active_indices.len().saturating_sub(1).min(4);
+    let mut keep = max_keep;
+    while keep > 0 {
+        let start = active_indices.len().saturating_sub(keep);
+        let retained_tokens: u64 = active_indices[start..]
+            .iter()
+            .map(|&i| estimate_message_context_tokens(&conv.messages[i]))
+            .sum();
+        if retained_tokens <= retained_budget {
+            break;
+        }
+        keep -= 1;
+    }
+
+    Some(if keep == 0 {
+        total
+    } else {
+        active_indices[active_indices.len().saturating_sub(keep)]
+    })
+}
+
+fn build_haa2a_history_inputs(conv: &AgentConversation) -> Vec<Haa2aMessageInput> {
+    let start = conv.compacted_up_to_count.min(conv.messages.len());
+    conv.messages[start..]
+        .iter()
+        .filter(|m| is_compactable_message(m))
+        .map(|m| Haa2aMessageInput {
+            sender_alias: m.sender_alias.clone(),
+            role: m.role.clone(),
+            turn_kind: m.turn_kind.clone(),
+            text: m.text.clone(),
+        })
+        .collect()
+}
+
 fn compute_context_diagnostics(
     conv: &AgentConversation,
     model_override: Option<&str>,
@@ -229,24 +337,14 @@ fn compute_context_diagnostics(
     let mut active_messages_count: usize = 0;
 
     for msg in active_slice {
-        if msg.role == "system" || msg.turn_kind == "compaction" {
+        if !is_compactable_message(msg) {
             continue;
         }
         active_messages_count += 1;
         if msg.role == "user" {
             conv_msg_tokens = conv_msg_tokens.saturating_add(estimate_text_tokens(&msg.text));
         } else {
-            let text_est = estimate_text_tokens(&msg.text).saturating_add(
-                msg.thinking_text
-                    .as_deref()
-                    .map(estimate_text_tokens)
-                    .unwrap_or(0),
-            );
-            let reported = msg
-                .usage_tokens
-                .output_tokens
-                .saturating_add(msg.usage_tokens.thinking_tokens);
-            reply_tokens = reply_tokens.saturating_add(reported.max(text_est));
+            reply_tokens = reply_tokens.saturating_add(estimate_message_context_tokens(msg));
         }
     }
 
@@ -272,14 +370,16 @@ fn compute_context_diagnostics(
         .count();
     let mcp_tools_count = all_tool_definitions().len();
 
-    let estimated_sys_ext: u64 = 750u64
-        .saturating_add((mcp_tools_count as u64).saturating_mul(190))
-        .saturating_add((enabled_skills_count as u64).saturating_mul(65));
+    let estimated_sys_ext = estimated_system_and_extensions_tokens();
 
     let subtotal = conv_msg_tokens
         .saturating_add(reply_tokens)
         .saturating_add(tool_calls_tokens);
-    let system_and_extensions_tokens = if conv.last_call_input_tokens > subtotal {
+    // Codex reports the actual input size of its last model call, so it can
+    // top up the system/tool-schema estimate. Antigravity's input count is the
+    // cumulative total across internal tool steps and must not be used here.
+    let system_and_extensions_tokens = if pid == "codex" && conv.last_call_input_tokens > subtotal
+    {
         conv.last_call_input_tokens
             .saturating_sub(subtotal)
             .max(estimated_sys_ext)
@@ -368,34 +468,39 @@ fn compute_context_diagnostics(
     }
 }
 
-fn build_compacted_context_for_prompt(conv: &AgentConversation) -> Option<String> {
+fn build_compacted_context_for_prompt(
+    conv: &AgentConversation,
+    include_recent: bool,
+) -> Option<String> {
     let summary = conv
         .compacted_summary
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())?;
     let mut parts = vec![summary.to_string()];
-    let active_start = conv.compacted_up_to_count.min(conv.messages.len());
-    let recent: Vec<String> = conv.messages[active_start..]
-        .iter()
-        .filter(|m| m.role != "system" && m.turn_kind != "compaction")
-        .rev()
-        .take(4)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .map(|m| {
-            let who = if m.sender_alias.trim().is_empty() {
-                m.role.as_str()
-            } else {
-                m.sender_alias.as_str()
-            };
-            let snippet: String = m.text.chars().take(800).collect();
-            format!("{}: {}", who, snippet)
-        })
-        .collect();
-    if !recent.is_empty() {
-        parts.push(format!("Recent uncompacted turns:\n{}", recent.join("\n")));
+    if include_recent {
+        let active_start = conv.compacted_up_to_count.min(conv.messages.len());
+        let recent: Vec<String> = conv.messages[active_start..]
+            .iter()
+            .filter(|m| is_compactable_message(m))
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|m| {
+                let who = if m.sender_alias.trim().is_empty() {
+                    m.role.as_str()
+                } else {
+                    m.sender_alias.as_str()
+                };
+                let snippet: String = m.text.chars().take(800).collect();
+                format!("{}: {}", who, snippet)
+            })
+            .collect();
+        if !recent.is_empty() {
+            parts.push(format!("Recent uncompacted turns:\n{}", recent.join("\n")));
+        }
     }
     Some(parts.join("\n\n"))
 }
@@ -436,7 +541,12 @@ fn build_studio_context(
     let referenced_chats_excerpt = (!excerpts.is_empty()).then(|| excerpts.join("\n\n"));
     let settings = ThemeManager::instance().settings().clone();
     let compacted_context = if include_compacted_context {
-        build_compacted_context_for_prompt(conv)
+        // HAA2A sends its own active transcript, so only the summary belongs
+        // in the shared studio header there.
+        build_compacted_context_for_prompt(
+            conv,
+            conv.kind != AgentConversationKind::Haa2a,
+        )
     } else {
         None
     };
@@ -462,21 +572,44 @@ async fn compact_conversation_internal(
     model: Option<String>,
     auto_triggered: bool,
 ) -> (String, usize, u64) {
-    let total_msgs = conv.messages.len();
-    let keep_recent = if total_msgs > 4 { 4 } else { 0 };
-    let compact_end = total_msgs.saturating_sub(keep_recent);
-    let prev_end = conv.compacted_up_to_count.min(total_msgs);
-
-    let effective_end = if compact_end > prev_end {
-        compact_end
+    let settings = ThemeManager::instance().settings().clone();
+    let (_, _, threshold) = context_preferences(&settings, provider_id);
+    let context_limit = if provider_id == "codex" {
+        ensemble_third_party_agents_integration::codex::context_limit(
+            model.as_deref().unwrap_or(""),
+        )
+        .unwrap_or(200_000)
     } else {
-        total_msgs
+        model_context_limit_tokens(model.as_deref().unwrap_or(""))
     };
+    let target_percent = threshold.saturating_sub(25).clamp(35, 60);
+    let Some(effective_end) =
+        select_compaction_boundary(conv, context_limit, target_percent)
+    else {
+        return (
+            conv.compacted_summary
+                .clone()
+                .unwrap_or_else(|| "Conversation compacted with no prior turns.".to_string()),
+            0,
+            0,
+        );
+    };
+    let total_msgs = conv.messages.len();
+    let prev_end = conv.compacted_up_to_count.min(total_msgs);
     let slice = &conv.messages[prev_end..effective_end];
     let messages_compacted = slice
         .iter()
-        .filter(|m| m.role != "system" && m.turn_kind != "compaction")
+        .filter(|m| is_compactable_message(m))
         .count();
+    if messages_compacted == 0 {
+        return (
+            conv.compacted_summary
+                .clone()
+                .unwrap_or_else(|| "Conversation compacted with no prior turns.".to_string()),
+            0,
+            0,
+        );
+    }
 
     let mut before_tokens: u64 = conv
         .compacted_summary
@@ -484,89 +617,74 @@ async fn compact_conversation_internal(
         .map(estimate_text_tokens)
         .unwrap_or(0);
     for msg in slice {
-        if msg.role == "system" || msg.turn_kind == "compaction" {
-            continue;
-        }
-        before_tokens = before_tokens
-            .saturating_add(estimate_text_tokens(&msg.text))
-            .saturating_add(
-                msg.thinking_text
-                    .as_deref()
-                    .map(estimate_text_tokens)
-                    .unwrap_or(0),
-            );
-    }
-    if conv.last_call_input_tokens > before_tokens && messages_compacted > 0 {
-        before_tokens = conv.last_call_input_tokens;
+        before_tokens = before_tokens.saturating_add(estimate_message_context_tokens(msg));
     }
 
     let fallback_summary =
         AgentChatStore::build_extractive_compaction_summary(conv, effective_end, focus_instructions);
 
     let mut final_summary = fallback_summary.clone();
-    if messages_compacted > 0 {
-        let can_call_provider = {
-            let tm = ThemeManager::instance();
-            let s = tm.settings();
-            provider_enabled(s, provider_id)
-        };
-        if can_call_provider {
-            if let Some(provider) = state.agent_registry.get(provider_id) {
-                let mut transcript = Vec::new();
-                if let Some(prev) = conv
-                    .compacted_summary
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    transcript.push(format!("[Previous Summary]\n{}", prev));
+    let can_call_provider = {
+        let tm = ThemeManager::instance();
+        let s = tm.settings();
+        provider_enabled(s, provider_id)
+    };
+    if can_call_provider {
+        if let Some(provider) = state.agent_registry.get(provider_id) {
+            let mut transcript = Vec::new();
+            if let Some(prev) = conv
+                .compacted_summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                transcript.push(format!("[Previous Summary]\n{}", prev));
+            }
+            for msg in slice {
+                if !is_compactable_message(msg) {
+                    continue;
                 }
-                for msg in slice {
-                    if msg.role == "system" || msg.turn_kind == "compaction" {
-                        continue;
-                    }
-                    let who = if msg.sender_alias.trim().is_empty() {
-                        msg.role.as_str()
-                    } else {
-                        msg.sender_alias.as_str()
-                    };
-                    let clip: String = msg.text.chars().take(1500).collect();
-                    transcript.push(format!("{}: {}", who, clip));
-                }
-                let focus_note = focus_instructions
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|f| format!("\nPrioritize preserving details about: {}", f))
-                    .unwrap_or_default();
-                let compact_prompt = format!(
-                    "Compact the following Ensemble writing assistant conversation into a crisp, high-signal continuity summary (max 250 words). Preserve key plot/canon decisions, chapter revisions, open questions, and author preferences. Output ONLY the summary bullets.{}\n\n{}",
-                    focus_note,
-                    transcript.join("\n\n")
-                );
-                let silent_sink: StreamSink = Arc::new(|_| {});
-                if let Ok(res) = provider
-                    .run_turn(
-                        AgentTurnRequest {
-                            turn_id: format!("compact-{}", Utc::now().timestamp_millis()),
-                            provider_id: provider_id.to_string(),
-                            prompt: compact_prompt,
-                            model: model.or_else(|| (provider_id == "antigravity").then(|| "gemini-helium-low".to_string())),
-                            effort: AgentEffortLevel::Low,
-                            execution_mode: AgentExecutionMode::SafeMode,
-                            conversation_id: None,
-                            chapter_context: None,
-                            working_dir: None,
-                            chromium_override: None,
-                            studio_context: None,
-                        },
-                        silent_sink,
-                    )
-                    .await
-                {
-                    let cleaned = res.response_text.trim();
-                    if !cleaned.is_empty() {
-                        final_summary = cleaned.to_string();
-                    }
+                let who = if msg.sender_alias.trim().is_empty() {
+                    msg.role.as_str()
+                } else {
+                    msg.sender_alias.as_str()
+                };
+                let clip: String = msg.text.chars().take(1500).collect();
+                transcript.push(format!("{}: {}", who, clip));
+            }
+            let focus_note = focus_instructions
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|f| format!("\nPrioritize preserving details about: {}", f))
+                .unwrap_or_default();
+            let compact_prompt = format!(
+                "Compact the following Ensemble writing assistant conversation into a crisp, high-signal continuity summary (max 250 words). Preserve key plot/canon decisions, chapter revisions, open questions, and author preferences. Output ONLY the summary bullets.{}\n\n{}",
+                focus_note,
+                transcript.join("\n\n")
+            );
+            let silent_sink: StreamSink = Arc::new(|_| {});
+            if let Ok(res) = provider
+                .run_turn(
+                    AgentTurnRequest {
+                        turn_id: format!("compact-{}", Utc::now().timestamp_millis()),
+                        provider_id: provider_id.to_string(),
+                        prompt: compact_prompt,
+                        model: model.or_else(|| (provider_id == "antigravity").then(|| "gemini-helium-low".to_string())),
+                        effort: AgentEffortLevel::Low,
+                        execution_mode: AgentExecutionMode::SafeMode,
+                        conversation_id: None,
+                        chapter_context: None,
+                        working_dir: None,
+                        chromium_override: None,
+                        studio_context: None,
+                    },
+                    silent_sink,
+                )
+                .await
+            {
+                let cleaned = res.response_text.trim();
+                if !cleaned.is_empty() {
+                    final_summary = cleaned.to_string();
                 }
             }
         }
@@ -698,6 +816,7 @@ pub async fn agents_get_peer_quota_board(
 #[tauri::command]
 pub async fn agents_install_integration(
     provider_id: Option<String>,
+    force: Option<bool>,
     state: State<'_, AppState>,
 ) -> AppResult<IntegrationInstallReport> {
     let tm_ok = ThemeManager::instance().settings().allow_mcp_access;
@@ -715,7 +834,11 @@ pub async fn agents_install_integration(
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|_| "ensemble".to_string());
     let skills_root = McpAgentInstaller::local_skills_root();
-    Ok(provider.install_integration(&exe, &skills_root).await)
+    if force.unwrap_or(false) {
+        Ok(provider.reinstall_integration(&exe, &skills_root).await)
+    } else {
+        Ok(provider.install_integration(&exe, &skills_root).await)
+    }
 }
 
 #[tauri::command]
@@ -810,6 +933,85 @@ pub fn agents_load_project_chat(
     store
         .load_or_create_conversation(&project_key, chat_id.as_deref())
         .map_err(AppError::Validation)
+}
+
+#[tauri::command]
+pub fn agents_load_project_chat_window(
+    project_key: String,
+    chat_id: Option<String>,
+    before_index: Option<usize>,
+    after_index: Option<usize>,
+    limit: Option<usize>,
+) -> AppResult<AgentConversationWindow> {
+    let store = AgentChatStore::from_app_paths();
+    store
+        .load_conversation_window(
+            &project_key,
+            chat_id.as_deref(),
+            before_index,
+            after_index,
+            limit.unwrap_or(20),
+        )
+        .map_err(AppError::Validation)
+}
+
+#[tauri::command]
+pub fn agents_get_active_turn(
+    project_key: String,
+    chat_id: Option<String>,
+    state: State<'_, AppState>,
+) -> AppResult<Option<ActiveAgentTurnSnapshot>> {
+    Ok(state
+        .agent_runtime
+        .get_active_turn(&project_key, chat_id.as_deref()))
+}
+
+struct ActiveTurnGuard {
+    runtime: Arc<AgentSessionRuntime>,
+    app_handle: AppHandle,
+    turn_id: String,
+    project_key: String,
+    chat_id: String,
+    finished: bool,
+}
+
+impl ActiveTurnGuard {
+    fn complete(mut self, status: &str, error: Option<String>, total_messages: usize) {
+        self.finished = true;
+        self.runtime.finish_turn(&self.turn_id, status, error.clone());
+        let _ = self.app_handle.emit(
+            "agent-chat-turn-finished",
+            &AgentTurnFinishedEvent {
+                turn_id: self.turn_id.clone(),
+                project_key: self.project_key.clone(),
+                chat_id: self.chat_id.clone(),
+                status: status.to_string(),
+                error,
+                total_messages,
+            },
+        );
+    }
+}
+
+impl Drop for ActiveTurnGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            let msg = "Agent turn ended unexpectedly.".to_string();
+            self.runtime
+                .finish_turn(&self.turn_id, "failed", Some(msg.clone()));
+            let _ = self.app_handle.emit(
+                "agent-chat-turn-finished",
+                &AgentTurnFinishedEvent {
+                    turn_id: self.turn_id.clone(),
+                    project_key: self.project_key.clone(),
+                    chat_id: self.chat_id.clone(),
+                    status: "failed".to_string(),
+                    error: Some(msg),
+                    total_messages: 0,
+                },
+            );
+        }
+    }
 }
 
 #[tauri::command]
@@ -1030,6 +1232,7 @@ pub async fn agents_send_message(
                     messages_compacted, tokens_saved, summary_text
                 ),
                 thinking_text: String::new(),
+                activity_steps: Vec::new(),
                 model: model.unwrap_or_default(),
                 provider_id: payload.provider_id,
                 duration_seconds: 0.0,
@@ -1088,69 +1291,41 @@ pub async fn agents_send_message(
         conv.title = derive_chat_title(&trimmed_prompt, &conv.title);
     }
 
-    let now = Utc::now().to_rfc3339();
-    conv.updated_at = now.clone();
-    conv.messages.push(AgentChatMessageRecord {
-        id: format!("{}-user", payload.turn_id),
-        chat_id: conv.chat_id.clone(),
-        role: "user".to_string(),
-        sender_alias: "You".to_string(),
-        provider_id: payload.provider_id.clone(),
-        model: model.clone().unwrap_or_default(),
-        turn_kind: if effective_orchestrate {
-            "orchestrate".to_string()
-        } else {
-            "chat".to_string()
-        },
-        review_verdict: None,
-        text: trimmed_prompt.clone(),
-        thinking_text: None,
-        duration_seconds: 0.0,
-        usage_tokens: AgentTokenUsage::default(),
-        created_at: now,
-        orchestrator_trace: None,
-        browser_warning: None,
-    });
-    let _ = store.save_conversation(&conv);
-
-    // Auto-compact before dispatching if the conversation is approaching the model context limit.
+    // Auto-compact before adding the new turn so the summary covers prior history
+    // and the current prompt is never folded into the summary.
     let preferences = {
         let tm = ThemeManager::instance();
         let s = tm.settings();
         context_preferences(s, &payload.provider_id)
     };
     let (_, auto_compact_on, auto_compact_pct) = preferences;
-    if auto_compact_on {
-        let active_msgs = conv.messages.len().saturating_sub(conv.compacted_up_to_count);
-        if active_msgs >= 6 {
-            let pre_diag = compute_context_diagnostics(
-                &conv,
-                model.as_deref(),
-                preferences,
+    if auto_compact_on && active_conversational_message_count(&conv) > 0 {
+        let pre_diag = compute_context_diagnostics(
+            &conv,
+            model.as_deref(),
+            preferences,
+        );
+        if pre_diag.percent_used >= f64::from(auto_compact_pct) {
+            let _ = app_handle.emit(
+                "agent-chat-stream",
+                &AgentStreamEvent::Phase {
+                    turn_id: payload.turn_id.clone(),
+                    phase: "compacting".to_string(),
+                    label: format!(
+                        "Auto-compacting context ({:.0}% of limit)...",
+                        pre_diag.percent_used
+                    ),
+                },
             );
-            if pre_diag.percent_used >= f64::from(auto_compact_pct) {
-                let _ = app_handle.emit(
-                    "agent-chat-stream",
-                    &AgentStreamEvent::Phase {
-                        turn_id: payload.turn_id.clone(),
-                        phase: "compacting".to_string(),
-                        label: format!(
-                            "Auto-compacting context ({:.0}% of limit)...",
-                            pre_diag.percent_used
-                        ),
-                    },
-                );
-                let _ = compact_conversation_internal(
-                    &state,
-                    &mut conv,
-                    None,
-                    &payload.provider_id,
-                    model.clone(),
-                    true,
-                )
-                .await;
-                let _ = store.save_conversation(&conv);
-            }
+            let _ = compact_conversation_internal(
+                &state,
+                &mut conv,
+                None,
+                &payload.provider_id,
+                model.clone(),
+                true,
+            )
+            .await;
         }
     }
 
@@ -1171,192 +1346,390 @@ pub async fn agents_send_message(
         !has_live_session,
     );
 
-    let recorded_tools: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let recorded_tools_sink = Arc::clone(&recorded_tools);
-    let emit_handle = app_handle.clone();
-    let sink: StreamSink = Arc::new(move |event| {
-        if let AgentStreamEvent::ToolCall { ref tool_name, .. } = event {
-            recorded_tools_sink.lock().push(tool_name.clone());
-        }
-        let _ = emit_handle.emit("agent-chat-stream", &event);
+    let now = Utc::now().to_rfc3339();
+    conv.updated_at = now.clone();
+    conv.messages.push(AgentChatMessageRecord {
+        id: format!("{}-user", payload.turn_id),
+        chat_id: conv.chat_id.clone(),
+        role: "user".to_string(),
+        sender_alias: "You".to_string(),
+        provider_id: payload.provider_id.clone(),
+        model: model.clone().unwrap_or_default(),
+        turn_kind: if effective_orchestrate {
+            "orchestrate".to_string()
+        } else {
+            "chat".to_string()
+        },
+        review_verdict: None,
+        text: trimmed_prompt.clone(),
+        thinking_text: None,
+        activity_steps: Vec::new(),
+        duration_seconds: 0.0,
+        usage_tokens: AgentTokenUsage::default(),
+        created_at: now,
+        orchestrator_trace: None,
+        browser_warning: None,
     });
+    let _ = store.save_conversation(&conv);
 
-    let mut result = if effective_orchestrate {
+    let turn_kind = if effective_orchestrate {
+        "orchestrate"
+    } else {
+        "chat"
+    };
+    let initial_phase = if effective_orchestrate {
+        "Starting orchestrated run...".to_string()
+    } else {
+        "Thinking...".to_string()
+    };
+
+    let planner_setup = if effective_orchestrate {
         let planner_provider = payload
             .planner_provider
+            .clone()
             .unwrap_or_else(|| payload.provider_id.clone());
         let worker_provider = payload
             .worker_provider
+            .clone()
             .unwrap_or_else(|| payload.provider_id.clone());
         ensure_ai_enabled(&planner_provider)?;
         ensure_ai_enabled(&worker_provider)?;
-        let planner_default = (planner_provider == payload.provider_id).then(|| model.clone()).flatten();
-        let worker_default = (worker_provider == payload.provider_id).then(|| model.clone()).flatten();
-        let registry = state.agent_registry.filtered(|id| id == planner_provider || id == worker_provider);
-        run_orchestrated_turn(
-            &registry,
-            OrchestratorRequest {
-                turn_id: payload.turn_id.clone(),
-                prompt: effective_prompt,
-                planner_provider,
-                planner_model: payload
-                    .planner_model
-                    .filter(|s| !s.trim().is_empty())
-                    .or(planner_default),
-                planner_alias: payload.planner_alias,
-                worker_provider,
-                worker_model: payload
-                    .worker_model
-                    .filter(|s| !s.trim().is_empty())
-                    .or(worker_default),
-                worker_alias: payload.worker_alias,
-                effort,
-                execution_mode,
-                conversation_id: conv
-                    .provider_sessions
-                    .get(&format!("{}:orchestrate", payload.provider_id))
-                    .cloned(),
-                chapter_context: payload.chapter_context,
-                working_dir: None,
-                chromium_override,
-                max_review_rounds: payload.max_review_rounds.unwrap_or(2),
-                require_planner_review: effective_require_review,
-                studio_context: Some(studio_context),
-            },
-            sink,
-        )
-        .await
-        .map_err(|e| AppError::Validation(e.to_string()))?
-    } else {
-        let session_key = format!("{}:default", payload.provider_id);
-        let provider = state
+        let registry = state
             .agent_registry
-            .get(&payload.provider_id)
-            .ok_or_else(|| AppError::Validation(format!("Unknown provider '{}'.", payload.provider_id)))?;
-        let res = provider
-            .run_turn(
-                AgentTurnRequest {
-                    turn_id: payload.turn_id.clone(),
-                    provider_id: payload.provider_id.clone(),
+            .filtered(|id| id == planner_provider || id == worker_provider);
+        Some((planner_provider, worker_provider, registry))
+    } else {
+        None
+    };
+
+    let single_setup = if !effective_orchestrate {
+        let provider = state.agent_registry.get(&payload.provider_id).ok_or_else(|| {
+            AppError::Validation(format!("Unknown provider '{}'.", payload.provider_id))
+        })?;
+        let display_name = provider.display_name().to_string();
+        Some((provider, display_name))
+    } else {
+        None
+    };
+
+    state
+        .agent_runtime
+        .begin_turn(
+            &payload.project_key,
+            &conv.chat_id,
+            &payload.turn_id,
+            &payload.provider_id,
+            turn_kind,
+            Some(initial_phase),
+        )
+        .map_err(AppError::Validation)?;
+
+    let runtime = Arc::clone(&state.agent_runtime);
+    let runtime_for_sink = Arc::clone(&state.agent_runtime);
+    let app_bg = app_handle.clone();
+    let emit_handle = app_handle.clone();
+    let turn_id_bg = payload.turn_id.clone();
+    let project_key_bg = conv.project_key.clone();
+    let chat_id_bg = conv.chat_id.clone();
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<AppResult<SendAgentMessageResponse>>();
+
+    tokio::spawn(async move {
+        let guard = ActiveTurnGuard {
+            runtime,
+            app_handle: app_bg,
+            turn_id: turn_id_bg.clone(),
+            project_key: project_key_bg,
+            chat_id: chat_id_bg,
+            finished: false,
+        };
+
+        let recorded_tools: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorded_steps: Arc<Mutex<Vec<AgentActivityStepRecord>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let recorded_tools_sink = Arc::clone(&recorded_tools);
+        let recorded_steps_sink = Arc::clone(&recorded_steps);
+        let sink_turn_id = turn_id_bg.clone();
+
+        let sink: StreamSink = Arc::new(move |event| {
+            runtime_for_sink.apply_stream_event(&sink_turn_id, &event);
+            if let AgentStreamEvent::ToolCall {
+                ref tool_name,
+                ref state,
+                ref detail,
+                ref sender_alias,
+                ..
+            } = event
+            {
+                let norm_state =
+                    ensemble_third_party_agents_integration::normalize_activity_state(state);
+                if norm_state == "running" {
+                    recorded_tools_sink.lock().push(tool_name.clone());
+                }
+                let mut steps = recorded_steps_sink.lock();
+                if norm_state != "running" {
+                    if let Some(existing) = steps.iter_mut().rev().find(|s| {
+                        s.state == "running"
+                            && s.label == *tool_name
+                            && s.sender_alias == *sender_alias
+                    }) {
+                        existing.state = norm_state.to_string();
+                        if detail.is_some() {
+                            existing.detail = detail.clone();
+                        }
+                        let _ = emit_handle.emit("agent-chat-stream", &event);
+                        return;
+                    }
+                }
+                if steps.len() < 200 {
+                    steps.push(AgentActivityStepRecord {
+                        kind: "tool".to_string(),
+                        label: tool_name.clone(),
+                        detail: detail.clone(),
+                        state: norm_state.to_string(),
+                        sender_alias: sender_alias.clone(),
+                        timestamp: Utc::now().to_rfc3339(),
+                    });
+                }
+            }
+            let _ = emit_handle.emit("agent-chat-stream", &event);
+        });
+
+        let exec_res = if let Some((planner_provider, worker_provider, registry)) = planner_setup {
+            let planner_default = (planner_provider == payload.provider_id)
+                .then(|| model.clone())
+                .flatten();
+            let worker_default = (worker_provider == payload.provider_id)
+                .then(|| model.clone())
+                .flatten();
+            run_orchestrated_turn(
+                &registry,
+                OrchestratorRequest {
+                    turn_id: turn_id_bg.clone(),
                     prompt: effective_prompt,
-                    model,
+                    planner_provider,
+                    planner_model: payload
+                        .planner_model
+                        .filter(|s| !s.trim().is_empty())
+                        .or(planner_default),
+                    planner_alias: payload.planner_alias,
+                    worker_provider,
+                    worker_model: payload
+                        .worker_model
+                        .filter(|s| !s.trim().is_empty())
+                        .or(worker_default),
+                    worker_alias: payload.worker_alias,
                     effort,
                     execution_mode,
-                    conversation_id: conv.provider_sessions.get(&session_key).cloned(),
+                    conversation_id: conv
+                        .provider_sessions
+                        .get(&format!("{}:orchestrate", payload.provider_id))
+                        .cloned(),
                     chapter_context: payload.chapter_context,
                     working_dir: None,
                     chromium_override,
+                    max_review_rounds: payload.max_review_rounds.unwrap_or(2),
+                    require_planner_review: effective_require_review,
                     studio_context: Some(studio_context),
                 },
                 sink,
             )
             .await
-            .map_err(|e| AppError::Validation(e.to_string()))?;
-        if !res.conversation_id.is_empty() {
-            conv.provider_sessions
-                .insert(session_key, res.conversation_id.clone());
-        }
-        res
-    };
+            .map(|res| (res, None))
+            .map_err(|e| AppError::Validation(e.to_string()))
+        } else if let Some((provider, display_name)) = single_setup {
+            let session_key = format!("{}:default", payload.provider_id);
+            provider
+                .run_turn(
+                    AgentTurnRequest {
+                        turn_id: turn_id_bg.clone(),
+                        provider_id: payload.provider_id.clone(),
+                        prompt: effective_prompt,
+                        model,
+                        effort,
+                        execution_mode,
+                        conversation_id: conv.provider_sessions.get(&session_key).cloned(),
+                        chapter_context: payload.chapter_context,
+                        working_dir: None,
+                        chromium_override,
+                        studio_context: Some(studio_context),
+                    },
+                    sink,
+                )
+                .await
+                .map(|res| {
+                    if !res.conversation_id.is_empty() {
+                        conv.provider_sessions
+                            .insert(session_key, res.conversation_id.clone());
+                    }
+                    (res, Some(display_name))
+                })
+                .map_err(|e| AppError::Validation(e.to_string()))
+        } else {
+            Err(AppError::Validation("Agent setup failed.".to_string()))
+        };
 
-    for tool_name in recorded_tools.lock().drain(..) {
-        AgentChatStore::record_tool_call(&mut conv, &tool_name, 380);
-    }
+        let mut result = match exec_res {
+            Ok((res, _)) => res,
+            Err(err) => {
+                let msg = err.to_string();
+                guard.complete("failed", Some(msg), conv.messages.len());
+                let _ = tx.send(Err(err));
+                return;
+            }
+        };
 
-    if !result.step_messages.is_empty() {
+        let single_alias = if result.step_messages.is_empty() {
+            Some(result.provider_id.clone())
+        } else {
+            None
+        };
+        let fallback_alias = match single_alias.as_deref() {
+            Some("antigravity") => "Antigravity",
+            Some("codex") => "Codex",
+            _ => "Agent",
+        };
+
         for tool_name in recorded_tools.lock().drain(..) {
-        AgentChatStore::record_tool_call(&mut conv, &tool_name, 380);
-    }
+            AgentChatStore::record_tool_call(&mut conv, &tool_name, 380);
+        }
+        let fallback_steps: Vec<AgentActivityStepRecord> =
+            recorded_steps.lock().drain(..).collect();
 
-    for (i, step) in result.step_messages.iter().enumerate() {
-            let verdict_str = step.review_verdict.map(|v| v.as_str().to_string());
-            let usage_core = to_core_usage(&step.usage_tokens);
+        if !result.step_messages.is_empty() {
+            for (i, step) in result.step_messages.iter().enumerate() {
+                let verdict_str = step.review_verdict.map(|v| v.as_str().to_string());
+                let usage_core = to_core_usage(&step.usage_tokens);
+                AgentChatStore::record_agent_turn_stats(
+                    &mut conv,
+                    &step.sender_alias,
+                    &step.provider_id,
+                    &step.model,
+                    &step.stage,
+                    step.duration_seconds,
+                    &usage_core,
+                    verdict_str.as_deref(),
+                    step.is_error,
+                );
+                let step_ts = Utc::now().to_rfc3339();
+                let step_activity: Vec<AgentActivityStepRecord> = step
+                    .activity_steps
+                    .iter()
+                    .map(|a| AgentActivityStepRecord {
+                        kind: a.kind.clone(),
+                        label: a.label.clone(),
+                        detail: a.detail.clone(),
+                        state: a.state.clone(),
+                        sender_alias: a.sender_alias.clone(),
+                        timestamp: step_ts.clone(),
+                    })
+                    .collect();
+                conv.messages.push(AgentChatMessageRecord {
+                    id: format!("{}-step-{}", turn_id_bg, i),
+                    chat_id: conv.chat_id.clone(),
+                    role: if step.is_error {
+                        "error".to_string()
+                    } else {
+                        "assistant".to_string()
+                    },
+                    sender_alias: step.sender_alias.clone(),
+                    provider_id: step.provider_id.clone(),
+                    model: step.model.clone(),
+                    turn_kind: step.stage.clone(),
+                    review_verdict: verdict_str,
+                    text: step.text.clone(),
+                    thinking_text: step.thinking_text.clone(),
+                    activity_steps: step_activity,
+                    duration_seconds: step.duration_seconds,
+                    usage_tokens: usage_core,
+                    created_at: step_ts,
+                    orchestrator_trace: (i + 1 == result.step_messages.len())
+                        .then(|| result.orchestrator_trace.clone())
+                        .flatten(),
+                    browser_warning: (i + 1 == result.step_messages.len())
+                        .then(|| result.browser_warning.clone())
+                        .flatten(),
+                });
+            }
+        } else {
+            let (extracted_title, cleaned_response) = extract_leading_title(&result.response_text);
+            if let Some(new_title) = extracted_title {
+                if !conv.agent_titled && !conv.title_locked_by_user {
+                    conv.title = new_title;
+                    conv.agent_titled = true;
+                }
+                result.response_text = cleaned_response;
+            }
+            let usage_core = to_core_usage(&result.usage_tokens);
             AgentChatStore::record_agent_turn_stats(
                 &mut conv,
-                &step.sender_alias,
-                &step.provider_id,
-                &step.model,
-                &step.stage,
-                step.duration_seconds,
+                fallback_alias,
+                &result.provider_id,
+                &result.model,
+                "chat",
+                result.duration_seconds,
                 &usage_core,
-                verdict_str.as_deref(),
-                step.is_error,
+                None,
+                false,
             );
+            let msg_ts = Utc::now().to_rfc3339();
+            let msg_activity: Vec<AgentActivityStepRecord> = if !result.activity_steps.is_empty() {
+                result
+                    .activity_steps
+                    .iter()
+                    .map(|a| AgentActivityStepRecord {
+                        kind: a.kind.clone(),
+                        label: a.label.clone(),
+                        detail: a.detail.clone(),
+                        state: a.state.clone(),
+                        sender_alias: a.sender_alias.clone(),
+                        timestamp: msg_ts.clone(),
+                    })
+                    .collect()
+            } else {
+                fallback_steps
+            };
             conv.messages.push(AgentChatMessageRecord {
-                id: format!("{}-step-{}", payload.turn_id, i),
+                id: format!("{}-assistant", turn_id_bg),
                 chat_id: conv.chat_id.clone(),
-                role: if step.is_error {
-                    "error".to_string()
-                } else {
-                    "assistant".to_string()
-                },
-                sender_alias: step.sender_alias.clone(),
-                provider_id: step.provider_id.clone(),
-                model: step.model.clone(),
-                turn_kind: step.stage.clone(),
-                review_verdict: verdict_str,
-                text: step.text.clone(),
-                thinking_text: step.thinking_text.clone(),
-                duration_seconds: step.duration_seconds,
+                role: "assistant".to_string(),
+                sender_alias: fallback_alias.to_string(),
+                provider_id: result.provider_id.clone(),
+                model: result.model.clone(),
+                turn_kind: "chat".to_string(),
+                review_verdict: None,
+                text: result.response_text.clone(),
+                thinking_text: (!result.thinking_text.is_empty())
+                    .then_some(result.thinking_text.clone()),
+                activity_steps: msg_activity,
+                duration_seconds: result.duration_seconds,
                 usage_tokens: usage_core,
-                created_at: Utc::now().to_rfc3339(),
-                orchestrator_trace: (i + 1 == result.step_messages.len())
-                    .then(|| result.orchestrator_trace.clone())
-                    .flatten(),
-                browser_warning: (i + 1 == result.step_messages.len())
-                    .then(|| result.browser_warning.clone())
-                    .flatten(),
+                created_at: msg_ts,
+                orchestrator_trace: result.orchestrator_trace.clone(),
+                browser_warning: result.browser_warning.clone(),
             });
         }
-    } else {
-        let (extracted_title, cleaned_response) = extract_leading_title(&result.response_text);
-        if let Some(new_title) = extracted_title {
-            if !conv.agent_titled && !conv.title_locked_by_user {
-                conv.title = new_title;
-                conv.agent_titled = true;
+
+        conv.updated_at = Utc::now().to_rfc3339();
+        let save_res = store.save_conversation(&conv).map_err(AppError::Validation);
+        match save_res {
+            Ok(()) => {
+                guard.complete("completed", None, conv.messages.len());
+                let _ = tx.send(Ok(SendAgentMessageResponse {
+                    conversation: conv,
+                    result,
+                }));
             }
-            result.response_text = cleaned_response;
+            Err(err) => {
+                let msg = err.to_string();
+                guard.complete("failed", Some(msg), conv.messages.len());
+                let _ = tx.send(Err(err));
+            }
         }
-        let alias = state.agent_registry.get(&result.provider_id)
-            .map(|p| p.display_name()).unwrap_or("Agent");
-        let usage_core = to_core_usage(&result.usage_tokens);
-        AgentChatStore::record_agent_turn_stats(
-            &mut conv,
-            alias,
-            &result.provider_id,
-            &result.model,
-            "chat",
-            result.duration_seconds,
-            &usage_core,
-            None,
-            false,
-        );
-        conv.messages.push(AgentChatMessageRecord {
-            id: format!("{}-assistant", payload.turn_id),
-            chat_id: conv.chat_id.clone(),
-            role: "assistant".to_string(),
-            sender_alias: alias.to_string(),
-            provider_id: result.provider_id.clone(),
-            model: result.model.clone(),
-            turn_kind: "chat".to_string(),
-            review_verdict: None,
-            text: result.response_text.clone(),
-            thinking_text: (!result.thinking_text.is_empty()).then_some(result.thinking_text.clone()),
-            duration_seconds: result.duration_seconds,
-            usage_tokens: usage_core,
-            created_at: Utc::now().to_rfc3339(),
-            orchestrator_trace: result.orchestrator_trace.clone(),
-            browser_warning: result.browser_warning.clone(),
-        });
-    }
+    });
 
-    conv.updated_at = Utc::now().to_rfc3339();
-    store.save_conversation(&conv).map_err(AppError::Validation)?;
-
-    Ok(SendAgentMessageResponse {
-        conversation: conv,
-        result,
-    })
+    rx.await
+        .map_err(|_| AppError::Validation("Agent background task closed unexpectedly.".to_string()))?
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1439,17 +1812,53 @@ pub async fn agents_run_haa2a_turn(
         conv.title = derive_chat_title(&trimmed_prompt, "HAA2A Group Room");
     }
 
-    let history_inputs: Vec<Haa2aMessageInput> = conv
-        .messages
-        .iter()
-        .map(|m| Haa2aMessageInput {
-            sender_alias: m.sender_alias.clone(),
-            role: m.role.clone(),
-            turn_kind: m.turn_kind.clone(),
-            text: m.text.clone(),
-        })
-        .collect();
+    let preferences = {
+        let tm = ThemeManager::instance();
+        let s = tm.settings();
+        context_preferences(s, &pid)
+    };
+    let (_, auto_compact_on, auto_compact_pct) = preferences;
+    if auto_compact_on && active_conversational_message_count(&conv) > 0 {
+        let pre_diag = compute_context_diagnostics(
+            &conv,
+            payload.lead_model.as_deref(),
+            preferences,
+        );
+        if pre_diag.percent_used >= f64::from(auto_compact_pct) {
+            let _ = app_handle.emit(
+                "agent-chat-stream",
+                &AgentStreamEvent::Phase {
+                    turn_id: payload.turn_id.clone(),
+                    phase: "compacting".to_string(),
+                    label: format!(
+                        "Auto-compacting context ({:.0}% of limit)...",
+                        pre_diag.percent_used
+                    ),
+                },
+            );
+            let _ = compact_conversation_internal(
+                &state,
+                &mut conv,
+                None,
+                &pid,
+                payload.lead_model.clone(),
+                true,
+            )
+            .await;
+        }
+    }
+
+    let history_inputs = build_haa2a_history_inputs(&conv);
     let stats_summary = format_conv_stats_summary(&conv);
+    let studio_context = build_studio_context(
+        &state,
+        &conv,
+        &payload.project_key,
+        &mcp_access_mode,
+        &payload.referenced_chat_ids,
+        !conv.agent_titled && !conv.title_locked_by_user,
+        conv.compacted_summary.is_some(),
+    );
 
     conv.messages.push(AgentChatMessageRecord {
         id: format!("{}-user", payload.turn_id),
@@ -1466,6 +1875,7 @@ pub async fn agents_run_haa2a_turn(
         review_verdict: None,
         text: trimmed_prompt.clone(),
         thinking_text: None,
+        activity_steps: Vec::new(),
         duration_seconds: 0.0,
         usage_tokens: AgentTokenUsage::default(),
         created_at: Utc::now().to_rfc3339(),
@@ -1475,177 +1885,243 @@ pub async fn agents_run_haa2a_turn(
     conv.updated_at = Utc::now().to_rfc3339();
     let _ = store.save_conversation(&conv);
 
-    let preferences = {
-        let tm = ThemeManager::instance();
-        let s = tm.settings();
-        context_preferences(s, &pid)
+    let registry_bg = enabled_registry(&state);
+    let initial_phase = if effective_plan_and_execute {
+        "Room planning and delegating to executor...".to_string()
+    } else {
+        "Running group chat turn...".to_string()
     };
-    let (_, auto_compact_on, auto_compact_pct) = preferences;
-    if auto_compact_on {
-        let active_msgs = conv.messages.len().saturating_sub(conv.compacted_up_to_count);
-        if active_msgs >= 6 {
-            let pre_diag = compute_context_diagnostics(
-                &conv,
-                payload.lead_model.as_deref(),
-                preferences,
+
+    state
+        .agent_runtime
+        .begin_turn(
+            &payload.project_key,
+            &conv.chat_id,
+            &payload.turn_id,
+            &pid,
+            if effective_plan_and_execute {
+                "haa2a-plan"
+            } else {
+                "haa2a"
+            },
+            Some(initial_phase),
+        )
+        .map_err(AppError::Validation)?;
+
+    let runtime = Arc::clone(&state.agent_runtime);
+    let runtime_for_sink = Arc::clone(&state.agent_runtime);
+    let app_bg = app_handle.clone();
+    let emit_handle = app_handle.clone();
+    let turn_id_bg = payload.turn_id.clone();
+    let project_key_bg = conv.project_key.clone();
+    let chat_id_bg = conv.chat_id.clone();
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<AppResult<RunHaa2aTurnResponse>>();
+
+    tokio::spawn(async move {
+        let guard = ActiveTurnGuard {
+            runtime,
+            app_handle: app_bg,
+            turn_id: turn_id_bg.clone(),
+            project_key: project_key_bg,
+            chat_id: chat_id_bg,
+            finished: false,
+        };
+
+        let recorded_tools: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorded_steps: Arc<Mutex<Vec<AgentActivityStepRecord>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let recorded_tools_sink = Arc::clone(&recorded_tools);
+        let recorded_steps_sink = Arc::clone(&recorded_steps);
+        let sink_turn_id = turn_id_bg.clone();
+
+        let sink: StreamSink = Arc::new(move |event| {
+            runtime_for_sink.apply_stream_event(&sink_turn_id, &event);
+            if let AgentStreamEvent::ToolCall {
+                ref tool_name,
+                ref state,
+                ref detail,
+                ref sender_alias,
+                ..
+            } = event
+            {
+                let norm_state =
+                    ensemble_third_party_agents_integration::normalize_activity_state(state);
+                if norm_state == "running" {
+                    recorded_tools_sink.lock().push(tool_name.clone());
+                }
+                let mut steps = recorded_steps_sink.lock();
+                if norm_state != "running" {
+                    if let Some(existing) = steps.iter_mut().rev().find(|s| {
+                        s.state == "running"
+                            && s.label == *tool_name
+                            && s.sender_alias == *sender_alias
+                    }) {
+                        existing.state = norm_state.to_string();
+                        if detail.is_some() {
+                            existing.detail = detail.clone();
+                        }
+                        let _ = emit_handle.emit("agent-chat-stream", &event);
+                        return;
+                    }
+                }
+                if steps.len() < 200 {
+                    steps.push(AgentActivityStepRecord {
+                        kind: "tool".to_string(),
+                        label: tool_name.clone(),
+                        detail: detail.clone(),
+                        state: norm_state.to_string(),
+                        sender_alias: sender_alias.clone(),
+                        timestamp: Utc::now().to_rfc3339(),
+                    });
+                }
+            }
+            let _ = emit_handle.emit("agent-chat-stream", &event);
+        });
+
+        let exec_res = if effective_plan_and_execute {
+            let lead_provider = payload.lead_provider.unwrap_or_else(|| pid.clone());
+            let executor_provider = payload.executor_provider.unwrap_or_else(|| pid.clone());
+            run_haa2a_plan_and_execute(
+                &registry_bg,
+                Haa2aPlanExecuteRequest {
+                    turn_id: turn_id_bg.clone(),
+                    prompt: effective_prompt,
+                    lead_provider,
+                    lead_model: payload.lead_model.filter(|s| !s.trim().is_empty()),
+                    lead_alias: payload
+                        .lead_alias
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| "Lead".to_string()),
+                    executor_provider,
+                    executor_model: payload.executor_model.filter(|s| !s.trim().is_empty()),
+                    executor_alias: payload
+                        .executor_alias
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| "Executor".to_string()),
+                    history: history_inputs,
+                    effort: default_effort,
+                    execution_mode,
+                    max_review_rounds: payload.max_review_rounds.unwrap_or(2),
+                    working_dir: None,
+                    chromium_override,
+                    studio_context: Some(studio_context),
+                },
+                sink,
+            )
+            .await
+            .map_err(|e| AppError::Validation(e.to_string()))
+        } else {
+            let order = payload
+                .order
+                .as_deref()
+                .map(Haa2aTurnOrder::from_setting)
+                .unwrap_or(Haa2aTurnOrder::InOrder);
+            run_haa2a_discussion(
+                &registry_bg,
+                Haa2aTurnRequest {
+                    turn_id: turn_id_bg.clone(),
+                    prompt: effective_prompt,
+                    order,
+                    participants: conv.participants.clone(),
+                    history: history_inputs,
+                    stats_summary,
+                    effort: default_effort,
+                    execution_mode,
+                    working_dir: None,
+                    chromium_override,
+                    studio_context: Some(studio_context),
+                },
+                sink,
+            )
+            .await
+            .map_err(|e| AppError::Validation(e.to_string()))
+        };
+
+        let result = match exec_res {
+            Ok(res) => res,
+            Err(err) => {
+                let msg = err.to_string();
+                guard.complete("failed", Some(msg), conv.messages.len());
+                let _ = tx.send(Err(err));
+                return;
+            }
+        };
+
+        for tool_name in recorded_tools.lock().drain(..) {
+            AgentChatStore::record_tool_call(&mut conv, &tool_name, 380);
+        }
+
+        for (i, step) in result.step_messages.iter().enumerate() {
+            let verdict_str = step.review_verdict.map(|v| v.as_str().to_string());
+            let usage_core = to_core_usage(&step.usage_tokens);
+            AgentChatStore::record_agent_turn_stats(
+                &mut conv,
+                &step.sender_alias,
+                &step.provider_id,
+                &step.model,
+                &step.stage,
+                step.duration_seconds,
+                &usage_core,
+                verdict_str.as_deref(),
+                step.is_error,
             );
-            if pre_diag.percent_used >= f64::from(auto_compact_pct) {
-                let _ = app_handle.emit(
-                    "agent-chat-stream",
-                    &AgentStreamEvent::Phase {
-                        turn_id: payload.turn_id.clone(),
-                        phase: "compacting".to_string(),
-                        label: format!(
-                            "Auto-compacting context ({:.0}% of limit)...",
-                            pre_diag.percent_used
-                        ),
-                    },
-                );
-                let _ = compact_conversation_internal(
-                    &state,
-                    &mut conv,
-                    None,
-                    &pid,
-                    payload.lead_model.clone(),
-                    true,
-                )
-                .await;
-                let _ = store.save_conversation(&conv);
+            let step_ts = Utc::now().to_rfc3339();
+            let step_activity: Vec<AgentActivityStepRecord> = step
+                .activity_steps
+                .iter()
+                .map(|a| AgentActivityStepRecord {
+                    kind: a.kind.clone(),
+                    label: a.label.clone(),
+                    detail: a.detail.clone(),
+                    state: a.state.clone(),
+                    sender_alias: a.sender_alias.clone(),
+                    timestamp: step_ts.clone(),
+                })
+                .collect();
+            conv.messages.push(AgentChatMessageRecord {
+                id: format!("{}-haa2a-{}", turn_id_bg, i),
+                chat_id: conv.chat_id.clone(),
+                role: if step.is_error {
+                    "error".to_string()
+                } else {
+                    "assistant".to_string()
+                },
+                sender_alias: step.sender_alias.clone(),
+                provider_id: step.provider_id.clone(),
+                model: step.model.clone(),
+                turn_kind: step.stage.clone(),
+                review_verdict: verdict_str,
+                text: step.text.clone(),
+                thinking_text: step.thinking_text.clone(),
+                activity_steps: step_activity,
+                duration_seconds: step.duration_seconds,
+                usage_tokens: usage_core,
+                created_at: step_ts,
+                orchestrator_trace: (i + 1 == result.step_messages.len())
+                    .then(|| result.orchestrator_trace.clone()),
+                browser_warning: None,
+            });
+        }
+        conv.updated_at = Utc::now().to_rfc3339();
+        match store.save_conversation(&conv).map_err(AppError::Validation) {
+            Ok(()) => {
+                guard.complete("completed", None, conv.messages.len());
+                let _ = tx.send(Ok(RunHaa2aTurnResponse {
+                    conversation: conv,
+                    result,
+                }));
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                guard.complete("failed", Some(msg), conv.messages.len());
+                let _ = tx.send(Err(err));
             }
         }
-    }
-
-    let studio_context = build_studio_context(
-        &state,
-        &conv,
-        &payload.project_key,
-        &mcp_access_mode,
-        &payload.referenced_chat_ids,
-        !conv.agent_titled && !conv.title_locked_by_user,
-        conv.compacted_summary.is_some(),
-    );
-
-    let recorded_tools: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let recorded_tools_sink = Arc::clone(&recorded_tools);
-    let emit_handle = app_handle.clone();
-    let sink: StreamSink = Arc::new(move |event| {
-        if let AgentStreamEvent::ToolCall { ref tool_name, .. } = event {
-            recorded_tools_sink.lock().push(tool_name.clone());
-        }
-        let _ = emit_handle.emit("agent-chat-stream", &event);
     });
 
-    let result = if effective_plan_and_execute {
-        let lead_provider = payload
-            .lead_provider
-            .unwrap_or_else(|| pid.clone());
-        let executor_provider = payload
-            .executor_provider
-            .unwrap_or_else(|| pid.clone());
-        run_haa2a_plan_and_execute(
-            &enabled_registry(&state),
-            Haa2aPlanExecuteRequest {
-                turn_id: payload.turn_id.clone(),
-                prompt: effective_prompt,
-                lead_provider,
-                lead_model: payload.lead_model.filter(|s| !s.trim().is_empty()),
-                lead_alias: payload
-                    .lead_alias
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| "Lead".to_string()),
-                executor_provider,
-                executor_model: payload.executor_model.filter(|s| !s.trim().is_empty()),
-                executor_alias: payload
-                    .executor_alias
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| "Executor".to_string()),
-                history: history_inputs,
-                effort: default_effort,
-                execution_mode,
-                max_review_rounds: payload.max_review_rounds.unwrap_or(2),
-                working_dir: None,
-                chromium_override,
-                studio_context: Some(studio_context),
-            },
-            sink,
-        )
-        .await
-        .map_err(|e| AppError::Validation(e.to_string()))?
-    } else {
-        let order = payload
-            .order
-            .as_deref()
-            .map(Haa2aTurnOrder::from_setting)
-            .unwrap_or(Haa2aTurnOrder::InOrder);
-        run_haa2a_discussion(
-            &enabled_registry(&state),
-            Haa2aTurnRequest {
-                turn_id: payload.turn_id.clone(),
-                prompt: effective_prompt,
-                order,
-                participants: conv.participants.clone(),
-                history: history_inputs,
-                stats_summary,
-                effort: default_effort,
-                execution_mode,
-                working_dir: None,
-                chromium_override,
-                studio_context: Some(studio_context),
-            },
-            sink,
-        )
-        .await
-        .map_err(|e| AppError::Validation(e.to_string()))?
-    };
-
-    for tool_name in recorded_tools.lock().drain(..) {
-        AgentChatStore::record_tool_call(&mut conv, &tool_name, 380);
-    }
-
-    for (i, step) in result.step_messages.iter().enumerate() {
-        let verdict_str = step.review_verdict.map(|v| v.as_str().to_string());
-        let usage_core = to_core_usage(&step.usage_tokens);
-        AgentChatStore::record_agent_turn_stats(
-            &mut conv,
-            &step.sender_alias,
-            &step.provider_id,
-            &step.model,
-            &step.stage,
-            step.duration_seconds,
-            &usage_core,
-            verdict_str.as_deref(),
-            step.is_error,
-        );
-        conv.messages.push(AgentChatMessageRecord {
-            id: format!("{}-haa2a-{}", payload.turn_id, i),
-            chat_id: conv.chat_id.clone(),
-            role: if step.is_error {
-                "error".to_string()
-            } else {
-                "assistant".to_string()
-            },
-            sender_alias: step.sender_alias.clone(),
-            provider_id: step.provider_id.clone(),
-            model: step.model.clone(),
-            turn_kind: step.stage.clone(),
-            review_verdict: verdict_str,
-            text: step.text.clone(),
-            thinking_text: step.thinking_text.clone(),
-            duration_seconds: step.duration_seconds,
-            usage_tokens: usage_core,
-            created_at: Utc::now().to_rfc3339(),
-            orchestrator_trace: (i + 1 == result.step_messages.len())
-                .then(|| result.orchestrator_trace.clone()),
-            browser_warning: None,
-        });
-    }
-    conv.updated_at = Utc::now().to_rfc3339();
-    store.save_conversation(&conv).map_err(AppError::Validation)?;
-
-    Ok(RunHaa2aTurnResponse {
-        conversation: conv,
-        result,
-    })
+    rx.await
+        .map_err(|_| AppError::Validation("HAA2A background task closed unexpectedly.".to_string()))?
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1789,5 +2265,127 @@ mod tests {
         let (none_title, untouched) = extract_leading_title("No title line here.\nTITLE: ignored");
         assert!(none_title.is_none());
         assert_eq!(untouched, "No title line here.\nTITLE: ignored");
+    }
+
+    fn test_message(role: &str, kind: &str, text: &str) -> AgentChatMessageRecord {
+        AgentChatMessageRecord {
+            id: format!("m-{}", text.len()),
+            chat_id: "chat-test".to_string(),
+            role: role.to_string(),
+            sender_alias: if role == "user" { "You" } else { "Drafter" }.to_string(),
+            provider_id: "antigravity".to_string(),
+            model: "gemini-4-neon-high".to_string(),
+            turn_kind: kind.to_string(),
+            review_verdict: None,
+            text: text.to_string(),
+            thinking_text: None,
+            activity_steps: Vec::new(),
+            duration_seconds: 0.0,
+            usage_tokens: AgentTokenUsage::default(),
+            created_at: Utc::now().to_rfc3339(),
+            orchestrator_trace: None,
+            browser_warning: None,
+        }
+    }
+
+    fn test_conv() -> AgentConversation {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let store = AgentChatStore::new(tmp.path());
+        store
+            .create_conversation("proj", AgentConversationKind::Haa2a, None, None)
+            .expect("create conversation")
+    }
+
+    #[test]
+    fn diagnostics_after_compaction_ignore_aggregate_usage_and_cleared_tools() {
+        let mut conv = test_conv();
+        for i in 0..3 {
+            conv.messages
+                .push(test_message("user", "haa2a", &format!("old {}", i)));
+        }
+        conv.last_call_input_tokens = 269_532;
+        conv.last_call_cache_read_tokens = 1_723_233;
+        conv.tool_call_counts.insert("read_file".to_string(), 200);
+        conv.tool_estimated_tokens.insert("read_file".to_string(), 300_000);
+
+        AgentChatStore::apply_compaction(
+            &mut conv,
+            "Short continuity summary.".to_string(),
+            3,
+            0,
+            false,
+        );
+        assert!(conv.tool_call_counts.is_empty());
+        assert!(conv.tool_estimated_tokens.is_empty());
+        assert_eq!(conv.last_call_input_tokens, 0);
+
+        conv.messages
+            .push(test_message("user", "haa2a", "Polish the ending."));
+        let mut reply = test_message("assistant", "haa2a", "A short visible reply.");
+        reply.usage_tokens = AgentTokenUsage {
+            input_tokens: 269_532,
+            output_tokens: 74_388,
+            thinking_tokens: 16_511,
+            cache_read_tokens: 1_723_233,
+            total_tokens: 343_920,
+        };
+        conv.messages.push(reply);
+        conv.last_call_input_tokens = 269_532;
+        conv.last_call_cache_read_tokens = 1_723_233;
+
+        let diag = compute_context_diagnostics(
+            &conv,
+            Some("gemini-4-neon-high"),
+            ("antigravity", true, 85),
+        );
+        assert_eq!(diag.tool_calls_tokens, 0);
+        assert_eq!(diag.last_call_input_tokens, 269_532);
+        assert!(diag.agent_replies_tokens < 100, "reply should use visible text");
+        assert!(
+            diag.percent_used < 5.0,
+            "stale aggregate usage must not inflate context"
+        );
+    }
+
+    #[test]
+    fn compaction_boundary_keeps_recent_messages_within_budget() {
+        let mut conv = test_conv();
+        for i in 0..8 {
+            conv.messages
+                .push(test_message("user", "haa2a", &format!("message {} {}", i, "x".repeat(200))));
+        }
+        let boundary = select_compaction_boundary(&conv, 200_000, 60).expect("boundary");
+        assert_eq!(boundary, 4, "should compact the older four and retain four");
+
+        let mut oversized = test_conv();
+        for i in 0..6 {
+            oversized.messages.push(test_message(
+                "assistant",
+                "haa2a",
+                &format!("reply {} {}", i, "y".repeat(500_000)),
+            ));
+        }
+        let boundary = select_compaction_boundary(&oversized, 200_000, 60).expect("boundary");
+        assert_eq!(
+            boundary,
+            oversized.messages.len(),
+            "oversized recent messages must all be compacted to fit the budget"
+        );
+    }
+
+    #[test]
+    fn haa2a_history_skips_compacted_and_system_messages() {
+        let mut conv = test_conv();
+        conv.messages.push(test_message("user", "haa2a", "old compacted message"));
+        conv.messages.push(test_message("assistant", "haa2a", "old reply"));
+        conv.messages.push(test_message("system", "compaction", "Compacted context"));
+        conv.compacted_up_to_count = 3;
+        conv.messages.push(test_message("user", "haa2a", "recent question"));
+        conv.messages.push(test_message("system", "compaction", "Compacted context"));
+        conv.messages.push(test_message("assistant", "haa2a", "recent answer"));
+
+        let history = build_haa2a_history_inputs(&conv);
+        let texts: Vec<&str> = history.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, vec!["recent question", "recent answer"]);
     }
 }

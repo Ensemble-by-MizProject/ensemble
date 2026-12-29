@@ -78,11 +78,44 @@ impl CloudAgentProvider for AntigravityProvider {
                 };
             };
             let bin = cli::find_agy_binary();
-            installer::install_antigravity_integration(
+            installer::install_antigravity_integration_with_options(
                 &home,
                 bin.as_deref(),
                 executable_path,
                 skills_root,
+                false,
+            )
+            .await
+        })
+    }
+
+    fn reinstall_integration<'a>(
+        &'a self,
+        executable_path: &'a str,
+        skills_root: &'a Path,
+    ) -> BoxFuture<'a, IntegrationInstallReport> {
+        Box::pin(async move {
+            let Some(home) = cli::resolve_home_dir() else {
+                return IntegrationInstallReport {
+                    provider_id: "antigravity".to_string(),
+                    success: false,
+                    plugin_dir: None,
+                    mcp_config_updated: false,
+                    agy_mcp_registered: false,
+                    bundled_skills_synced: 0,
+                    community_skills_synced: 0,
+                    validation_output: String::new(),
+                    warnings: Vec::new(),
+                    errors: vec!["Could not determine user home directory.".to_string()],
+                };
+            };
+            let bin = cli::find_agy_binary();
+            installer::install_antigravity_integration_with_options(
+                &home,
+                bin.as_deref(),
+                executable_path,
+                skills_root,
+                true,
             )
             .await
         })

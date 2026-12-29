@@ -1,4 +1,4 @@
-use crate::antigravity::installer::check_plugin_and_mcp_installed;
+use crate::antigravity::installer::{check_plugin_and_mcp_installed, PLUGIN_NAME, SERVER_KEY};
 use crate::antigravity::parser::{
     parse_agy_models_output, parse_agy_stream_line, parse_agy_usage_json, ParsedAgyLine,
 };
@@ -6,8 +6,9 @@ use crate::browser_check::detect_chromium_browser;
 use crate::error::AgentIntegrationError;
 use crate::traits::StreamSink;
 use crate::types::{
-    AgentExecutionMode, AgentModelInfo, AgentProviderStatus, AgentStreamEvent, AgentTurnRequest,
-    AgentTurnResult, AgentUsageReport, SideQuestionRequest, TokenUsageCounts,
+    record_activity_step, AgentActivityStep, AgentExecutionMode, AgentModelInfo,
+    AgentProviderStatus, AgentStreamEvent, AgentTurnRequest, AgentTurnResult, AgentUsageReport,
+    SideQuestionRequest, TokenUsageCounts,
 };
 use chrono::Utc;
 use parking_lot::Mutex;
@@ -15,7 +16,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
@@ -213,6 +214,60 @@ fn model_embeds_effort_suffix(model: &str) -> bool {
         .any(|suffix| lower.ends_with(suffix))
 }
 
+const ENSEMBLE_MCP_TOOLS: &[&str] = &[
+    "add_chapter",
+    "add_history_commit",
+    "add_lore_node",
+    "append_agent_history",
+    "connect_lore_nodes",
+    "delete_chapter",
+    "fetch_skill",
+    "get_agent_history",
+    "get_agent_presence",
+    "get_agentic_summary",
+    "get_chapter",
+    "get_lore_data",
+    "get_lore_graph",
+    "get_preview_screenshot",
+    "get_problems",
+    "get_project_history",
+    "get_project_summary",
+    "get_snapshot_diff",
+    "get_workskin_css",
+    "insert_image_embed",
+    "list_agent_chats",
+    "list_chapters",
+    "list_image_embeds",
+    "list_skills",
+    "manage_lore_data",
+    "move_lore_node",
+    "post_agent_thought",
+    "read_agent_chat",
+    "read_agentic_file",
+    "register_agent_presence",
+    "reload_project",
+    "reorder_chapters",
+    "set_agent_chat_title",
+    "set_workskin_css",
+    "test_firewall_connection",
+    "update_chapter_html",
+    "update_lore_graph",
+    "update_project_metadata",
+    "write_agentic_file",
+];
+
+/// Builds session-only Antigravity permission settings scoped to Ensemble MCP tools.
+/// This avoids print-mode auto-denials while keeping Ensemble's own write approvals active
+/// and leaving global Antigravity settings and non-Ensemble tools untouched.
+pub fn build_agy_permission_settings() -> String {
+    let server_target = format!("{}_{}", PLUGIN_NAME, SERVER_KEY);
+    let allow: Vec<String> = ENSEMBLE_MCP_TOOLS
+        .iter()
+        .map(|tool| format!("mcp({}/{})", server_target, tool))
+        .collect();
+    serde_json::json!({ "permissions": { "allow": allow } }).to_string()
+}
+
 pub fn build_agy_args(
     prompt: &str,
     model: Option<&str>,
@@ -235,9 +290,63 @@ pub fn build_agy_args(
     if let Some(cid) = conversation_id.map(str::trim).filter(|s| !s.is_empty()) {
         args.push(format!("--conversation={}", cid));
     }
+    args.push(format!("--settings={}", build_agy_permission_settings()));
     // Always attach prompt via `-p=` so agy never consumes an adjacent flag as the prompt.
     args.push(format!("-p={}", prompt));
     args
+}
+
+fn empty_response_failure(
+    response_text: &str,
+    denied_actions: &[String],
+    activity_steps: &[AgentActivityStep],
+    stderr_text: &str,
+) -> Option<String> {
+    if !response_text.trim().is_empty() {
+        return None;
+    }
+    let clean_stderr = stderr_text.trim();
+    if !denied_actions.is_empty() {
+        let mut msg = format!(
+            "Antigravity auto-denied tool permission for {} in print mode, so the turn ended with no response.",
+            denied_actions.join(", ")
+        );
+        if clean_stderr.is_empty() {
+            msg.push_str(" Check the Antigravity integration permissions and retry.");
+        } else {
+            msg.push(' ');
+            msg.push_str(clean_stderr);
+        }
+        return Some(msg);
+    }
+
+    let failed_tools: Vec<String> = activity_steps
+        .iter()
+        .filter(|step| step.state == "failed")
+        .map(|step| match step.detail.as_deref() {
+            Some(detail) if !detail.is_empty() => format!("{} ({})", step.label, detail),
+            _ => step.label.clone(),
+        })
+        .collect();
+    if !failed_tools.is_empty() {
+        let mut msg = format!(
+            "Antigravity ended with no response after tool failure: {}.",
+            failed_tools.join(", ")
+        );
+        if !clean_stderr.is_empty() {
+            msg.push(' ');
+            msg.push_str(clean_stderr);
+        }
+        return Some(msg);
+    }
+
+    if clean_stderr
+        .to_ascii_lowercase()
+        .contains("no output produced")
+    {
+        return Some(clean_stderr.to_string());
+    }
+    None
 }
 
 pub async fn execute_agy_stream_turn(
@@ -303,6 +412,8 @@ pub async fn execute_agy_stream_turn(
     let mut model = req.model.clone().unwrap_or_default();
     let mut response_text = String::new();
     let mut thinking_text = String::new();
+    let mut denied_actions: Vec<String> = Vec::new();
+    let mut activity_steps: Vec<AgentActivityStep> = Vec::new();
     let mut usage = TokenUsageCounts::default();
     let mut duration_seconds = 0.0;
     let mut cancelled = false;
@@ -338,6 +449,7 @@ pub async fn execute_agy_stream_turn(
                                     on_event(AgentStreamEvent::ThinkingDelta {
                                         turn_id: req.turn_id.clone(),
                                         text,
+                                        sender_alias: None,
                                     });
                                 }
                                 ParsedAgyLine::TextDelta { text } => {
@@ -347,11 +459,21 @@ pub async fn execute_agy_stream_turn(
                                         text,
                                     });
                                 }
-                                ParsedAgyLine::ToolCall { tool_name, state } => {
+                                ParsedAgyLine::ToolCall { tool_name, state, detail } => {
+                                    record_activity_step(
+                                        &mut activity_steps,
+                                        "tool",
+                                        &tool_name,
+                                        detail.clone(),
+                                        &state,
+                                        None,
+                                    );
                                     on_event(AgentStreamEvent::ToolCall {
                                         turn_id: req.turn_id.clone(),
                                         tool_name,
                                         state,
+                                        detail,
+                                        sender_alias: None,
                                     });
                                 }
                                 ParsedAgyLine::Usage { counts } => {
@@ -367,6 +489,7 @@ pub async fn execute_agy_stream_turn(
                                     response,
                                     thinking,
                                     error,
+                                    denied_actions: denied,
                                     duration_seconds: dur,
                                     usage: u,
                                 } => {
@@ -378,6 +501,9 @@ pub async fn execute_agy_stream_turn(
                                     }
                                     if !thinking.is_empty() && thinking_text.trim().is_empty() {
                                         thinking_text = thinking;
+                                    }
+                                    if !denied.is_empty() {
+                                        denied_actions = denied;
                                     }
                                     duration_seconds = dur;
                                     if u.total_tokens > 0 {
@@ -420,21 +546,35 @@ pub async fn execute_agy_stream_turn(
         return Err(AgentIntegrationError::Cancelled);
     }
 
+    let mut stderr_text = String::new();
+    if let Some(err_pipe) = stderr {
+        let mut reader = BufReader::new(err_pipe);
+        let _ = reader.read_to_string(&mut stderr_text).await;
+    }
+
     let status = child
         .wait()
         .await
         .map_err(|e| AgentIntegrationError::ProviderError(e.to_string()))?;
 
+    if let Some(msg) = empty_response_failure(
+        &response_text,
+        &denied_actions,
+        &activity_steps,
+        &stderr_text,
+    ) {
+        on_event(AgentStreamEvent::Error {
+            turn_id: req.turn_id.clone(),
+            message: msg.clone(),
+        });
+        return Err(AgentIntegrationError::ProviderError(msg));
+    }
+
     if !status.success() && response_text.trim().is_empty() {
-        let mut stderr_text = String::new();
-        if let Some(err_pipe) = stderr {
-            use tokio::io::AsyncReadExt;
-            let mut reader = BufReader::new(err_pipe);
-            let _ = reader.read_to_string(&mut stderr_text).await;
-        }
         let clean_err = stderr_text.trim();
         let msg = if clean_err.is_empty() {
-            "Antigravity exited with an error. Confirm you are signed in with 'agy login'.".to_string()
+            "Antigravity exited with an error. Confirm you are signed in with 'agy login'."
+                .to_string()
         } else {
             clean_err.to_string()
         };
@@ -449,6 +589,7 @@ pub async fn execute_agy_stream_turn(
         conversation_id,
         response_text: response_text.trim().to_string(),
         thinking_text: thinking_text.trim().to_string(),
+        activity_steps,
         model,
         provider_id: "antigravity".to_string(),
         duration_seconds,
@@ -499,4 +640,64 @@ pub async fn execute_agy_side_question(
         on_event,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_settings_are_scoped_to_ensemble_mcp_tools() {
+        let raw = build_agy_permission_settings();
+        let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid settings JSON");
+        let allow = parsed
+            .pointer("/permissions/allow")
+            .and_then(serde_json::Value::as_array)
+            .expect("permissions.allow array");
+        let entries: Vec<&str> = allow.iter().filter_map(serde_json::Value::as_str).collect();
+        assert!(entries.contains(&"mcp(ensemble_ensemble-ao3-typewriter/write_agentic_file)"));
+        assert!(entries.contains(&"mcp(ensemble_ensemble-ao3-typewriter/update_chapter_html)"));
+        assert!(entries.iter().all(|entry| {
+            entry.starts_with("mcp(ensemble_ensemble-ao3-typewriter/") && entry.ends_with(')')
+        }));
+    }
+
+    #[test]
+    fn empty_response_with_denied_actions_becomes_error() {
+        let message = empty_response_failure(
+            "",
+            &["McpTool (mcp)".to_string()],
+            &[],
+            "jetski: no output produced",
+        )
+        .expect("denied action must produce an error");
+        assert!(message.contains("auto-denied tool permission"));
+        assert!(message.contains("McpTool (mcp)"));
+    }
+
+    #[test]
+    fn empty_response_after_failed_tool_becomes_error() {
+        let steps = vec![AgentActivityStep {
+            kind: "tool".to_string(),
+            label: "call_mcp_tool".to_string(),
+            detail: Some("permission check failed".to_string()),
+            state: "failed".to_string(),
+            sender_alias: None,
+        }];
+        let message =
+            empty_response_failure("", &[], &steps, "").expect("failed tool must produce an error");
+        assert!(message.contains("call_mcp_tool"));
+        assert!(message.contains("permission check failed"));
+    }
+
+    #[test]
+    fn non_empty_response_is_never_treated_as_empty_failure() {
+        let message = empty_response_failure(
+            "Here is the updated chapter.",
+            &["McpTool (mcp)".to_string()],
+            &[],
+            "jetski: no output produced",
+        );
+        assert!(message.is_none());
+    }
 }

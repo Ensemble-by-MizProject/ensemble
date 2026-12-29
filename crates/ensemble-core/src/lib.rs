@@ -37,9 +37,9 @@ pub fn is_exact_loopback_url(raw: &str, parsed_host: &str) -> bool {
 pub use agent_chats::{
     default_haa2a_participants, default_participants_for_kind, derive_chat_title,
     estimate_text_tokens, generate_chat_id, make_agent_stats_key, normalize_project_key,
-    validate_chat_id, AgentChatMessageRecord, AgentChatStore, AgentConversation,
-    AgentConversationKind, AgentConversationSummary, AgentParticipantConfig,
-    AgentParticipantStats, AgentTokenUsage,
+    validate_chat_id, AgentActivityStepRecord, AgentChatMessageRecord, AgentChatStore,
+    AgentConversation, AgentConversationKind, AgentConversationSummary, AgentConversationWindow,
+    AgentParticipantConfig, AgentParticipantStats, AgentTokenUsage,
 };
 pub use agentic::{AgentModelHistoryEntry, AgenticData};
 pub use archive::{ZstdArchive, EFF_MAGIC, EFF_MIME_TYPE};

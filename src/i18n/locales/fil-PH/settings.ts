@@ -339,6 +339,7 @@ export const filPHSettings = {
   "settings.codex.checking": "Sinusuri ang Codex…",
   "settings.codex.connect": "Irehistro ang MCP bridge",
   "settings.codex.connected": "Nakarehistro ang Ensemble sa Codex.",
+  "settings.agents.forceReinstall": "Force Reinstall",
   "settings.codex.failed": "Hindi mairehistro ang Ensemble. Tingnan ang codex mcp list at subukang muli.",
   "settings.codex.bridge": "Irehistro ang app sa Codex profile mo para magamit ang mga tool ng Ensemble. Magagamit din ito ng ibang Codex session habang naka-on ang MCP. Patakbuhin ang codex mcp remove ensemble para alisin ito.",
   "settings.codex.model": "Default na modelo ng Codex",

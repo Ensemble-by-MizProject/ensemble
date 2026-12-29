@@ -7,6 +7,9 @@ import {
 } from "@tauri-apps/plugin-clipboard-manager";
 import type {
   AboutInfoDto,
+  ActiveAgentTurnSnapshotDto,
+  AgentConversationWindowDto,
+  AgentTurnFinishedEventDto,
   UpdateCheckDto,
   WranglingCacheStatusDto,
   WranglingSuggestionDto,
@@ -31,6 +34,7 @@ import type {
   LocalSkillPackageInstallResultDto,
   LlamaReplyDto,
   LocalAiReadinessReportDto,
+  LoreGraphDto,
   LoreWorkspaceDto,
   MarketplaceCommentDto,
   MarketplaceCommentsResponseDto,
@@ -40,6 +44,7 @@ import type {
   PluginsMarketplaceCatalogDto,
   McpStatusDto,
   McpTestResultDto,
+  AgentChatMessageDto,
   AgentConversationDto,
   AgentConversationKind,
   AgentConversationSummaryDto,
@@ -561,6 +566,49 @@ const browserFallbackState: {
       ],
       rawDsl: 'graph "Harbor Topology"\nnode pier4 [label="Pier 4 Boathouse", pos(80, 90)]\nnode beacon [label="North Beacon", pos(360, 90)]\npier4 -> beacon [label="overlooks"]',
     },
+    graphs: [
+      {
+        key: "data",
+        fileName: "data.grph",
+        title: "Harbor Topology",
+        nodeCount: 2,
+        connectorCount: 1,
+        isDefault: true,
+      },
+      {
+        key: "seirai_tsurumi",
+        fileName: "seirai_tsurumi.grph",
+        title: "Seirai to Tsurumi Draft",
+        nodeCount: 2,
+        connectorCount: 1,
+        isDefault: false,
+      },
+    ],
+    activeGraphKey: "data",
+    agenticNotes: [
+      {
+        scope: "shared",
+        agentName: null,
+        path: "character_notes.md",
+        content:
+          "# Continuity Notes\n\n- **Rowan**: keeps the harbor key inside the coat lining.\n- **Maren**: knows the North Beacon lamp was disconnected after the storm.\n\n> Separate confirmed manuscript facts from draft speculation.",
+        sizeBytes: 214,
+        isBinary: false,
+      },
+    ],
+    agenticHistory: [
+      {
+        id: "hist-mock-1",
+        timestamp: new Date().toISOString(),
+        agentName: "Critic",
+        model: "gemini-4-neon-high",
+        role: "continuity",
+        action: "write_agentic_file",
+        summary: "Saved shared continuity notes in character_notes.md",
+        chapterIndex: 0,
+        wordCountDelta: 0,
+      },
+    ],
   },
   ao3Auth: {
     authenticated: false,
@@ -796,6 +844,142 @@ export async function readFromClipboard(): Promise<string> {
 }
 
 const browserAgentChats = new Map<string, Map<string, AgentConversationDto>>();
+let browserAntigravityConnected = false;
+const browserDefaultGraph: LoreGraphDto = {
+  title: "Harbor Topology",
+  nodes: [
+    {
+      id: "pier4",
+      label: "Pier 4 Boathouse",
+      nodeType: "location",
+      x: 80,
+      y: 90,
+      width: 180,
+      height: 76,
+      shape: "rounded",
+      color: "#990000",
+      loreId: "ent-1",
+      notes: "Primary meeting point in Chapter 1.",
+    },
+    {
+      id: "beacon",
+      label: "North Beacon",
+      nodeType: "concept",
+      x: 360,
+      y: 90,
+      width: 170,
+      height: 76,
+      shape: "rounded",
+      color: "#157347",
+      loreId: "",
+      notes: "Decommissioned lighthouse.",
+    },
+  ],
+  connectors: [
+    {
+      id: "conn_pier4_beacon",
+      fromId: "pier4",
+      toId: "beacon",
+      label: "overlooks",
+      style: "->",
+    },
+  ],
+  rawDsl:
+    'graph "Harbor Topology"\nnode pier4 [label="Pier 4 Boathouse", pos(80, 90)]\nnode beacon [label="North Beacon", pos(360, 90)]\npier4 -> beacon [label="overlooks"]',
+};
+const browserExtraGraphs = new Map<string, LoreGraphDto>([
+  [
+    "seirai_tsurumi",
+    {
+      title: "Seirai to Tsurumi Draft",
+      nodes: [
+        {
+          id: "ichika",
+          label: "Ichika Hoshino",
+          nodeType: "character",
+          x: 80,
+          y: 90,
+          width: 170,
+          height: 75,
+          shape: "rounded",
+          color: "#3b82f6",
+          loreId: "",
+          notes: "Electro channel along blade fuller.",
+        },
+        {
+          id: "haruka",
+          label: "Haruka Kiritani",
+          nodeType: "character",
+          x: 350,
+          y: 90,
+          width: 170,
+          height: 75,
+          shape: "rounded",
+          color: "#3b82f6",
+          loreId: "",
+          notes: "Sonar pulse rescue sequence.",
+        },
+      ],
+      connectors: [
+        {
+          id: "conn_ichika_haruka",
+          fromId: "ichika",
+          toId: "haruka",
+          label: "coordinates",
+          style: "<->",
+        },
+      ],
+      rawDsl:
+        'graph "Seirai to Tsurumi Draft" [direction=LR]\nnode ichika [label="Ichika Hoshino", type="character", pos(80, 90)]\nnode haruka [label="Haruka Kiritani", type="character", pos(350, 90)]\nichika <-> haruka [label="coordinates"]',
+    },
+  ],
+]);
+
+function sanitizeBrowserGraphKey(raw?: string): string {
+  const trimmed = (raw ?? "").trim().replace(/\.grph$/i, "").toLowerCase();
+  const cleaned = trimmed
+    .replace(/\s+/g, "_")
+    .replace(/[^a-z0-9_-]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[_-]+|[_-]+$/g, "");
+  return !cleaned || cleaned === "data" ? "data" : cleaned;
+}
+
+function resolveBrowserGraph(raw?: string): LoreGraphDto {
+  const key = sanitizeBrowserGraphKey(raw);
+  if (key === "data") return browserDefaultGraph;
+  return browserExtraGraphs.get(key) ?? browserDefaultGraph;
+}
+
+function syncBrowserLoreGraph(raw?: string): LoreWorkspaceDto {
+  const key = sanitizeBrowserGraphKey(raw);
+  const resolvedKey = key === "data" || browserExtraGraphs.has(key) ? key : "data";
+  const activeGraph = resolveBrowserGraph(resolvedKey);
+  const graphs = [
+    {
+      key: "data",
+      fileName: "data.grph",
+      title: browserDefaultGraph.title,
+      nodeCount: browserDefaultGraph.nodes.length,
+      connectorCount: browserDefaultGraph.connectors.length,
+      isDefault: true,
+    },
+    ...Array.from(browserExtraGraphs.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, g]) => ({
+        key: k,
+        fileName: `${k}.grph`,
+        title: g.title,
+        nodeCount: g.nodes.length,
+        connectorCount: g.connectors.length,
+        isDefault: false,
+      })),
+  ];
+  browserFallbackState.lore.graph = activeGraph;
+  browserFallbackState.lore.graphs = graphs;
+  browserFallbackState.lore.activeGraphKey = resolvedKey;
+  return browserFallbackState.lore;
+}
 
 function getBrowserChatMap(projectKey: string): Map<string, AgentConversationDto> {
   const key = projectKey.trim() || "default";
@@ -3297,9 +3481,9 @@ export const api = {
         cliVersion: "1.6.1",
         signedIn: true,
         signInCommand: "agy login",
-        integrationInstalled: false,
-        mcpRegistered: true,
-        pluginInstalled: true,
+        integrationInstalled: browserAntigravityConnected,
+        mcpRegistered: browserAntigravityConnected,
+        pluginInstalled: browserAntigravityConnected,
         syncedSkillCount: 14,
         chromiumStatus: {
           configured: false,
@@ -3382,17 +3566,25 @@ export const api = {
     };
   },
 
-  async agentsInstallIntegration(providerId?: string): Promise<IntegrationInstallReportDto> {
-    if (isTauriRuntime()) return invoke("agents_install_integration", { providerId });
+  async agentsInstallIntegration(
+    providerId?: string,
+    force = false,
+  ): Promise<IntegrationInstallReportDto> {
+    if (isTauriRuntime()) return invoke("agents_install_integration", { providerId, force });
+    if ((providerId || "antigravity") === "antigravity") {
+      browserAntigravityConnected = true;
+    }
     return {
       providerId: providerId || "antigravity",
       success: true,
-      pluginDir: "~/.gemini/config/plugins/ensemble",
+      pluginDir: providerId === "codex" ? null : "~/.gemini/config/plugins/ensemble",
       mcpConfigUpdated: true,
-      agyMcpRegistered: true,
-      bundledSkillsSynced: 14,
+      agyMcpRegistered: providerId !== "codex",
+      bundledSkillsSynced: providerId === "codex" ? 0 : 14,
       communitySkillsSynced: 0,
-      validationOutput: "Simulated browser preview install complete.",
+      validationOutput: force
+        ? "Simulated clean force reinstall complete."
+        : "Simulated browser preview install complete.",
       warnings: [],
       errors: [],
     };
@@ -3591,9 +3783,7 @@ export const api = {
       if (m.role === "user") {
         convMsgTok += est(m.text);
       } else {
-        const textEst = est(m.text) + est(m.thinkingText);
-        const rep = (m.usageTokens?.outputTokens ?? 0) + (m.usageTokens?.thinkingTokens ?? 0);
-        replyTok += Math.max(textEst, rep);
+        replyTok += est(m.text) + est(m.thinkingText);
       }
     }
     const toolEntries = Object.entries(conv.toolCallCounts ?? {}).map(([name, calls]) => ({
@@ -3606,8 +3796,14 @@ export const api = {
     const installedSkills = await api.listInstalledSkills();
     const enabledSkillsCount = installedSkills.filter((sk) => sk.enabled).length;
     const mcpToolsCount = 39;
-    const sysExtTok = 750 + mcpToolsCount * 190 + enabledSkillsCount * 65;
-    const used = convMsgTok + replyTok + toolTok + sysExtTok;
+    const estimatedSysExtTok = 750 + mcpToolsCount * 190 + enabledSkillsCount * 65;
+    const subtotal = convMsgTok + replyTok + toolTok;
+    const lastInRaw = conv.lastCallInputTokens ?? 0;
+    const sysExtTok =
+      providerId === "codex" && lastInRaw > subtotal
+        ? Math.max(lastInRaw - subtotal, estimatedSysExtTok)
+        : estimatedSysExtTok;
+    const used = subtotal + sysExtTok;
     const pct = Math.round(Math.min(100, (used / limit) * 100) * 10) / 10;
 
     let totalIn = 0;
@@ -3681,13 +3877,64 @@ export const api = {
     }
     const conv = await api.agentsLoadProjectChat(payload.projectKey, payload.chatId);
     const totalMsgs = conv.messages.length;
-    const keepRecent = totalMsgs > 4 ? 4 : 0;
-    const compactEnd = Math.max(0, totalMsgs - keepRecent);
     const prevEnd = Math.min(conv.compactedUpToCount ?? 0, totalMsgs);
-    const effectiveEnd = compactEnd > prevEnd ? compactEnd : totalMsgs;
-    const slice = conv.messages
-      .slice(prevEnd, effectiveEnd)
-      .filter((m) => m.role !== "system" && m.turnKind !== "compaction");
+    const isCompactable = (m: AgentChatMessageDto) =>
+      m.role !== "system" && m.turnKind !== "compaction";
+    const activeIndices: number[] = [];
+    for (let i = prevEnd; i < totalMsgs; i += 1) {
+      if (isCompactable(conv.messages[i])) activeIndices.push(i);
+    }
+    const settings = browserFallbackState.themeState.settings;
+    const resolvedModel =
+      payload.model?.trim() ||
+      (payload.providerId === "codex"
+        ? settings.codexDefaultModel
+        : settings.antigravityDefaultModel
+      )?.trim() ||
+      "gemini-4-neon-high";
+    const lowerModel = resolvedModel.toLowerCase();
+    const limit =
+      !lowerModel ||
+      lowerModel.includes("neon") ||
+      lowerModel.includes("carbon") ||
+      lowerModel.includes("helium") ||
+      lowerModel.includes("hydrogen") ||
+      lowerModel.includes("gemini") ||
+      lowerModel.includes("orchestrator")
+        ? 512_000
+        : 200_000;
+    const threshold = Math.max(
+      60,
+      Math.min(
+        95,
+        (payload.providerId === "codex"
+          ? settings.codexAutoCompactThreshold
+          : settings.antigravityAutoCompactThreshold) ?? 85,
+      ),
+    );
+    const targetTok = Math.floor((limit * Math.max(35, Math.min(60, threshold - 25))) / 100);
+    const summaryReserve = Math.max(
+      Math.ceil((conv.compactedSummary?.length ?? 0) / 4),
+      1500,
+    );
+    const retainedBudget = Math.max(0, targetTok - (750 + 39 * 190) - summaryReserve);
+    const msgTok = (m: AgentChatMessageDto) =>
+      Math.ceil(m.text.length / 4) +
+      (m.role === "user" ? 0 : Math.ceil((m.thinkingText?.length ?? 0) / 4));
+    let keep = Math.min(4, Math.max(0, activeIndices.length - 1));
+    while (keep > 0) {
+      const suffix = activeIndices.slice(activeIndices.length - keep);
+      const retainedTok = suffix.reduce((acc, i) => acc + msgTok(conv.messages[i]), 0);
+      if (retainedTok <= retainedBudget) break;
+      keep -= 1;
+    }
+    const effectiveEnd =
+      activeIndices.length === 0
+        ? prevEnd
+        : keep === 0
+          ? totalMsgs
+          : activeIndices[activeIndices.length - keep];
+    const slice = conv.messages.slice(prevEnd, effectiveEnd).filter(isCompactable);
     const beforeTok = slice.reduce(
       (acc, m) => acc + Math.ceil((m.text.length + (m.thinkingText?.length ?? 0)) / 4),
       conv.compactedSummary ? Math.ceil(conv.compactedSummary.length / 4) : 0,
@@ -3708,8 +3955,10 @@ export const api = {
     conv.compactionCount = (conv.compactionCount ?? 0) + 1;
     conv.compactedTokensSaved = (conv.compactedTokensSaved ?? 0) + tokensSaved;
     conv.providerSessions = {};
-    conv.lastCallInputTokens = afterTok;
+    conv.lastCallInputTokens = 0;
     conv.lastCallCacheReadTokens = 0;
+    conv.toolCallCounts = {};
+    conv.toolEstimatedTokens = {};
     conv.messages.push({
       id: `compact-${Date.now()}`,
       chatId: conv.chatId,
@@ -3863,6 +4112,11 @@ export const api = {
       ? `### Clarifying questions\nBefore drafting **${effectivePrompt || "this scene"}**${refNote}:\n\n1. **Tone:** Tense and clipped (Recommended), quiet and introspective, or fast action?\n2. **POV anchor:** Whose emotional beat leads the scene?\n3. **Canon constraints:** Any detail to preserve in [SKILL.md](file:///home/miku/.gemini/config/plugins/ensemble/skills/ensemble-mcp/SKILL.md) before calling \`update_chapter_html\`?`
       : `### Preview reply\n**Summary** for \`${trimmedPrompt}\`${refNote}:\n\n- Chapters are read via \`get_chapter\` and edited via MCP under your global approval rules.\n- Reference checked: [notes.md](file:///tmp/notes.md)\n\n\`\`\`text\nstatus: ok\n\`\`\``;
     recordBrowserStat(conv, "Antigravity", payload.providerId, usedModel, "chat", 0.4, usage);
+    const sampleActivity = [
+      { kind: "tool", label: "get_chapter", detail: "chapterIndex: 0", state: "completed", senderAlias: "Antigravity" },
+      { kind: "tool", label: "get_lore_graph", detail: "name: data", state: "completed", senderAlias: "Antigravity" },
+      { kind: "tool", label: "manage_lore_data", detail: "action: add_entity", state: "completed", senderAlias: "Antigravity" },
+    ];
     conv.messages.push({
       id: `${payload.turnId}-assistant`,
       chatId: conv.chatId,
@@ -3873,6 +4127,7 @@ export const api = {
       turnKind: "chat",
       text: reply,
       thinkingText: sampleThinking,
+      activitySteps: sampleActivity,
       durationSeconds: 0.4,
       usageTokens: usage,
       createdAt: new Date().toISOString(),
@@ -3885,6 +4140,7 @@ export const api = {
         conversationId: conv.chatId,
         responseText: reply,
         thinkingText: sampleThinking,
+        activitySteps: sampleActivity,
         model: usedModel,
         providerId: payload.providerId,
         durationSeconds: 0.4,
@@ -4041,9 +4297,73 @@ export const api = {
     return true;
   },
 
+  async agentsLoadProjectChatWindow(
+    projectKey: string,
+    chatId?: string,
+    beforeIndex?: number,
+    afterIndex?: number,
+    limit = 20,
+  ): Promise<AgentConversationWindowDto> {
+    if (isTauriRuntime()) {
+      return invoke("agents_load_project_chat_window", {
+        projectKey,
+        chatId: chatId ?? null,
+        beforeIndex: beforeIndex ?? null,
+        afterIndex: afterIndex ?? null,
+        limit,
+      });
+    }
+    const conv = await api.agentsLoadProjectChat(projectKey, chatId);
+    const clamped = Math.min(Math.max(limit || 20, 1), 100);
+    const total = conv.messages.length;
+    let start: number;
+    let end: number;
+    if (typeof beforeIndex === "number") {
+      end = Math.min(Math.max(beforeIndex, 0), total);
+      start = Math.max(0, end - clamped);
+    } else if (typeof afterIndex === "number") {
+      start = Math.min(Math.max(afterIndex, 0), total);
+      end = Math.min(total, start + clamped);
+    } else {
+      end = total;
+      start = Math.max(0, total - clamped);
+    }
+    return {
+      ...conv,
+      messages: conv.messages.slice(start, end),
+      totalMessages: total,
+      windowStart: start,
+      windowEnd: end,
+      hasOlder: start > 0,
+      hasNewer: end < total,
+    };
+  },
+
+  async agentsGetActiveTurn(
+    projectKey: string,
+    chatId?: string,
+  ): Promise<ActiveAgentTurnSnapshotDto | null> {
+    if (isTauriRuntime()) {
+      return invoke("agents_get_active_turn", {
+        projectKey,
+        chatId: chatId ?? null,
+      });
+    }
+    return null;
+  },
+
   async onAgentChatStream(cb: (event: AgentStreamEventDto) => void): Promise<UnlistenFn> {
     if (isTauriRuntime()) {
       return listen<AgentStreamEventDto>("agent-chat-stream", (e) => cb(e.payload));
+    }
+    return () => {};
+  },
+
+  async onAgentChatTurnFinished(
+    cb: (event: AgentTurnFinishedEventDto) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<AgentTurnFinishedEventDto>("agent-chat-turn-finished", (e) => cb(e.payload));
     }
     return () => {};
   },
@@ -4089,13 +4409,21 @@ export const api = {
     return [];
   },
 
-  async getLoreWorkspace(): Promise<LoreWorkspaceDto> {
-    if (isTauriRuntime()) return invoke("get_lore_workspace");
-    return structuredClone(browserFallbackState.lore);
+  async getLoreWorkspace(graphKey?: string): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) return invoke("get_lore_workspace", { graphKey: graphKey ?? null });
+    return structuredClone(syncBrowserLoreGraph(graphKey));
   },
 
-  async addLoreEntity(name: string, category: string, description: string, tags: string[]): Promise<LoreWorkspaceDto> {
-    if (isTauriRuntime()) return invoke("add_lore_entity", { name, category, description, tags });
+  async addLoreEntity(
+    name: string,
+    category: string,
+    description: string,
+    tags: string[],
+    graphKey?: string,
+  ): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) {
+      return invoke("add_lore_entity", { name, category, description, tags, graphKey: graphKey ?? null });
+    }
     browserFallbackState.lore.entities.push({
       id: `ent-${Date.now()}`,
       name,
@@ -4105,13 +4433,13 @@ export const api = {
       associatedCharacters: [],
       chaptersReferenced: [],
     });
-    return structuredClone(browserFallbackState.lore);
+    return structuredClone(syncBrowserLoreGraph(graphKey));
   },
 
-  async deleteLoreEntity(id: string): Promise<LoreWorkspaceDto> {
-    if (isTauriRuntime()) return invoke("delete_lore_entity", { id });
+  async deleteLoreEntity(id: string, graphKey?: string): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) return invoke("delete_lore_entity", { id, graphKey: graphKey ?? null });
     browserFallbackState.lore.entities = browserFallbackState.lore.entities.filter((e) => e.id !== id);
-    return structuredClone(browserFallbackState.lore);
+    return structuredClone(syncBrowserLoreGraph(graphKey));
   },
 
   async addLoreHistoryEvent(
@@ -4119,8 +4447,17 @@ export const api = {
     eraOrDate: string,
     summary: string,
     impact: string,
+    graphKey?: string,
   ): Promise<LoreWorkspaceDto> {
-    if (isTauriRuntime()) return invoke("add_lore_history_event", { title, eraOrDate, summary, impact });
+    if (isTauriRuntime()) {
+      return invoke("add_lore_history_event", {
+        title,
+        eraOrDate,
+        summary,
+        impact,
+        graphKey: graphKey ?? null,
+      });
+    }
     browserFallbackState.lore.historyEvents.push({
       id: `hist-${Date.now()}`,
       title,
@@ -4130,13 +4467,58 @@ export const api = {
       involvedEntities: [],
       storyChapter: 1,
     });
-    return structuredClone(browserFallbackState.lore);
+    return structuredClone(syncBrowserLoreGraph(graphKey));
   },
 
-  async updateLoreGraphDsl(dsl: string): Promise<LoreWorkspaceDto> {
-    if (isTauriRuntime()) return invoke("update_lore_graph_dsl", { dsl });
-    browserFallbackState.lore.graph.rawDsl = dsl;
-    return structuredClone(browserFallbackState.lore);
+  async createLoreGraph(name: string, title?: string): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) return invoke("create_lore_graph", { name, title: title ?? null });
+    const key = sanitizeBrowserGraphKey(name);
+    if (key === "data" || browserExtraGraphs.has(key)) {
+      throw new Error(`Lore graph '${key}.grph' already exists or is reserved.`);
+    }
+    const label = title?.trim() || key.replace(/[_-]+/g, " ");
+    browserExtraGraphs.set(key, {
+      title: label,
+      nodes: [],
+      connectors: [],
+      rawDsl: `graph "${label}" [direction=LR]\n`,
+    });
+    return structuredClone(syncBrowserLoreGraph(key));
+  },
+
+  async deleteLoreGraph(graphKey: string): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) return invoke("delete_lore_graph", { graphKey });
+    const key = sanitizeBrowserGraphKey(graphKey);
+    if (key === "data") throw new Error("The default graph (data.grph) cannot be deleted.");
+    browserExtraGraphs.delete(key);
+    return structuredClone(syncBrowserLoreGraph("data"));
+  },
+
+  async deleteAgenticNote(
+    scope: string,
+    path: string,
+    agentName?: string | null,
+    graphKey?: string,
+  ): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) {
+      return invoke("delete_agentic_note", {
+        scope,
+        path,
+        agentName: agentName ?? null,
+        graphKey: graphKey ?? null,
+      });
+    }
+    browserFallbackState.lore.agenticNotes = browserFallbackState.lore.agenticNotes.filter(
+      (n) => !(n.scope === scope && n.path === path && (n.agentName ?? null) === (agentName ?? null)),
+    );
+    return structuredClone(syncBrowserLoreGraph(graphKey));
+  },
+
+  async updateLoreGraphDsl(dsl: string, graphKey?: string): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) return invoke("update_lore_graph_dsl", { dsl, graphKey: graphKey ?? null });
+    const g = resolveBrowserGraph(graphKey);
+    g.rawDsl = dsl;
+    return structuredClone(syncBrowserLoreGraph(graphKey));
   },
 
   async upsertLoreGraphNode(payload: {
@@ -4148,6 +4530,7 @@ export const api = {
     color?: string;
     notes?: string;
     loreId?: string;
+    graphKey?: string;
   }): Promise<LoreWorkspaceDto> {
     if (isTauriRuntime()) {
       return invoke("upsert_lore_graph_node", {
@@ -4159,10 +4542,12 @@ export const api = {
         color: payload.color ?? null,
         notes: payload.notes ?? null,
         loreId: payload.loreId ?? null,
+        graphKey: payload.graphKey ?? null,
       });
     }
+    const g = resolveBrowserGraph(payload.graphKey);
     const existingIdx = payload.id
-      ? browserFallbackState.lore.graph.nodes.findIndex((n) => n.id === payload.id)
+      ? g.nodes.findIndex((n) => n.id === payload.id)
       : -1;
     const node = {
       id: payload.id || `node_${Date.now().toString(36)}`,
@@ -4178,35 +4563,33 @@ export const api = {
       notes: payload.notes || "",
     };
     if (existingIdx >= 0) {
-      browserFallbackState.lore.graph.nodes[existingIdx] = {
-        ...browserFallbackState.lore.graph.nodes[existingIdx],
+      g.nodes[existingIdx] = {
+        ...g.nodes[existingIdx],
         ...node,
       };
     } else {
-      browserFallbackState.lore.graph.nodes.push(node);
+      g.nodes.push(node);
     }
-    return structuredClone(browserFallbackState.lore);
+    return structuredClone(syncBrowserLoreGraph(payload.graphKey));
   },
 
-  async moveLoreGraphNode(id: string, x: number, y: number): Promise<LoreWorkspaceDto> {
-    if (isTauriRuntime()) return invoke("move_lore_graph_node", { id, x, y });
-    const target = browserFallbackState.lore.graph.nodes.find((n) => n.id === id);
+  async moveLoreGraphNode(id: string, x: number, y: number, graphKey?: string): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) return invoke("move_lore_graph_node", { id, x, y, graphKey: graphKey ?? null });
+    const g = resolveBrowserGraph(graphKey);
+    const target = g.nodes.find((n) => n.id === id);
     if (target) {
       target.x = Math.round(x);
       target.y = Math.round(y);
     }
-    return structuredClone(browserFallbackState.lore);
+    return structuredClone(syncBrowserLoreGraph(graphKey));
   },
 
-  async deleteLoreGraphNode(id: string): Promise<LoreWorkspaceDto> {
-    if (isTauriRuntime()) return invoke("delete_lore_graph_node", { id });
-    browserFallbackState.lore.graph.nodes = browserFallbackState.lore.graph.nodes.filter(
-      (n) => n.id !== id,
-    );
-    browserFallbackState.lore.graph.connectors = browserFallbackState.lore.graph.connectors.filter(
-      (c) => c.fromId !== id && c.toId !== id,
-    );
-    return structuredClone(browserFallbackState.lore);
+  async deleteLoreGraphNode(id: string, graphKey?: string): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) return invoke("delete_lore_graph_node", { id, graphKey: graphKey ?? null });
+    const g = resolveBrowserGraph(graphKey);
+    g.nodes = g.nodes.filter((n) => n.id !== id);
+    g.connectors = g.connectors.filter((c) => c.fromId !== id && c.toId !== id);
+    return structuredClone(syncBrowserLoreGraph(graphKey));
   },
 
   async connectLoreGraphNodes(
@@ -4214,37 +4597,39 @@ export const api = {
     toId: string,
     arrow = "->",
     label = "related",
+    graphKey?: string,
   ): Promise<LoreWorkspaceDto> {
     if (isTauriRuntime()) {
-      return invoke("connect_lore_graph_nodes", { fromId, toId, arrow, label });
+      return invoke("connect_lore_graph_nodes", { fromId, toId, arrow, label, graphKey: graphKey ?? null });
     }
-    browserFallbackState.lore.graph.connectors.push({
+    const g = resolveBrowserGraph(graphKey);
+    g.connectors.push({
       id: `conn_${fromId}_${toId}_${Date.now()}`,
       fromId,
       toId,
       label,
       style: arrow,
     });
-    return structuredClone(browserFallbackState.lore);
+    return structuredClone(syncBrowserLoreGraph(graphKey));
   },
 
-  async deleteLoreGraphConnector(id: string): Promise<LoreWorkspaceDto> {
-    if (isTauriRuntime()) return invoke("delete_lore_graph_connector", { id });
-    browserFallbackState.lore.graph.connectors = browserFallbackState.lore.graph.connectors.filter(
-      (c) => c.id !== id,
-    );
-    return structuredClone(browserFallbackState.lore);
+  async deleteLoreGraphConnector(id: string, graphKey?: string): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) return invoke("delete_lore_graph_connector", { id, graphKey: graphKey ?? null });
+    const g = resolveBrowserGraph(graphKey);
+    g.connectors = g.connectors.filter((c) => c.id !== id);
+    return structuredClone(syncBrowserLoreGraph(graphKey));
   },
 
-  async autoLayoutLoreGraph(): Promise<LoreWorkspaceDto> {
-    if (isTauriRuntime()) return invoke("auto_layout_lore_graph");
-    browserFallbackState.lore.graph.nodes.forEach((n, idx) => {
+  async autoLayoutLoreGraph(graphKey?: string): Promise<LoreWorkspaceDto> {
+    if (isTauriRuntime()) return invoke("auto_layout_lore_graph", { graphKey: graphKey ?? null });
+    const g = resolveBrowserGraph(graphKey);
+    g.nodes.forEach((n, idx) => {
       const col = idx % 3;
       const row = Math.floor(idx / 3);
       n.x = 60 + col * 240;
       n.y = 80 + row * 130;
     });
-    return structuredClone(browserFallbackState.lore);
+    return structuredClone(syncBrowserLoreGraph(graphKey));
   },
 
   async ao3GetAuthStatus(): Promise<Ao3AuthStatusDto> {

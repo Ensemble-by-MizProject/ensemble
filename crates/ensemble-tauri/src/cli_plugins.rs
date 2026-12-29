@@ -108,6 +108,9 @@ pub enum AgentCliAction {
         /// Provider ID (default: antigravity)
         #[arg(default_value = "antigravity")]
         provider: String,
+        /// Remove existing plugin/bridge files and perform a clean reinstall
+        #[arg(long)]
+        force: bool,
     },
     /// Send a prompt to a cloud agent and stream its reply
     Ask {
@@ -1949,7 +1952,7 @@ fn run_agent_cli(action: AgentCliAction) -> i32 {
                     }
                 }
             }
-            AgentCliAction::Install { provider } => {
+            AgentCliAction::Install { provider, force } => {
                 let Some(p) = registry.get(&provider) else {
                     eprintln!("Unknown cloud agent provider '{}'.", provider);
                     return 1;
@@ -1958,7 +1961,11 @@ fn run_agent_cli(action: AgentCliAction) -> i32 {
                     .map(|p| p.to_string_lossy().to_string())
                     .unwrap_or_else(|_| "ensemble".to_string());
                 let skills_root = McpAgentInstaller::local_skills_root();
-                let report = p.install_integration(&exe, &skills_root).await;
+                let report = if force {
+                    p.reinstall_integration(&exe, &skills_root).await
+                } else {
+                    p.install_integration(&exe, &skills_root).await
+                };
                 println!(
                     "Integration install for {}: {}",
                     report.provider_id,

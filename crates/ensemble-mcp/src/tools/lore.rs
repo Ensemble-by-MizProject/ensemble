@@ -102,7 +102,7 @@ pub struct GetLoreDataArgs {
 pub struct ManageLoreDataArgs {
     /// Action to perform: 'add_entity', 'update_entity', 'remove_entity', 'add_history', 'update_history', 'remove_history', 'add_conflict', 'update_conflict', 'resolve_conflict', 'add_plan', 'update_plan', 'remove_plan', 'add_reference', 'update_reference', 'remove_reference', or 'remove_graph'.
     pub action: String,
-    /// Record ID. REQUIRED for 'add_entity', 'update_entity', 'remove_entity', 'remove_history', 'remove_plan', and 'remove_reference'. Optional for 'add_history', 'update_history', 'add_conflict', 'update_conflict', 'add_plan', 'update_plan', 'add_reference', and 'update_reference' (a UUID is generated when omitted). Also accepted as fallback for 'conflictId' in 'resolve_conflict' or graph name in 'remove_graph'.
+    /// Record ID. Optional for 'add_entity' and 'update_entity' when 'name' is provided (a lowercase slug is derived from 'name'). REQUIRED for 'remove_entity', 'remove_history', 'remove_plan', and 'remove_reference'. Optional for 'add_history', 'update_history', 'add_conflict', 'update_conflict', 'add_plan', 'update_plan', 'add_reference', and 'update_reference' (a UUID is generated when omitted). Also accepted as fallback for 'conflictId' in 'resolve_conflict' or graph name in 'remove_graph'.
     pub id: Option<String>,
     /// Display name for entities ('add_entity', 'update_entity') or target graph name for 'remove_graph'.
     pub name: Option<String>,
@@ -185,8 +185,31 @@ impl EnsembleMcpService {
 
         let graph_name = args.name.as_deref().unwrap_or("data").trim();
         let include_grammar = args.include_grammar.unwrap_or(true);
+        let mut available_graphs = vec![json!({
+            "name": "data",
+            "title": proj.lore.default_graph.title,
+            "nodeCount": proj.lore.default_graph.nodes.len(),
+            "connectorCount": proj.lore.default_graph.connectors.len(),
+            "isDefault": true
+        })];
+        for (name, g) in &proj.lore.named_graphs {
+            available_graphs.push(json!({
+                "name": name,
+                "title": g.title,
+                "nodeCount": g.nodes.len(),
+                "connectorCount": g.connectors.len(),
+                "isDefault": false
+            }));
+        }
         let Some(graph) = proj.lore.graph(graph_name) else {
-            return err_text(format!("Lore graph '{}' not found in project.", graph_name));
+            let names: Vec<String> = std::iter::once("data".to_string())
+                .chain(proj.lore.named_graphs.keys().cloned())
+                .collect();
+            return err_text(format!(
+                "Lore graph '{}' not found in project. Available graphs: {}.",
+                graph_name,
+                names.join(", ")
+            ));
         };
 
         let mut data = json!({
@@ -197,6 +220,7 @@ impl EnsembleMcpService {
             "connectorCount": graph.connectors.len(),
             "boxCount": graph.boxes.len(),
             "followupCount": graph.followups.len(),
+            "availableGraphs": available_graphs,
             "rawDsl": graph.to_dsl(),
             "magicHeaderValid": true,
             "magicHeaderHex": "89 47 52 50 48 01 0D 0A",
@@ -921,10 +945,10 @@ impl EnsembleMcpService {
     }
 
     #[tool(
-        description = "Performs CRUD actions on lore entities, history events, conflicts, plans, references, and named graphs. Required params by action: add_entity/update_entity require 'id'; remove_entity/remove_history/remove_plan/remove_reference require 'id'; add_history/update_history require 'summary' (or 'description', 'id' optional); add_conflict/update_conflict/add_plan/update_plan/add_reference/update_reference generate a UUID if 'id' is omitted; resolve_conflict requires 'conflictId' (or 'id') and 'resolution'; remove_graph requires 'name', 'graphName', or 'id'.",
+        description = "Performs CRUD actions on lore entities, history events, conflicts, plans, references, and named graphs. Required params by action: add_entity/update_entity require 'id' or 'name' (slug 'id' is derived from 'name' when omitted); remove_entity/remove_history/remove_plan/remove_reference require 'id'; add_history/update_history require 'summary' (or 'description', 'id' optional); add_conflict/update_conflict/add_plan/update_plan/add_reference/update_reference generate a UUID if 'id' is omitted; resolve_conflict requires 'conflictId' (or 'id') and 'resolution'; remove_graph requires 'name', 'graphName', or 'id'.",
         annotations(
             read_only_hint = false,
-            destructive_hint = true,
+            destructive_hint = false,
             idempotent_hint = false,
             open_world_hint = false
         )
@@ -942,9 +966,11 @@ impl EnsembleMcpService {
         // Validate action name and required parameters before prompting for write approval.
         match action.as_str() {
             "add_entity" | "update_entity" => {
-                if args.id.as_deref().unwrap_or("").trim().is_empty() {
+                let has_id = args.id.as_deref().is_some_and(|s| !s.trim().is_empty());
+                let has_name = args.name.as_deref().is_some_and(|s| !s.trim().is_empty());
+                if !has_id && !has_name {
                     return err_text(format!(
-                        "Missing required 'id' parameter for '{}' (e.g. a slug like 'main_protagonist').",
+                        "Missing required 'id' or 'name' parameter for '{}' (e.g. name 'Mafuyu Asahina' or id 'main_protagonist').",
                         action
                     ));
                 }
@@ -1060,17 +1086,28 @@ impl EnsembleMcpService {
 
         match action.as_str() {
             "add_entity" | "update_entity" => {
-                let id = args.id.as_deref().unwrap_or("").trim();
-                if id.is_empty() {
-                    return err_text("Missing required 'id' parameter for entity.");
+                let raw_id = args.id.as_deref().unwrap_or("").trim();
+                let derived_id = if raw_id.is_empty() {
+                    derive_entity_slug(args.name.as_deref().unwrap_or(""))
+                } else {
+                    raw_id.to_string()
+                };
+                if derived_id.is_empty() {
+                    return err_text("Missing required 'id' or 'name' parameter for entity.");
                 }
-                let mut ent = lore.find_entity(id).cloned().unwrap_or_else(|| LoreEntity {
-                    id: id.to_string(),
+                let mut ent = lore.find_entity(&derived_id).cloned().unwrap_or_else(|| LoreEntity {
+                    id: derived_id.clone(),
                     created: Some(Utc::now()),
                     ..Default::default()
                 });
                 if let Some(ref name) = args.name {
-                    ent.name = name.clone();
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() {
+                        ent.name = trimmed.to_string();
+                    }
+                }
+                if ent.name.trim().is_empty() {
+                    ent.name = derived_id.clone();
                 }
                 if let Some(ref cat) = args.category {
                     ent.category = cat.clone();
@@ -1301,5 +1338,25 @@ impl EnsembleMcpService {
 
         self.handler.notify_ui_refresh();
         ok_json(Value::Object(res))
+    }
+}
+
+fn derive_entity_slug(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_sep = false;
+    for ch in raw.trim().to_ascii_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            prev_sep = false;
+        } else if (ch.is_whitespace() || ch == '-' || ch == '_') && !out.is_empty() && !prev_sep {
+            out.push('_');
+            prev_sep = true;
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        format!("ent-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
+    } else {
+        trimmed.to_string()
     }
 }

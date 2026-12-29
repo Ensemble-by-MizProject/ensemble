@@ -11,12 +11,14 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useI18n } from "../i18n";
-import { api } from "../lib/tauri";
+import { api, copyToClipboard } from "../lib/tauri";
 import type {
+  AgenticNoteFileDto,
   LoreGraphConnectorDto,
   LoreGraphNodeDto,
   LoreWorkspaceDto,
 } from "../types/ipc";
+import { AgentMarkdown } from "../components/editor/AgentMarkdown";
 import { Button } from "../components/ui/Button";
 import { Icon } from "../components/ui/Icon";
 import { SelectField, type SelectOption } from "../components/ui/SelectField";
@@ -57,14 +59,27 @@ const NODE_COLOR_SWATCHES: { hex: string; key: "crimson" | "cobalt" | "amber" | 
   { hex: "#64748b", key: "slate" },
 ];
 
-export type LoreTabId = "entities" | "timeline" | "conflicts" | "graph";
+export type LoreTabId = "entities" | "timeline" | "conflicts" | "graph" | "notes";
 
 export const LORE_TAB_DEFS: { id: LoreTabId; icon: string }[] = [
   { id: "entities", icon: "category" },
   { id: "timeline", icon: "timeline" },
   { id: "conflicts", icon: "warning" },
   { id: "graph", icon: "account_tree" },
+  { id: "notes", icon: "description" },
 ];
+
+function formatNoteBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function getNoteKey(note: AgenticNoteFileDto): string {
+  return note.scope === "shared"
+    ? `shared:${note.path}`
+    : `agent:${note.agentName ?? ""}:${note.path}`;
+}
 
 const ENTITY_CATEGORY_DEFS: { value: string; key: "location" | "character" | "faction" | "item" | "concept" | "event" }[] = [
   { value: "Location", key: "location" },
@@ -157,11 +172,36 @@ export function LoreScreen({
   const latestDragPosRef = useRef<{ nodeId: string; x: number; y: number } | null>(null);
   const justDraggedNodeRef = useRef(false);
   const [activeTab, setActiveTab] = useState<LoreTabId>(initialTab);
+  const [activeGraphKey, setActiveGraphKey] = useState<string>("data");
+  const activeGraphKeyRef = useRef<string>("data");
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    activeGraphKeyRef.current = activeGraphKey;
+  }, [activeGraphKey]);
 
   const [lore, setLore] = useState<LoreWorkspaceDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
+
+  // Multi-graph sidebar state
+  const [showGraphsPane, setShowGraphsPane] = useState(true);
+  const [newGraphOpen, setNewGraphOpen] = useState(false);
+  const [newGraphName, setNewGraphName] = useState("");
+  const [newGraphTitle, setNewGraphTitle] = useState("");
+  const [creatingGraph, setCreatingGraph] = useState(false);
+  const [deletingGraphKey, setDeletingGraphKey] = useState<string | null>(null);
+
+  // Agentic Notes reader state
+  const [noteFilter, setNoteFilter] = useState("");
+  const [selectedNoteKey, setSelectedNoteKey] = useState<string | null>(null);
+  const [noteViewMode, setNoteViewMode] = useState<"rendered" | "raw">("rendered");
+  const [copiedNoteKey, setCopiedNoteKey] = useState<string | null>(null);
+  const [deletingNoteKey, setDeletingNoteKey] = useState<string | null>(null);
 
   // Entity form state
   const [entName, setEntName] = useState("");
@@ -242,37 +282,166 @@ export function LoreScreen({
   const [connectLabel, setConnectLabel] = useState("related");
   const [graphBusy, setGraphBusy] = useState(false);
 
-  const loadLore = useCallback(async () => {
-    if (!hasProject) {
-      setLore(null);
-      return;
-    }
-    setLoading(true);
-    setLoadError("");
-    try {
-      const data = await api.getLoreWorkspace();
-      setLore(data);
-      setDslDraft(data.graph.rawDsl);
-      setDslError("");
-      if (data.graph.nodes.length > 0) {
-        setSelectedNodeId((prev) =>
-          prev && data.graph.nodes.some((n) => n.id === prev) ? prev : data.graph.nodes[0].id,
-        );
-      } else {
-        setSelectedNodeId(null);
+  const loadLore = useCallback(
+    async (targetGraphKey?: string) => {
+      if (!hasProject) {
+        setLore(null);
+        return;
       }
-    } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : String(err || t("lore.loadErrorFallback")),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [hasProject, t]);
+      const requestedKey = targetGraphKey ?? activeGraphKeyRef.current;
+      setLoading(true);
+      setLoadError("");
+      try {
+        const data = await api.getLoreWorkspace(requestedKey);
+        setLore(data);
+        setActiveGraphKey(data.activeGraphKey || "data");
+        setDslDraft(data.graph.rawDsl);
+        setDslError("");
+        if (data.graph.nodes.length > 0) {
+          setSelectedNodeId((prev) =>
+            prev && data.graph.nodes.some((n) => n.id === prev) ? prev : data.graph.nodes[0].id,
+          );
+        } else {
+          setSelectedNodeId(null);
+        }
+        if (data.agenticNotes.length > 0) {
+          setSelectedNoteKey((prev) =>
+            prev && data.agenticNotes.some((n) => getNoteKey(n) === prev)
+              ? prev
+              : getNoteKey(data.agenticNotes[0]),
+          );
+        } else {
+          setSelectedNoteKey(null);
+        }
+      } catch (err) {
+        setLoadError(
+          err instanceof Error ? err.message : String(err || t("lore.loadErrorFallback")),
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [hasProject, t],
+  );
 
   useEffect(() => {
     void loadLore();
   }, [loadLore]);
+
+  const handleSelectGraph = async (graphKey: string) => {
+    if (graphBusy || graphKey === activeGraphKey) return;
+    setGraphBusy(true);
+    setActionError("");
+    setConnectMode(false);
+    setConnectSourceId(null);
+    setSelectedConnectorId(null);
+    setSelectedNodeId(null);
+    hasAutoFittedRef.current = false;
+    try {
+      const data = await api.getLoreWorkspace(graphKey);
+      setLore(data);
+      setActiveGraphKey(data.activeGraphKey || "data");
+      setDslDraft(data.graph.rawDsl);
+      setDslError("");
+      setSelectedNodeId(data.graph.nodes[0]?.id ?? null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGraphBusy(false);
+    }
+  };
+
+  const handleCreateGraph = async (event: FormEvent) => {
+    event.preventDefault();
+    if (creatingGraph) return;
+    const trimmed = newGraphName.trim();
+    if (!trimmed) {
+      setActionError(t("lore.err.graphNameEmpty"));
+      return;
+    }
+    setCreatingGraph(true);
+    setActionError("");
+    hasAutoFittedRef.current = false;
+    try {
+      const updated = await api.createLoreGraph(trimmed, newGraphTitle.trim() || undefined);
+      setLore(updated);
+      setActiveGraphKey(updated.activeGraphKey);
+      setDslDraft(updated.graph.rawDsl);
+      setDslError("");
+      setSelectedNodeId(updated.graph.nodes[0]?.id ?? null);
+      setSelectedConnectorId(null);
+      setNewGraphName("");
+      setNewGraphTitle("");
+      setNewGraphOpen(false);
+      onWorkspaceDirty?.();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : String(err || t("lore.err.createGraph")),
+      );
+    } finally {
+      setCreatingGraph(false);
+    }
+  };
+
+  const handleDeleteGraph = async (graphKey: string) => {
+    if (deletingGraphKey || graphKey === "data") return;
+    setDeletingGraphKey(graphKey);
+    setActionError("");
+    hasAutoFittedRef.current = false;
+    try {
+      const updated = await api.deleteLoreGraph(graphKey);
+      setLore(updated);
+      setActiveGraphKey(updated.activeGraphKey);
+      setDslDraft(updated.graph.rawDsl);
+      setDslError("");
+      setSelectedNodeId(updated.graph.nodes[0]?.id ?? null);
+      setSelectedConnectorId(null);
+      onWorkspaceDirty?.();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : String(err || t("lore.err.deleteGraph")),
+      );
+    } finally {
+      setDeletingGraphKey(null);
+    }
+  };
+
+  const handleCopyNote = async (note: AgenticNoteFileDto) => {
+    const key = getNoteKey(note);
+    try {
+      await copyToClipboard(note.content);
+      setCopiedNoteKey(key);
+      window.setTimeout(() => {
+        setCopiedNoteKey((prev) => (prev === key ? null : prev));
+      }, 1800);
+    } catch {
+      // Ignore clipboard failure in restricted contexts.
+    }
+  };
+
+  const handleDeleteNote = async (note: AgenticNoteFileDto) => {
+    const key = getNoteKey(note);
+    if (deletingNoteKey) return;
+    setDeletingNoteKey(key);
+    setActionError("");
+    try {
+      const updated = await api.deleteAgenticNote(
+        note.scope,
+        note.path,
+        note.agentName,
+        activeGraphKey,
+      );
+      setLore(updated);
+      setSelectedNoteKey(updated.agenticNotes[0] ? getNoteKey(updated.agenticNotes[0]) : null);
+      onWorkspaceDirty?.();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : String(err || t("lore.err.deleteNote")),
+      );
+    } finally {
+      setDeletingNoteKey(null);
+    }
+  };
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const idx = loreTabs.findIndex((tItem) => tItem.id === activeTab);
@@ -306,6 +475,7 @@ export function LoreScreen({
         entCategory,
         entDescription.trim(),
         tags,
+        activeGraphKey,
       );
       setLore(updated);
       setEntName("");
@@ -326,7 +496,7 @@ export function LoreScreen({
     setDeletingEntityId(id);
     setActionError("");
     try {
-      const updated = await api.deleteLoreEntity(id);
+      const updated = await api.deleteLoreEntity(id, activeGraphKey);
       setLore(updated);
       onWorkspaceDirty?.();
     } catch (err) {
@@ -355,6 +525,7 @@ export function LoreScreen({
         evEra.trim(),
         evSummary.trim(),
         evImpact.trim(),
+        activeGraphKey,
       );
       setLore(updated);
       setEvTitle("");
@@ -395,7 +566,7 @@ export function LoreScreen({
     setApplyingDsl(true);
     setDslError("");
     try {
-      const updated = await api.updateLoreGraphDsl(dslDraft);
+      const updated = await api.updateLoreGraphDsl(dslDraft, activeGraphKey);
       applyLoreGraphUpdate(updated);
     } catch (err) {
       setDslError(
@@ -638,6 +809,7 @@ export function LoreScreen({
         y: Math.round(spawnY),
         color: "#3b82f6",
         notes: "",
+        graphKey: activeGraphKey,
       });
       const added = updated.graph.nodes[updated.graph.nodes.length - 1];
       setSelectedConnectorId(null);
@@ -669,6 +841,7 @@ export function LoreScreen({
         color: nodeColor,
         notes: nodeNotes,
         loreId: nodeLoreId,
+        graphKey: activeGraphKey,
       });
       applyLoreGraphUpdate(updated, selectedNode.id);
     } catch (err) {
@@ -683,7 +856,7 @@ export function LoreScreen({
     setGraphBusy(true);
     setActionError("");
     try {
-      const updated = await api.deleteLoreGraphNode(id);
+      const updated = await api.deleteLoreGraphNode(id, activeGraphKey);
       if (connectSourceId === id) setConnectSourceId(null);
       applyLoreGraphUpdate(updated, updated.graph.nodes[0]?.id ?? null);
     } catch (err) {
@@ -703,7 +876,13 @@ export function LoreScreen({
     setGraphBusy(true);
     setActionError("");
     try {
-      const updated = await api.connectLoreGraphNodes(fromId, toId, arrow, label.trim() || "related");
+      const updated = await api.connectLoreGraphNodes(
+        fromId,
+        toId,
+        arrow,
+        label.trim() || "related",
+        activeGraphKey,
+      );
       const newEdge = updated.graph.connectors[updated.graph.connectors.length - 1];
       applyLoreGraphUpdate(updated, fromId);
       if (newEdge) {
@@ -721,7 +900,7 @@ export function LoreScreen({
     setGraphBusy(true);
     setActionError("");
     try {
-      const updated = await api.deleteLoreGraphConnector(connectorId);
+      const updated = await api.deleteLoreGraphConnector(connectorId, activeGraphKey);
       setSelectedConnectorId(null);
       applyLoreGraphUpdate(updated);
     } catch (err) {
@@ -736,7 +915,7 @@ export function LoreScreen({
     setGraphBusy(true);
     setActionError("");
     try {
-      const updated = await api.autoLayoutLoreGraph();
+      const updated = await api.autoLayoutLoreGraph(activeGraphKey);
       applyLoreGraphUpdate(updated);
       fitViewToNodes(updated.graph.nodes);
     } catch (err) {
@@ -842,7 +1021,12 @@ export function LoreScreen({
             : undefined;
       if (finalPos) {
         try {
-          const updated = await api.moveLoreGraphNode(sess.nodeId, finalPos.x, finalPos.y);
+          const updated = await api.moveLoreGraphNode(
+            sess.nodeId,
+            finalPos.x,
+            finalPos.y,
+            activeGraphKey,
+          );
           applyLoreGraphUpdate(updated, sess.nodeId);
         } catch (err) {
           setActionError(err instanceof Error ? err.message : String(err));
@@ -935,7 +1119,7 @@ export function LoreScreen({
     if (dx !== 0 || dy !== 0) {
       event.preventDefault();
       void api
-        .moveLoreGraphNode(node.id, node.x + dx, node.y + dy)
+        .moveLoreGraphNode(node.id, node.x + dx, node.y + dy, activeGraphKey)
         .then((updated) => applyLoreGraphUpdate(updated, node.id))
         .catch((err) => setActionError(err instanceof Error ? err.message : String(err)));
     }
@@ -998,7 +1182,9 @@ export function LoreScreen({
                   ? lore?.historyEvents.length
                   : tab.id === "conflicts"
                     ? lore?.conflicts.length
-                    : lore?.graph.nodes.length;
+                    : tab.id === "notes"
+                      ? lore?.agenticNotes.length
+                      : lore?.graphs.length;
 
             return (
               <button
@@ -1383,11 +1569,171 @@ export function LoreScreen({
                 id={`${baseId}-panel-graph`}
                 role="tabpanel"
                 aria-labelledby={`${baseId}-tab-graph`}
-                className={`lore-graph-split${showDslPane ? "" : " is-canvas-only"}`}
+                className={`lore-graph-split${showGraphsPane ? "" : " is-no-files"}${showDslPane ? "" : " is-canvas-only"}`}
               >
+                {showGraphsPane && (
+                  <aside className="lore-graph-sidebar" aria-label={t("lore.graph.filesHeading")}>
+                    <div className="lore-graph-sidebar__section">
+                      <div className="lore-graph-sidebar__head">
+                        <h3 className="lore-graph-sidebar__title">
+                          <Icon name="folder_open" size={15} />
+                          <span>{t("lore.graph.filesHeading")}</span>
+                        </h3>
+                        <Button
+                          variant="tonal"
+                          size="sm"
+                          icon={newGraphOpen ? "close" : "add"}
+                          disabled={graphBusy || creatingGraph}
+                          onClick={() => setNewGraphOpen((v) => !v)}
+                        >
+                          {newGraphOpen ? t("lore.graph.cancel") : t("lore.graph.newGraph")}
+                        </Button>
+                      </div>
+
+                      {newGraphOpen && (
+                        <form
+                          className="lore-graph-create-form"
+                          onSubmit={(e) => void handleCreateGraph(e)}
+                        >
+                          <input
+                            type="text"
+                            className="form-input"
+                            value={newGraphName}
+                            onChange={(e) => setNewGraphName(e.target.value)}
+                            placeholder={t("lore.graph.newGraphNamePlaceholder")}
+                            aria-label={t("lore.graph.newGraphNamePlaceholder")}
+                          />
+                          <input
+                            type="text"
+                            className="form-input"
+                            value={newGraphTitle}
+                            onChange={(e) => setNewGraphTitle(e.target.value)}
+                            placeholder={t("lore.graph.newGraphTitlePlaceholder")}
+                            aria-label={t("lore.graph.newGraphTitlePlaceholder")}
+                          />
+                          <div className="lore-graph-create-form__actions">
+                            <Button
+                              type="submit"
+                              variant="primary"
+                              size="sm"
+                              disabled={creatingGraph}
+                            >
+                              {creatingGraph
+                                ? t("lore.graph.creatingGraph")
+                                : t("lore.graph.createGraph")}
+                            </Button>
+                          </div>
+                        </form>
+                      )}
+
+                      <ul className="lore-graph-file-list">
+                        {lore.graphs.map((entry) => {
+                          const isActive = entry.key === activeGraphKey;
+                          return (
+                            <li
+                              key={entry.key}
+                              className={`lore-graph-file-item${isActive ? " is-active" : ""}`}
+                            >
+                              <button
+                                type="button"
+                                className="lore-graph-file-btn"
+                                aria-pressed={isActive}
+                                onClick={() => void handleSelectGraph(entry.key)}
+                              >
+                                <span className="lore-graph-file-btn__name">
+                                  <Icon name="account_tree" size={13} />
+                                  <span>{entry.fileName}</span>
+                                </span>
+                                <span className="lore-graph-file-btn__meta">
+                                  {entry.isDefault
+                                    ? `${t("lore.graph.defaultBadge")} · ${entry.nodeCount}/${entry.connectorCount}`
+                                    : `${entry.title} · ${entry.nodeCount}/${entry.connectorCount}`}
+                                </span>
+                              </button>
+                              {!entry.isDefault && (
+                                <Button
+                                  variant="icon"
+                                  size="sm"
+                                  icon="delete"
+                                  className="lore-graph-file-delete"
+                                  disabled={deletingGraphKey === entry.key || graphBusy}
+                                  aria-label={t("lore.graph.deleteGraphAria", {
+                                    name: entry.fileName,
+                                  })}
+                                  onClick={() => void handleDeleteGraph(entry.key)}
+                                />
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+
+                    <div className="lore-graph-sidebar__section">
+                      <div className="lore-graph-sidebar__head">
+                        <h3 className="lore-graph-sidebar__title">
+                          <Icon name="hub" size={15} />
+                          <span>
+                            {t("lore.graph.nodesIndexHeading", { count: displayedNodes.length })}
+                          </span>
+                        </h3>
+                      </div>
+                      {displayedNodes.length === 0 ? (
+                        <p className="lore-graph-node-item__note">
+                          {t("lore.graph.nodesIndexEmpty")}
+                        </p>
+                      ) : (
+                        <ul className="lore-graph-node-list">
+                          {displayedNodes.map((node) => {
+                            const isSelected = node.id === selectedNodeId;
+                            return (
+                              <li key={node.id}>
+                                <button
+                                  type="button"
+                                  className={`lore-graph-node-item${isSelected ? " is-selected" : ""}`}
+                                  aria-pressed={isSelected}
+                                  onClick={() => {
+                                    setSelectedNodeId(node.id);
+                                    setSelectedConnectorId(null);
+                                  }}
+                                >
+                                  <span className="lore-graph-node-item__top">
+                                    <span className="lore-graph-node-item__label">
+                                      {node.label}
+                                    </span>
+                                    <span className="lore-graph-node-item__type">
+                                      {node.nodeType}
+                                    </span>
+                                  </span>
+                                  {node.notes && (
+                                    <span className="lore-graph-node-item__note">
+                                      {node.notes}
+                                    </span>
+                                  )}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  </aside>
+                )}
+
                 <div className="lore-graph-canvas-pane">
                   <div className="lore-graph-toolbar">
                     <div className="lore-graph-toolbar__meta">
+                      <Button
+                        variant="outlined"
+                        size="sm"
+                        icon="folder_open"
+                        aria-pressed={showGraphsPane}
+                        onClick={() => setShowGraphsPane((v) => !v)}
+                      >
+                        {showGraphsPane
+                          ? t("lore.graph.toggleFilesHide")
+                          : t("lore.graph.toggleFilesShow")}
+                      </Button>
                       <h2 className="lore-col-header__title">
                         {lore.graph.title || t("lore.graph.defaultTitle")}
                       </h2>
@@ -1960,6 +2306,213 @@ export function LoreScreen({
                 )}
               </div>
             )}
+
+            {activeTab === "notes" && (() => {
+              const needle = noteFilter.trim().toLowerCase();
+              const filteredNotes = lore.agenticNotes.filter((note) => {
+                if (!needle) return true;
+                return (
+                  note.path.toLowerCase().includes(needle) ||
+                  note.scope.toLowerCase().includes(needle) ||
+                  (note.agentName ?? "").toLowerCase().includes(needle)
+                );
+              });
+              const activeNote =
+                filteredNotes.find((n) => getNoteKey(n) === selectedNoteKey) ??
+                filteredNotes[0] ??
+                null;
+              const activeNoteKey = activeNote ? getNoteKey(activeNote) : null;
+
+              return (
+                <div
+                  id={`${baseId}-panel-notes`}
+                  role="tabpanel"
+                  aria-labelledby={`${baseId}-tab-notes`}
+                  className="lore-notes-stack"
+                >
+                  {lore.agenticNotes.length === 0 ? (
+                    <EmptyStateCard
+                      icon="description"
+                      title={t("lore.notes.emptyTitle")}
+                      description={t("lore.notes.emptyDesc")}
+                      actionLabel={t("lore.notes.refresh")}
+                      actionIcon="refresh"
+                      onAction={() => void loadLore(activeGraphKey)}
+                    />
+                  ) : (
+                    <div className="lore-notes-layout">
+                      <aside className="lore-notes-sidebar" aria-label={t("lore.tab.notes")}>
+                        <div className="lore-notes-sidebar__head">
+                          <h2 className="lore-col-header__title">
+                            {t("lore.notes.heading", { count: lore.agenticNotes.length })}
+                          </h2>
+                          <Button
+                            variant="icon"
+                            size="sm"
+                            icon="refresh"
+                            aria-label={t("lore.notes.refresh")}
+                            disabled={loading}
+                            onClick={() => void loadLore(activeGraphKey)}
+                          />
+                        </div>
+                        <input
+                          type="search"
+                          className="form-input"
+                          value={noteFilter}
+                          onChange={(e) => setNoteFilter(e.target.value)}
+                          placeholder={t("lore.notes.filterPlaceholder")}
+                          aria-label={t("lore.notes.filterPlaceholder")}
+                        />
+                        {filteredNotes.length === 0 ? (
+                          <p className="lore-graph-node-item__note">{t("lore.notes.noMatches")}</p>
+                        ) : (
+                          <ul className="lore-notes-list">
+                            {filteredNotes.map((note) => {
+                              const key = getNoteKey(note);
+                              const isActive = key === activeNoteKey;
+                              return (
+                                <li key={key}>
+                                  <button
+                                    type="button"
+                                    className={`lore-notes-item${isActive ? " is-active" : ""}`}
+                                    aria-pressed={isActive}
+                                    onClick={() => setSelectedNoteKey(key)}
+                                  >
+                                    <span className="lore-notes-item__path">{note.path}</span>
+                                    <span className="lore-notes-item__meta">
+                                      <span className="status-pill">
+                                        {note.scope === "shared"
+                                          ? t("lore.notes.scopeShared")
+                                          : t("lore.notes.scopeAgent", {
+                                              name: note.agentName || "agent",
+                                            })}
+                                      </span>
+                                      <span>{formatNoteBytes(note.sizeBytes)}</span>
+                                    </span>
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </aside>
+
+                      <article className="lore-notes-reader">
+                        {!activeNote ? (
+                          <p className="lore-graph-node-item__note">{t("lore.notes.selectPrompt")}</p>
+                        ) : (
+                          <>
+                            <div className="lore-notes-reader__head">
+                              <div className="lore-notes-reader__meta">
+                                <span className="lore-notes-reader__path">{activeNote.path}</span>
+                                <span className="status-pill">
+                                  {activeNote.scope === "shared"
+                                    ? t("lore.notes.scopeShared")
+                                    : t("lore.notes.scopeAgent", {
+                                        name: activeNote.agentName || "agent",
+                                      })}
+                                </span>
+                                <span className="tag-chip is-muted">
+                                  {formatNoteBytes(activeNote.sizeBytes)}
+                                </span>
+                              </div>
+                              <div className="lore-notes-reader__actions">
+                                {!activeNote.isBinary && (
+                                  <>
+                                    <Button
+                                      variant={noteViewMode === "rendered" ? "tonal" : "outlined"}
+                                      size="sm"
+                                      aria-pressed={noteViewMode === "rendered"}
+                                      onClick={() => setNoteViewMode("rendered")}
+                                    >
+                                      {t("lore.notes.viewRendered")}
+                                    </Button>
+                                    <Button
+                                      variant={noteViewMode === "raw" ? "tonal" : "outlined"}
+                                      size="sm"
+                                      aria-pressed={noteViewMode === "raw"}
+                                      onClick={() => setNoteViewMode("raw")}
+                                    >
+                                      {t("lore.notes.viewRaw")}
+                                    </Button>
+                                    <Button
+                                      variant="outlined"
+                                      size="sm"
+                                      icon={copiedNoteKey === activeNoteKey ? "check" : "content_copy"}
+                                      onClick={() => void handleCopyNote(activeNote)}
+                                    >
+                                      {copiedNoteKey === activeNoteKey
+                                        ? t("lore.notes.copied")
+                                        : t("lore.notes.copy")}
+                                    </Button>
+                                  </>
+                                )}
+                                <Button
+                                  variant="outlined"
+                                  size="sm"
+                                  icon="delete"
+                                  disabled={deletingNoteKey === activeNoteKey}
+                                  onClick={() => void handleDeleteNote(activeNote)}
+                                >
+                                  {deletingNoteKey === activeNoteKey
+                                    ? t("lore.notes.deleting")
+                                    : t("lore.notes.delete")}
+                                </Button>
+                              </div>
+                            </div>
+
+                            <div className="lore-notes-reader__body">
+                              {activeNote.isBinary ? (
+                                <p className="lore-graph-node-item__note">
+                                  {t("lore.notes.binaryNotice", {
+                                    size: formatNoteBytes(activeNote.sizeBytes),
+                                  })}
+                                </p>
+                              ) : noteViewMode === "rendered" ? (
+                                <AgentMarkdown text={activeNote.content} />
+                              ) : (
+                                <pre className="lore-notes-raw">
+                                  <code>{activeNote.content}</code>
+                                </pre>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </article>
+                    </div>
+                  )}
+
+                  <details className="lore-notes-history">
+                    <summary className="lore-notes-history__summary">
+                      <Icon name="history" size={16} />
+                      <span>
+                        {t("lore.notes.historyHeading", { count: lore.agenticHistory.length })}
+                      </span>
+                      <Icon name="expand_more" size={18} className="lore-notes-history__chev" />
+                    </summary>
+                    {lore.agenticHistory.length === 0 ? (
+                      <div className="lore-notes-history__list">
+                        <p className="lore-graph-node-item__note">{t("lore.notes.historyEmpty")}</p>
+                      </div>
+                    ) : (
+                      <ul className="lore-notes-history__list">
+                        {lore.agenticHistory.map((item) => (
+                          <li key={item.id} className="lore-notes-history__row">
+                            <div className="lore-notes-history__top">
+                              <strong>{item.agentName}</strong>
+                              <code>{item.action}</code>
+                              <span>{item.model}</span>
+                              <span>{new Date(item.timestamp).toLocaleString()}</span>
+                            </div>
+                            <p className="lore-notes-history__msg">{item.summary}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </details>
+                </div>
+              );
+            })()}
           </>
         ) : null}
       </div>

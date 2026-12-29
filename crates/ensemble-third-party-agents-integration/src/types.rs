@@ -90,6 +90,151 @@ pub struct StudioPromptContext {
     pub allow_full_chapter_read: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentActivityStep {
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    pub state: String,
+    #[serde(default)]
+    pub sender_alias: Option<String>,
+}
+
+/// Normalizes a tool/phase lifecycle state into `"running"`, `"completed"`, or `"failed"`.
+pub fn normalize_activity_state(raw: &str) -> &'static str {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.contains("fail") || lower.contains("err") || lower.contains("cancel") {
+        "failed"
+    } else if lower.contains("complet")
+        || lower.contains("done")
+        || lower.contains("finish")
+        || lower.contains("success")
+    {
+        "completed"
+    } else {
+        "running"
+    }
+}
+
+/// Updates an existing running step matching `(kind, label, sender_alias)` or appends a new entry.
+pub fn record_activity_step(
+    steps: &mut Vec<AgentActivityStep>,
+    kind: &str,
+    label: &str,
+    detail: Option<String>,
+    raw_state: &str,
+    sender_alias: Option<&str>,
+) {
+    let state = normalize_activity_state(raw_state);
+    let clean_detail = detail
+        .map(|d| clean_activity_detail(&d))
+        .filter(|d| !d.is_empty());
+
+    if state != "running" {
+        if let Some(existing) = steps.iter_mut().rev().find(|s| {
+            s.state == "running"
+                && s.kind == kind
+                && s.label == label
+                && s.sender_alias.as_deref() == sender_alias
+        }) {
+            existing.state = state.to_string();
+            if clean_detail.is_some() {
+                existing.detail = clean_detail;
+            }
+            return;
+        }
+    }
+
+    if steps.len() >= 200 {
+        return;
+    }
+
+    steps.push(AgentActivityStep {
+        kind: kind.to_string(),
+        label: label.to_string(),
+        detail: clean_detail,
+        state: state.to_string(),
+        sender_alias: sender_alias.map(str::to_string),
+    });
+}
+
+/// Produces a single-line, control-character-free preview capped at 120 characters.
+pub fn clean_activity_detail(raw: &str) -> String {
+    let compact: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = compact.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = trimmed.chars();
+    let taken: String = chars.by_ref().take(120).collect();
+    if chars.next().is_some() {
+        format!("{}...", taken.trim_end())
+    } else {
+        taken
+    }
+}
+
+/// Extracts a compact human-readable detail string from a JSON tool payload or arguments object.
+pub fn summarize_tool_detail(val: &serde_json::Value) -> Option<String> {
+    match val {
+        serde_json::Value::String(s) => {
+            let clean = clean_activity_detail(s);
+            (!clean.is_empty()).then_some(clean)
+        }
+        serde_json::Value::Array(arr) => arr.iter().find_map(summarize_tool_detail),
+        serde_json::Value::Object(map) => {
+            for key in [
+                "summary",
+                "path",
+                "filePath",
+                "file_path",
+                "chapterIndex",
+                "chapter_index",
+                "name",
+                "graphName",
+                "action",
+                "query",
+                "command",
+                "title",
+                "url",
+            ] {
+                if let Some(v) = map.get(key) {
+                    let text = match v {
+                        serde_json::Value::String(s) => s.clone(),
+                        serde_json::Value::Number(n) => n.to_string(),
+                        serde_json::Value::Bool(b) => b.to_string(),
+                        _ => continue,
+                    };
+                    let clean = clean_activity_detail(&text);
+                    if !clean.is_empty() {
+                        return Some(if matches!(key, "chapterIndex" | "chapter_index" | "action") {
+                            format!("{key}: {clean}")
+                        } else {
+                            clean
+                        });
+                    }
+                }
+            }
+            let mut parts = Vec::new();
+            for (k, v) in map.iter().take(3) {
+                let preview = match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    _ => continue,
+                };
+                if !preview.trim().is_empty() {
+                    parts.push(format!("{k}={}", clean_activity_detail(&preview)));
+                }
+            }
+            (!parts.is_empty()).then(|| clean_activity_detail(&parts.join(", ")))
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrchestratorStepOutput {
@@ -100,6 +245,8 @@ pub struct OrchestratorStepOutput {
     pub text: String,
     #[serde(default)]
     pub thinking_text: Option<String>,
+    #[serde(default)]
+    pub activity_steps: Vec<AgentActivityStep>,
     pub duration_seconds: f64,
     pub usage_tokens: TokenUsageCounts,
     #[serde(default)]
@@ -377,6 +524,8 @@ pub enum AgentStreamEvent {
     ThinkingDelta {
         turn_id: String,
         text: String,
+        #[serde(default)]
+        sender_alias: Option<String>,
     },
     TextDelta {
         turn_id: String,
@@ -386,6 +535,10 @@ pub enum AgentStreamEvent {
         turn_id: String,
         tool_name: String,
         state: String,
+        #[serde(default)]
+        detail: Option<String>,
+        #[serde(default)]
+        sender_alias: Option<String>,
     },
     Usage {
         turn_id: String,
@@ -400,6 +553,8 @@ pub enum AgentStreamEvent {
         text: String,
         #[serde(default)]
         thinking_text: Option<String>,
+        #[serde(default)]
+        activity_steps: Vec<AgentActivityStep>,
         review_verdict: Option<ReviewVerdict>,
         duration_seconds: f64,
         usage_tokens: TokenUsageCounts,
@@ -424,6 +579,8 @@ pub struct AgentTurnResult {
     pub conversation_id: String,
     pub response_text: String,
     pub thinking_text: String,
+    #[serde(default)]
+    pub activity_steps: Vec<AgentActivityStep>,
     pub model: String,
     pub provider_id: String,
     pub duration_seconds: f64,

@@ -339,6 +339,7 @@ export const enSettings = {
   "settings.codex.checking": "Checking Codex…",
   "settings.codex.connect": "Register MCP bridge",
   "settings.codex.connected": "Ensemble is registered in Codex.",
+  "settings.agents.forceReinstall": "Force Reinstall",
   "settings.codex.failed": "Could not register Ensemble. Check codex mcp list and retry.",
   "settings.codex.bridge": "Register this app in your Codex profile to use Ensemble tools. Other Codex sessions can also use this bridge while MCP is on. Run codex mcp remove ensemble to unregister it.",
   "settings.codex.model": "Default Codex model",

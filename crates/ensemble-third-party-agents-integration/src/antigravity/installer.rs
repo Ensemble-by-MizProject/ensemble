@@ -6,8 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
 
-const PLUGIN_NAME: &str = "ensemble";
-const SERVER_KEY: &str = "ensemble-ao3-typewriter";
+pub(crate) const PLUGIN_NAME: &str = "ensemble";
+pub(crate) const SERVER_KEY: &str = "ensemble-ao3-typewriter";
 
 const BUNDLED_AGENTS_RULE: &str =
     include_str!("../../../../resources/agent-kit/agy-plugin/rules/AGENTS.md");
@@ -55,6 +55,17 @@ pub async fn install_antigravity_integration(
     executable_path: &str,
     skills_root: &Path,
 ) -> IntegrationInstallReport {
+    install_antigravity_integration_with_options(home, agy_binary, executable_path, skills_root, false)
+        .await
+}
+
+pub async fn install_antigravity_integration_with_options(
+    home: &Path,
+    agy_binary: Option<&Path>,
+    executable_path: &str,
+    skills_root: &Path,
+    force: bool,
+) -> IntegrationInstallReport {
     let mut report = IntegrationInstallReport {
         provider_id: "antigravity".to_string(),
         success: false,
@@ -75,6 +86,32 @@ pub async fn install_antigravity_integration(
     };
 
     let plugin_dir = default_agy_plugin_dir(home);
+    if force {
+        if let Some(agy) = agy_binary {
+            let _ = Command::new(agy)
+                .args(["plugin", "disable", PLUGIN_NAME])
+                .output()
+                .await;
+        }
+        let expected_parent = home.join(".gemini/config/plugins");
+        if plugin_dir.parent() == Some(expected_parent.as_path()) {
+            if let Ok(meta) = fs::symlink_metadata(&plugin_dir) {
+                if meta.file_type().is_symlink() {
+                    report.errors.push(
+                        "Refused to force-reinstall over symlinked Antigravity plugin directory."
+                            .to_string(),
+                    );
+                    return report;
+                }
+                if let Err(e) = fs::remove_dir_all(&plugin_dir) {
+                    report.warnings.push(format!(
+                        "Could not remove previous Antigravity plugin directory: {}",
+                        e
+                    ));
+                }
+            }
+        }
+    }
     let rules_dir = plugin_dir.join("rules");
     let plugin_skills_dir = plugin_dir.join("skills");
 

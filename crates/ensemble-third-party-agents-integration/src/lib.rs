@@ -19,8 +19,9 @@ pub use orchestrator::{parse_review_verdict, run_orchestrated_turn};
 pub use registry::CloudAgentRegistry;
 pub use traits::{BoxFuture, CloudAgentProvider, StreamSink};
 pub use types::{
-    AgentEffortLevel, AgentExecutionMode, AgentModelInfo, AgentProviderStatus, AgentStreamEvent,
-    AgentTurnRequest, AgentTurnResult, AgentUsageReport, ChromiumBrowserStatus,
+    clean_activity_detail, normalize_activity_state, record_activity_step, summarize_tool_detail,
+    AgentActivityStep, AgentEffortLevel, AgentExecutionMode, AgentModelInfo, AgentProviderStatus,
+    AgentStreamEvent, AgentTurnRequest, AgentTurnResult, AgentUsageReport, ChromiumBrowserStatus,
     Haa2aMessageInput, Haa2aPlanExecuteRequest, Haa2aTurnOrder, Haa2aTurnRequest, Haa2aTurnResult,
     IntegrationInstallReport, OrchestratorRequest, OrchestratorStepOutput, PeerQuotaBoard,
     PeerQuotaEntry, QuotaBucket, QuotaGroup, ReviewVerdict, SideQuestionRequest,
