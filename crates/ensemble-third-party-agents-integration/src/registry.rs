@@ -1,9 +1,56 @@
 use crate::antigravity::AntigravityProvider;
 use crate::traits::CloudAgentProvider;
-use crate::types::{AgentProviderStatus, PeerQuotaBoard, PeerQuotaEntry};
+use crate::types::{
+    AgentProviderStatus, AgentUsageReport, PeerQuotaBoard, PeerQuotaEntry,
+};
 use chrono::Utc;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+pub fn peer_quota_entry(
+    provider_id: &str,
+    display_name: &str,
+    status: &AgentProviderStatus,
+    usage: Option<AgentUsageReport>,
+) -> PeerQuotaEntry {
+    let (min_remaining_percent, groups, status_summary) = match usage {
+        Some(u) if u.available => {
+            let summary = u
+                .min_remaining_percent
+                .map(|pct| format!("{}% min remaining", pct))
+                .unwrap_or_else(|| "Available".to_string());
+            (u.min_remaining_percent, u.groups, summary)
+        }
+        Some(u) => (
+            None,
+            u.groups,
+            u.error.unwrap_or_else(|| "Usage unavailable".to_string()),
+        ),
+        None if !status.cli_installed => (None, Vec::new(), "CLI not installed".to_string()),
+        None => (
+            None,
+            Vec::new(),
+            format!("Sign in via '{}'", status.sign_in_command),
+        ),
+    };
+    PeerQuotaEntry {
+        provider_id: provider_id.to_string(),
+        display_name: display_name.to_string(),
+        cli_installed: status.cli_installed,
+        signed_in: status.signed_in,
+        min_remaining_percent,
+        groups,
+        status_summary,
+    }
+}
+
+pub fn peer_quota_board_from_entries(entries: Vec<PeerQuotaEntry>) -> PeerQuotaBoard {
+    PeerQuotaBoard {
+        generated_at: Utc::now().to_rfc3339(),
+        cloud_only_notice: "Multi-agent peer quota and orchestration include cloud agents only. Local llama.cpp stays standalone.".to_string(),
+        entries,
+    }
+}
 
 /// Registry of cloud-only external agent providers.
 /// Local models (llama.cpp) stay outside peer cloud orchestration for now.
@@ -73,33 +120,14 @@ impl CloudAgentRegistry {
             } else {
                 None
             };
-            let (min_remaining_percent, groups, status_summary) = match usage {
-                Some(u) if u.available => {
-                    let summary = u
-                        .min_remaining_percent
-                        .map(|pct| format!("{}% min remaining", pct))
-                        .unwrap_or_else(|| "Available".to_string());
-                    (u.min_remaining_percent, u.groups, summary)
-                }
-                Some(u) => (None, u.groups, u.error.unwrap_or_else(|| "Usage unavailable".to_string())),
-                None if !status.cli_installed => (None, Vec::new(), "CLI not installed".to_string()),
-                None => (None, Vec::new(), format!("Sign in via '{}'", status.sign_in_command)),
-            };
-            entries.push(PeerQuotaEntry {
-                provider_id: p.id().to_string(),
-                display_name: p.display_name().to_string(),
-                cli_installed: status.cli_installed,
-                signed_in: status.signed_in,
-                min_remaining_percent,
-                groups,
-                status_summary,
-            });
+            entries.push(peer_quota_entry(
+                p.id(),
+                p.display_name(),
+                &status,
+                usage,
+            ));
         }
-        PeerQuotaBoard {
-            generated_at: Utc::now().to_rfc3339(),
-            cloud_only_notice: "Multi-agent peer quota and orchestration include cloud agents only. Local llama.cpp stays standalone.".to_string(),
-            entries,
-        }
+        peer_quota_board_from_entries(entries)
     }
 
     pub fn format_peer_quota_summary(board: &PeerQuotaBoard) -> String {

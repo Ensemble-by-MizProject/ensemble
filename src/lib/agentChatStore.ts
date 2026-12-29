@@ -501,6 +501,7 @@ export async function refreshChats(projectKey: string) {
 export async function refreshListsAndModels(
   projectKey: string,
   flags: { antigravityEnabled: boolean; codexEnabled: boolean },
+  force = false,
 ) {
   try {
     const ids = [flags.antigravityEnabled && "antigravity", flags.codexEnabled && "codex"].filter(
@@ -508,10 +509,12 @@ export async function refreshListsAndModels(
     );
     await Promise.all([
       refreshChats(projectKey),
-      Promise.all(ids.map((id) => api.agentsListModels(id).catch(() => []))).then((lists) => {
+      Promise.all(
+        ids.map((id) => api.agentsListModels(id, force).catch(() => [])),
+      ).then((lists) => {
         updateSession(projectKey, (prev) => ({ ...prev, models: lists.flat() }));
       }),
-      api.agentsGetPeerQuotaBoard().then((quotaBoard) => {
+      api.agentsGetPeerQuotaBoard(force).then((quotaBoard) => {
         updateSession(projectKey, (prev) => ({ ...prev, quotaBoard }));
       }),
     ]);

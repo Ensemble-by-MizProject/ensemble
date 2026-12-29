@@ -305,6 +305,27 @@ fn test_server_default_zero_tcp_ports_and_persistent_ipc_lifecycle() {
 }
 
 #[test]
+fn set_project_offloads_inactive_chapters_without_dropping_them() {
+    let _guard = TEST_SERIAL_LOCK.lock();
+    let _env = TestEnv::new();
+    let server = McpServer::new();
+    let handler = McpHandler::new(&server);
+    handler.set_project(Some(make_sample_project_with_two_chapters()));
+
+    let ws = handler.workspace();
+    let guard = ws.lock();
+    let stored = guard.project.as_ref().expect("project");
+    assert!(!stored.chapters[0].unloaded);
+    assert!(stored.chapters[1].unloaded);
+    assert!(stored.chapters[1].html.is_empty());
+    assert_eq!(
+        stored.chapters[1].try_html_for_save().unwrap(),
+        "<p>Original offloaded chapter two prose.</p>"
+    );
+    stored.cleanup_chapter_caches();
+}
+
+#[test]
 fn test_offloaded_inactive_chapter_read_write_save_and_undo() {
     let _guard = TEST_SERIAL_LOCK.lock();
     let env = TestEnv::new();
@@ -317,7 +338,7 @@ fn test_offloaded_inactive_chapter_read_write_save_and_undo() {
     assert!(proj.chapters[1].unloaded);
     assert!(proj.chapters[1].html.is_empty());
 
-    let deleted_events: Arc<Mutex<Vec<(usize, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let deleted_events: Arc<Mutex<Vec<(usize, String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
     let deleted_clone = Arc::clone(&deleted_events);
 
     let server = McpServer::new();
@@ -331,7 +352,9 @@ fn test_offloaded_inactive_chapter_read_write_save_and_undo() {
     );
     handler.set_project(Some(proj));
     handler.on_chapter_deleted(move |idx, ch| {
-        deleted_clone.lock().push((idx, ch.html_for_save()));
+        deleted_clone
+            .lock()
+            .push((idx, ch.html_for_save(), ch.unloaded));
     });
 
     assert!(server.start(0));
@@ -358,6 +381,14 @@ fn test_offloaded_inactive_chapter_read_write_save_and_undo() {
             .and_then(|v| v.as_str())
             .expect("revision")
             .to_string();
+
+        {
+            let ws = handler.workspace();
+            let guard = ws.lock();
+            let stored = guard.project.as_ref().expect("project");
+            assert!(stored.chapters[1].unloaded);
+            assert!(stored.chapters[1].html.is_empty());
+        }
 
         let (upd, is_err) = client
             .call_tool(
@@ -391,6 +422,7 @@ fn test_offloaded_inactive_chapter_read_write_save_and_undo() {
     assert_eq!(recorded.len(), 1);
     assert_eq!(recorded[0].0, 1);
     assert_eq!(recorded[0].1, "<p>Edited offloaded prose via MCP.</p>");
+    assert!(recorded[0].2);
 
     server.stop();
 }

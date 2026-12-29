@@ -278,6 +278,10 @@ impl McpHandler {
     }
 
     pub fn set_project(&self, project: Option<Ao3Project>) {
+        let mut project = project;
+        if let Some(proj) = project.as_mut() {
+            proj.offload_inactive_chapters();
+        }
         {
             let mut ws = self.workspace.lock();
             ws.project = project;

@@ -3468,8 +3468,8 @@ export const api = {
     return structuredClone(browserAccountState.status);
   },
 
-  async agentsGetStatus(providerId?: string): Promise<AgentProviderStatusDto[]> {
-    if (isTauriRuntime()) return invoke("agents_get_status", { providerId });
+  async agentsGetStatus(providerId?: string, force = false): Promise<AgentProviderStatusDto[]> {
+    if (isTauriRuntime()) return invoke("agents_get_status", { providerId, force });
     if (providerId === "codex") return [];
     return [
       {
@@ -3497,8 +3497,8 @@ export const api = {
     ];
   },
 
-  async agentsListModels(providerId?: string): Promise<AgentModelInfoDto[]> {
-    if (isTauriRuntime()) return invoke("agents_list_models", { providerId });
+  async agentsListModels(providerId?: string, force = false): Promise<AgentModelInfoDto[]> {
+    if (isTauriRuntime()) return invoke("agents_list_models", { providerId, force });
     if (providerId === "codex") return [];
     return [
       { id: "gemini-4-neon-xhigh", displayName: "Gemini Neon (XHigh)", providerId: "antigravity", group: "Gemini", isOrchestrator: false },
@@ -3522,8 +3522,8 @@ export const api = {
     ];
   },
 
-  async agentsGetUsage(providerId?: string): Promise<AgentUsageReportDto> {
-    if (isTauriRuntime()) return invoke("agents_get_usage", { providerId });
+  async agentsGetUsage(providerId?: string, force = false): Promise<AgentUsageReportDto> {
+    if (isTauriRuntime()) return invoke("agents_get_usage", { providerId, force });
     return {
       providerId: "antigravity",
       displayName: "Antigravity",
@@ -3546,8 +3546,8 @@ export const api = {
     };
   },
 
-  async agentsGetPeerQuotaBoard(): Promise<PeerQuotaBoardDto> {
-    if (isTauriRuntime()) return invoke("agents_get_peer_quota_board");
+  async agentsGetPeerQuotaBoard(force = false): Promise<PeerQuotaBoardDto> {
+    if (isTauriRuntime()) return invoke("agents_get_peer_quota_board", { force });
     const u = await api.agentsGetUsage("antigravity");
     return {
       generatedAt: new Date().toISOString(),

@@ -13,11 +13,12 @@ use ensemble_core::{
 use ensemble_mcp::{all_tool_definitions, list_available_skills, McpAgentInstaller};
 use ensemble_theme::ThemeManager;
 use ensemble_third_party_agents_integration::{
-    run_haa2a_discussion, run_haa2a_plan_and_execute, run_orchestrated_turn, AgentEffortLevel,
-    AgentExecutionMode, AgentModelInfo, AgentProviderStatus, AgentStreamEvent, AgentTurnRequest,
-    AgentTurnResult, AgentUsageReport, Haa2aMessageInput, Haa2aPlanExecuteRequest, Haa2aTurnOrder,
-    Haa2aTurnRequest, Haa2aTurnResult, IntegrationInstallReport, OrchestratorRequest,
-    PeerQuotaBoard, SideQuestionRequest, StreamSink, StudioPromptContext, TokenUsageCounts,
+    peer_quota_board_from_entries, peer_quota_entry, run_haa2a_discussion,
+    run_haa2a_plan_and_execute, run_orchestrated_turn, AgentEffortLevel, AgentExecutionMode,
+    AgentModelInfo, AgentProviderStatus, AgentStreamEvent, AgentTurnRequest, AgentTurnResult,
+    AgentUsageReport, Haa2aMessageInput, Haa2aPlanExecuteRequest, Haa2aTurnOrder, Haa2aTurnRequest,
+    Haa2aTurnResult, IntegrationInstallReport, OrchestratorRequest, PeerQuotaBoard,
+    SideQuestionRequest, StreamSink, StudioPromptContext, TokenUsageCounts,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -756,6 +757,7 @@ fn format_conv_stats_summary(conv: &AgentConversation) -> String {
 #[tauri::command]
 pub async fn agents_get_status(
     provider_id: Option<String>,
+    force: Option<bool>,
     state: State<'_, AppState>,
 ) -> AppResult<Vec<AgentProviderStatus>> {
     let chromium_override = {
@@ -763,16 +765,35 @@ pub async fn agents_get_status(
         let raw = tm.settings().antigravity_chromium_path.trim().to_string();
         (!raw.is_empty()).then_some(raw)
     };
-    Ok(state
-        .agent_registry
-        .filtered(|id| provider_id.as_deref().is_none_or(|requested| requested == id))
-        .detect_all_statuses(chromium_override.as_deref())
-        .await)
+    let key = provider_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| "*".to_string());
+    let requested = provider_id.clone();
+    state
+        .agent_probe_cache
+        .statuses(&key, force.unwrap_or(false), || async {
+            Ok::<_, AppError>(
+                state
+                    .agent_registry
+                    .filtered(|id| {
+                        requested
+                            .as_deref()
+                            .is_none_or(|wanted| wanted == id)
+                    })
+                    .detect_all_statuses(chromium_override.as_deref())
+                    .await,
+            )
+        })
+        .await
 }
 
 #[tauri::command]
 pub async fn agents_list_models(
     provider_id: Option<String>,
+    force: Option<bool>,
     state: State<'_, AppState>,
 ) -> AppResult<Vec<AgentModelInfo>> {
     let pid = provider_id.unwrap_or_else(|| "antigravity".to_string());
@@ -780,15 +801,22 @@ pub async fn agents_list_models(
         .agent_registry
         .get(&pid)
         .ok_or_else(|| AppError::Validation(format!("Unknown agent provider '{}'.", pid)))?;
-    provider
-        .list_models()
+    let key = pid.to_ascii_lowercase();
+    state
+        .agent_probe_cache
+        .models(&key, force.unwrap_or(false), move || async move {
+            provider
+                .list_models()
+                .await
+                .map_err(|e| AppError::Validation(e.to_string()))
+        })
         .await
-        .map_err(|e| AppError::Validation(e.to_string()))
 }
 
 #[tauri::command]
 pub async fn agents_get_usage(
     provider_id: Option<String>,
+    force: Option<bool>,
     state: State<'_, AppState>,
 ) -> AppResult<AgentUsageReport> {
     let pid = provider_id.unwrap_or_else(|| "antigravity".to_string());
@@ -796,11 +824,18 @@ pub async fn agents_get_usage(
         .agent_registry
         .get(&pid)
         .ok_or_else(|| AppError::Validation(format!("Unknown agent provider '{}'.", pid)))?;
-    Ok(provider.fetch_usage().await)
+    let key = pid.to_ascii_lowercase();
+    state
+        .agent_probe_cache
+        .usage(&key, force.unwrap_or(false), move || async move {
+            Ok::<_, AppError>(provider.fetch_usage().await)
+        })
+        .await
 }
 
 #[tauri::command]
 pub async fn agents_get_peer_quota_board(
+    force: Option<bool>,
     state: State<'_, AppState>,
 ) -> AppResult<PeerQuotaBoard> {
     let chromium_override = {
@@ -808,9 +843,47 @@ pub async fn agents_get_peer_quota_board(
         let raw = tm.settings().antigravity_chromium_path.trim().to_string();
         (!raw.is_empty()).then_some(raw)
     };
-    Ok(enabled_registry(&state)
-        .build_peer_quota_board(chromium_override.as_deref())
-        .await)
+    let force_flag = force.unwrap_or(false);
+    let cache = &state.agent_probe_cache;
+    let providers = enabled_registry(&state).list();
+    cache
+        .quota_board("*", force_flag, move || async move {
+            let mut entries = Vec::new();
+            for provider in providers {
+                let pid = provider.id().to_string();
+                let statuses = cache
+                    .statuses(&pid, force_flag, || async {
+                        Ok::<_, AppError>(vec![
+                            provider
+                                .detect_status(chromium_override.as_deref())
+                                .await,
+                        ])
+                    })
+                    .await?;
+                let Some(status) = statuses.into_iter().next() else {
+                    continue;
+                };
+                let usage = if status.cli_installed && status.signed_in {
+                    Some(
+                        cache
+                            .usage(&pid, force_flag, || async {
+                                Ok::<_, AppError>(provider.fetch_usage().await)
+                            })
+                            .await?,
+                    )
+                } else {
+                    None
+                };
+                entries.push(peer_quota_entry(
+                    provider.id(),
+                    provider.display_name(),
+                    &status,
+                    usage,
+                ));
+            }
+            Ok::<_, AppError>(peer_quota_board_from_entries(entries))
+        })
+        .await
 }
 
 #[tauri::command]
@@ -834,11 +907,13 @@ pub async fn agents_install_integration(
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|_| "ensemble".to_string());
     let skills_root = McpAgentInstaller::local_skills_root();
-    if force.unwrap_or(false) {
-        Ok(provider.reinstall_integration(&exe, &skills_root).await)
+    let report = if force.unwrap_or(false) {
+        provider.reinstall_integration(&exe, &skills_root).await
     } else {
-        Ok(provider.install_integration(&exe, &skills_root).await)
-    }
+        provider.install_integration(&exe, &skills_root).await
+    };
+    state.agent_probe_cache.invalidate_all();
+    Ok(report)
 }
 
 #[tauri::command]
@@ -872,6 +947,7 @@ pub async fn agents_set_antigravity_enabled(
             s.editor_agent_panel_open = false;
         }
     });
+    state.agent_probe_cache.invalidate_all();
     Ok(build_current_theme_state(&tm))
 }
 
@@ -898,6 +974,7 @@ pub async fn agents_set_codex_enabled(
             s.editor_agent_panel_open = false;
         }
     });
+    state.agent_probe_cache.invalidate_all();
     Ok(build_current_theme_state(&tm))
 }
 

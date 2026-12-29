@@ -624,7 +624,8 @@ impl EnsembleMcpService {
             let Some(mut removed) = proj.remove_chapter(args.chapter_index) else {
                 return err_text("Failed to remove chapter.");
             };
-            removed.ensure_loaded();
+            // Keep the undo snapshot on disk instead of retaining chapter HTML in RAM.
+            removed.unload_from_memory();
             proj.mark_dirty_by(&caller.name);
             commit_auto_snapshot(
                 proj,

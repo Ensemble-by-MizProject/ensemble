@@ -1035,6 +1035,7 @@ pub fn update_app_settings(
     };
 
     sync_mcp_runtime_from_settings(&state, &app_handle, &updated_settings);
+    state.agent_probe_cache.invalidate_all();
     crate::commands::browser::emit_theme_to_browser_chromes(&app_handle, &state, &theme_state);
     Ok(theme_state)
 }
@@ -1111,6 +1112,7 @@ pub fn reset_app_settings(
     };
 
     sync_mcp_runtime_from_settings(&state, &app_handle, &updated_settings);
+    state.agent_probe_cache.invalidate_all();
     crate::commands::browser::emit_theme_to_browser_chromes(&app_handle, &state, &theme_state);
     Ok(theme_state)
 }

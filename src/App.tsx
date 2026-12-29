@@ -2017,7 +2017,7 @@ export function App() {
           />
         )}
 
-        {(view === "editor" || view === "snapshots") && workspace.hasProject && (
+        {workspace.hasProject && (
           <div className="workspace-layout" style={{ display: view === "editor" ? "flex" : "none", flex: 1, minHeight: 0, overflow: "hidden" }}>
             <WorkspaceSidebar
               collapsed={sidebarCollapsed}

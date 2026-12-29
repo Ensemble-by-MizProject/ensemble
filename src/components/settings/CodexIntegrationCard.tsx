@@ -19,10 +19,14 @@ export function CodexIntegrationCard({
   const [error, setError] = useState("");
   const [models, setModels] = useState<AgentModelInfoDto[]>([]);
 
-  const refresh = async (action?: "install" | "reinstall" | "toggle") => {
+  const refresh = async (
+    action?: "install" | "reinstall" | "toggle",
+    force = false,
+  ) => {
     if (busy) return;
     setBusy(true);
     setError("");
+    const forceProbe = force || action !== undefined;
     try {
       if (action === "install" || action === "reinstall") {
         const report = await api.agentsInstallIntegration("codex", action === "reinstall");
@@ -34,9 +38,13 @@ export function CodexIntegrationCard({
         onThemeStateChange(next);
         enabled = next.settings.codexEnabled;
       }
-      const [current] = await api.agentsGetStatus("codex");
+      const [current] = await api.agentsGetStatus("codex", forceProbe);
       setStatus(current);
-      setModels(enabled && current?.signedIn ? await api.agentsListModels("codex") : []);
+      setModels(
+        enabled && current?.signedIn
+          ? await api.agentsListModels("codex", forceProbe)
+          : [],
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -70,7 +78,7 @@ export function CodexIntegrationCard({
                 ? ` · ${t("settings.antigravity.authSignedIn")}`
                 : <> · {t("settings.antigravity.signInInstruction")} <code>codex login</code></>)}
             </span>}
-          <Button variant="outlined" size="sm" icon="refresh" disabled={busy} onClick={() => void refresh()}>
+          <Button variant="outlined" size="sm" icon="refresh" disabled={busy} onClick={() => void refresh(undefined, true)}>
             {t("settings.antigravity.refresh")}
           </Button>
         </div>

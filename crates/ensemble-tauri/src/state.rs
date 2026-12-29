@@ -128,6 +128,7 @@ pub struct AppState {
     pub last_ao3_write_at: Arc<Mutex<Option<std::time::Instant>>>,
     pub wrangling_index: Arc<Mutex<ensemble_net::wrangling::LoadedWranglingIndex>>,
     pub agent_registry: Arc<ensemble_third_party_agents_integration::CloudAgentRegistry>,
+    pub agent_probe_cache: crate::agent_probe_cache::AgentProbeCache,
     pub agent_runtime: Arc<crate::agent_runtime::AgentSessionRuntime>,
 }
 
@@ -159,6 +160,7 @@ impl AppState {
             agent_registry: Arc::new(
                 ensemble_third_party_agents_integration::CloudAgentRegistry::with_defaults(),
             ),
+            agent_probe_cache: crate::agent_probe_cache::AgentProbeCache::new(),
             agent_runtime: Arc::new(crate::agent_runtime::AgentSessionRuntime::new()),
         }
     }

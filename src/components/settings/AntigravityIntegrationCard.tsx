@@ -48,18 +48,18 @@ export function AntigravityIntegrationCard({
     setChromiumDraft(s.antigravityChromiumPath ?? "");
   }, [s.antigravityChromiumPath]);
 
-  const refreshAll = useCallback(async () => {
+  const refreshAll = useCallback(async (force = false) => {
     if (!masterEnabled) return;
     setLoading(true);
     setError(null);
     try {
-      const list = await api.agentsGetStatus("antigravity");
+      const list = await api.agentsGetStatus("antigravity", force);
       const agy = list.find((item) => item.providerId === "antigravity") ?? null;
       setStatus(agy);
       if (agy?.cliInstalled) {
         const [mList, uReport] = await Promise.all([
-          api.agentsListModels("antigravity").catch(() => []),
-          api.agentsGetUsage("antigravity").catch(() => null),
+          api.agentsListModels("antigravity", force).catch(() => []),
+          api.agentsGetUsage("antigravity", force).catch(() => null),
         ]);
         setModels(mList);
         setUsage(uReport);
@@ -72,7 +72,7 @@ export function AntigravityIntegrationCard({
   }, [masterEnabled]);
 
   useEffect(() => {
-    void refreshAll();
+    void refreshAll(false);
   }, [refreshAll]);
 
   const handleToggleEnabled = async (nextEnabled: boolean) => {
@@ -95,7 +95,7 @@ export function AntigravityIntegrationCard({
     try {
       const report = await api.agentsInstallIntegration("antigravity", force);
       setInstallReport(report);
-      await refreshAll();
+      await refreshAll(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -106,7 +106,7 @@ export function AntigravityIntegrationCard({
   const handleRefreshUsage = async () => {
     setBusy("usage");
     try {
-      const report = await api.agentsGetUsage("antigravity");
+      const report = await api.agentsGetUsage("antigravity", true);
       setUsage(report);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -184,7 +184,7 @@ export function AntigravityIntegrationCard({
             size="sm"
             icon="refresh"
             disabled={loading || busy !== null}
-            onClick={() => void refreshAll()}
+            onClick={() => void refreshAll(true)}
           >
             {t("settings.antigravity.refresh")}
           </Button>
@@ -469,7 +469,7 @@ export function AntigravityIntegrationCard({
               value={s.antigravityDefaultModel || ""}
               models={models}
               align="left"
-              onRefresh={() => void refreshAll()}
+              onRefresh={() => void refreshAll(true)}
               onViewUsage={() => void handleRefreshUsage()}
               onChange={(val) =>
                 onUpdateSettings({ ...s, antigravityDefaultModel: val })
@@ -498,7 +498,7 @@ export function AntigravityIntegrationCard({
                       ...s,
                       antigravityChromiumPath: chromiumDraft.trim(),
                     });
-                    void refreshAll();
+                    void refreshAll(true);
                   }}
                 >
                   {t("settings.antigravity.saveChromiumPath")}

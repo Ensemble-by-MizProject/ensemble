@@ -183,6 +183,7 @@ pub fn set_mcp_enabled(
     };
 
     sync_mcp_runtime_from_settings(&state, &app_handle, &updated_settings);
+    state.agent_probe_cache.invalidate_all();
     Ok(build_mcp_status(&state))
 }
 
@@ -203,6 +204,7 @@ pub fn acknowledge_mcp_warning(
     };
 
     sync_mcp_runtime_from_settings(&state, &app_handle, &updated_settings);
+    state.agent_probe_cache.invalidate_all();
     Ok(build_mcp_status(&state))
 }
 

@@ -227,9 +227,7 @@ fn build_workspace_state(ws: &mut McpWorkspaceState) -> WorkspaceStateDto {
     };
     proj.active_chapter_index = active_idx;
 
-    if let Some(active_ch) = proj.chapters.get_mut(active_idx) {
-        active_ch.ensure_loaded();
-    }
+    proj.offload_inactive_chapters();
 
     let mut total_words = 0usize;
     let chapters = proj
@@ -285,6 +283,13 @@ fn build_workspace_state(ws: &mut McpWorkspaceState) -> WorkspaceStateDto {
         active_chapter_index: active_idx,
         active_chapter,
         recent_projects,
+    }
+}
+
+fn clear_deleted_chapter_undo(state: &AppState) {
+    let entries = std::mem::take(&mut *state.deleted_chapters_undo.lock());
+    for entry in entries {
+        entry.chapter.remove_cache_files();
     }
 }
 
@@ -356,7 +361,7 @@ pub fn create_new_project(
         }
     }
     state.handler.open_new_project();
-    state.deleted_chapters_undo.lock().clear();
+    clear_deleted_chapter_undo(&state);
 
     let dto = {
         let ws_arc = state.handler.workspace();
@@ -420,7 +425,7 @@ pub async fn open_project_file(
             .approve_project_open(Path::new(&file_path));
     }
     AppState::record_recent_project(&file_path, &title, chapter_count, total_words);
-    state.deleted_chapters_undo.lock().clear();
+    clear_deleted_chapter_undo(&state);
 
     let dto = {
         let ws_arc = state.handler.workspace();
@@ -544,7 +549,7 @@ pub fn close_project_to_welcome(
         }
     }
     state.handler.set_project(None);
-    state.deleted_chapters_undo.lock().clear();
+    clear_deleted_chapter_undo(&state);
 
     let dto = {
         let ws_arc = state.handler.workspace();
@@ -869,7 +874,7 @@ pub fn delete_chapter(
             .get(index)
             .ok_or(AppError::InvalidChapterIndex(index))?
             .clone();
-        chapter_snapshot.ensure_loaded();
+        chapter_snapshot.unload_from_memory();
 
         {
             let mut undo = state.deleted_chapters_undo.lock();
@@ -1107,7 +1112,7 @@ pub async fn restore_snapshot(
     .await
     .map_err(|e| AppError::Project(e.to_string()))??;
 
-    state.deleted_chapters_undo.lock().clear();
+    clear_deleted_chapter_undo(&state);
     state.staged_ao3_upload.lock().take();
     emit_workspace_updated(&app_handle);
     Ok(dto)
@@ -1141,6 +1146,33 @@ mod search_tests {
         assert!(batch.apply(&mut project).is_err());
         assert_eq!(project.chapters[0].html, original);
         assert_eq!(project.history_log, history);
+    }
+
+    #[test]
+    fn workspace_state_offloads_inactive_chapters() {
+        let mut project = Ao3Project::new();
+        project.chapters[0].set_html_modified("<p>one</p>".into());
+        project.add_chapter("Second");
+        project.chapters[1].set_html_modified("<p>two</p>".into());
+        project.chapters[0].ensure_loaded();
+
+        let mut ws = McpWorkspaceState {
+            project: Some(project),
+            activity_events: Vec::new(),
+        };
+        let dto = build_workspace_state(&mut ws);
+        assert_eq!(
+            dto.active_chapter.as_ref().map(|ch| ch.html.as_str()),
+            Some("<p>two</p>")
+        );
+        let stored = ws.project.expect("project");
+        assert!(stored.chapters[0].unloaded);
+        assert!(!stored.chapters[1].unloaded);
+        assert_eq!(
+            stored.chapters[0].try_html_for_save().unwrap(),
+            "<p>one</p>"
+        );
+        stored.cleanup_chapter_caches();
     }
 
     #[test]

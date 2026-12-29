@@ -1,3 +1,4 @@
+pub mod agent_probe_cache;
 pub mod agent_runtime;
 pub mod cli_plugins;
 pub mod commands;

@@ -365,11 +365,15 @@ export function AgentChatDrawer({
     await refreshStoreChats(projectKey);
   }, [projectKey]);
 
-  const refreshListsAndModels = useCallback(async () => {
-    await refreshStoreListsAndModels(projectKey, {
-      antigravityEnabled: s.antigravityEnabled,
-      codexEnabled: s.codexEnabled,
-    });
+  const refreshListsAndModels = useCallback(async (force = false) => {
+    await refreshStoreListsAndModels(
+      projectKey,
+      {
+        antigravityEnabled: s.antigravityEnabled,
+        codexEnabled: s.codexEnabled,
+      },
+      force,
+    );
   }, [projectKey, s.antigravityEnabled, s.codexEnabled]);
 
   const refreshContextDiagnostics = useCallback(
@@ -411,7 +415,7 @@ export function AgentChatDrawer({
 
   useEffect(() => {
     if (!open) return;
-    void refreshListsAndModels();
+    void refreshListsAndModels(false);
     void loadConversation();
   }, [open, projectKey, refreshListsAndModels, loadConversation]);
 
@@ -1917,7 +1921,7 @@ export function AgentChatDrawer({
                   placement="up"
                   compact
                   borderless
-                  onRefresh={() => void refreshListsAndModels()}
+                  onRefresh={() => void refreshListsAndModels(true)}
                   onViewUsage={() => {
                     setView("chat");
                     setActivePopover("quota");
@@ -1968,7 +1972,7 @@ export function AgentChatDrawer({
         error={error}
         onClose={() => setContextPopupOpen(false)}
         onRefresh={() => {
-          void refreshListsAndModels();
+          void refreshListsAndModels(true);
           void refreshContextDiagnostics(activeConv?.chatId);
         }}
         onCompact={(focus) => void handleCompactChat(focus)}

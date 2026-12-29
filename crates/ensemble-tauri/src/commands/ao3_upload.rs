@@ -123,19 +123,18 @@ fn build_local_snapshot(
     target_chapter_index: Option<usize>,
 ) -> AppResult<LocalProjectSnapshot> {
     let ws_arc = state.handler.workspace();
-    let mut ws = ws_arc.lock();
-    let proj = ws.project.as_mut().ok_or(AppError::NoActiveProject)?;
+    let ws = ws_arc.lock();
+    let proj = ws.project.as_ref().ok_or(AppError::NoActiveProject)?;
     let target_idx = target_chapter_index
         .unwrap_or(proj.active_chapter_index)
         .min(proj.chapters.len().saturating_sub(1));
 
     let mut chapters = Vec::with_capacity(proj.chapters.len());
-    for (idx, ch) in proj.chapters.iter_mut().enumerate() {
-        ch.ensure_loaded();
+    for (idx, ch) in proj.chapters.iter().enumerate() {
         chapters.push(LocalChapterSnapshot {
             index: idx,
             title: ch.title.clone(),
-            html: ch.html.clone(),
+            html: ch.try_html_for_save()?,
         });
     }
 
