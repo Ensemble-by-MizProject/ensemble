@@ -276,6 +276,7 @@ export const CodeEditorPane = forwardRef<
   const languageCompartmentRef = useRef(new Compartment());
   const lastDocKeyRef = useRef(documentKey);
   const lastEmittedValueRef = useRef(value);
+  const suppressChangeRef = useRef(false);
   const savedScrollTopRef = useRef(0);
   const onChangeRef = useRef(onChange);
   const onCursorChangeRef = useRef(onCursorChange);
@@ -333,7 +334,10 @@ export const CodeEditorPane = forwardRef<
           if (update.docChanged) {
             const next = update.state.doc.toString();
             lastEmittedValueRef.current = next;
-            onChangeRef.current(next);
+            // Programmatic prop/document-key sync also dispatches changes; only user edits should emit.
+            if (!suppressChangeRef.current) {
+              onChangeRef.current(next);
+            }
           }
           if (update.selectionSet || update.docChanged) {
             const head = update.state.selection.main.head;
@@ -442,10 +446,15 @@ export const CodeEditorPane = forwardRef<
       lastDocKeyRef.current = documentKey;
       lastEmittedValueRef.current = value;
       savedScrollTopRef.current = 0;
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: value },
-        selection: { anchor: 0 },
-      });
+      suppressChangeRef.current = true;
+      try {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: value },
+          selection: { anchor: 0 },
+        });
+      } finally {
+        suppressChangeRef.current = false;
+      }
       view.scrollDOM.scrollTop = 0;
       return;
     }
@@ -454,10 +463,15 @@ export const CodeEditorPane = forwardRef<
     if (value !== lastEmittedValueRef.current && value !== current) {
       lastEmittedValueRef.current = value;
       const head = Math.min(view.state.selection.main.head, value.length);
-      view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
-        selection: { anchor: head },
-      });
+      suppressChangeRef.current = true;
+      try {
+        view.dispatch({
+          changes: { from: 0, to: current.length, insert: value },
+          selection: { anchor: head },
+        });
+      } finally {
+        suppressChangeRef.current = false;
+      }
     }
   }, [documentKey, value]);
 
