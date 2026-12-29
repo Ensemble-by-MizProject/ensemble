@@ -424,19 +424,28 @@ impl Ao3Project {
     /// Switches active chapter while unloading the previous chapter out of RAM
     /// (to autosave if unsaved, or clean unload if saved) and loading the target chapter.
     pub fn switch_chapter_with_offload(&mut self, new_index: usize) {
-        if new_index >= self.chapters.len() {
-            return;
+        if self.try_switch_chapter_with_offload(new_index).is_err() {
+            log::warn!("Could not switch to chapter {new_index}");
         }
+    }
+
+    /// Verify the target before releasing the current chapter so a failed switch can be retried.
+    pub fn try_switch_chapter_with_offload(&mut self, new_index: usize) -> Result<(), String> {
+        if new_index >= self.chapters.len() {
+            return Err(format!(
+                "Invalid chapter index {new_index} for a project with {} chapters.",
+                self.chapters.len()
+            ));
+        }
+        self.chapters[new_index].load_from_project(&self.file_path)?;
         let prev = self.active_chapter_index;
-        if prev < self.chapters.len() && prev != new_index {
+        if prev != new_index {
             if let Some(prev_ch) = self.chapters.get_mut(prev) {
                 prev_ch.unload_from_memory();
             }
         }
         self.active_chapter_index = new_index;
-        if let Some(target_ch) = self.chapters.get_mut(new_index) {
-            target_ch.ensure_loaded();
-        }
+        Ok(())
     }
 
     pub fn mark_all_chapters_saved(&mut self) {
@@ -610,4 +619,84 @@ pub struct ProjectMemoryStats {
     pub work_skin_css_bytes: usize,
     pub metadata_and_snapshots_bytes: usize,
     pub lore_and_agentic_bytes: usize,
+}
+
+#[cfg(test)]
+mod chapter_load_tests {
+    use super::*;
+    use crate::{ProjectSerializer, ZstdArchive};
+
+    #[test]
+    fn archive_distinguishes_an_empty_chapter_from_a_missing_file() -> Result<(), String> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.ao3proj");
+        let mut project = Ao3Project::new();
+        project.chapters[0].set_html_modified(String::new());
+        ProjectSerializer::save(&path, &project)?;
+        let mut loaded = Ao3Project::new();
+        ProjectSerializer::load(&path, &mut loaded)?;
+        assert!(loaded.chapters[0].html.is_empty());
+        let mut entries = ZstdArchive::decompress_archive(&path)?;
+        entries.remove("chapters/chapter_1.html");
+        ZstdArchive::compress_archive(&path, &entries)?;
+        let error = ProjectSerializer::load(&path, &mut loaded).unwrap_err();
+        assert!(error.contains("missing the file for chapter 1"));
+        Ok(())
+    }
+
+    #[test]
+    fn switch_recovers_missing_or_truncated_buffers_by_id_after_reordering() -> Result<(), String> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.ao3proj");
+        let mut project = Ao3Project::new();
+        project.chapters[0].set_html_modified("<p>recover these words</p>".into());
+        project.add_chapter("Second");
+        project.chapters[1].set_html_modified("<p>other chapter</p>".into());
+        project.file_path = path.to_string_lossy().into_owned();
+        ProjectSerializer::save(&path, &project)?;
+        project.mark_all_chapters_saved();
+        project.offload_inactive_chapters();
+        project.move_chapter(0, 1);
+        project.chapters[1].remove_cache_files();
+        project.try_switch_chapter_with_offload(1)?;
+        assert_eq!(project.chapters[1].html, "<p>recover these words</p>");
+        assert!(project.chapters[0].unloaded);
+        assert!(!project.chapters[1].dirty_chapter);
+
+        std::fs::write(project.chapters[0].clean_cache_path(), "<p></p>").unwrap();
+        project.try_switch_chapter_with_offload(0)?;
+        assert_eq!(project.chapters[0].html, "<p>other chapter</p>");
+        assert!(project.chapters[1].unloaded);
+        project.cleanup_chapter_caches();
+        Ok(())
+    }
+
+    #[test]
+    fn failed_switch_keeps_current_chapter_and_does_not_save_an_older_draft() -> Result<(), String> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("draft.ao3proj");
+        let mut project = Ao3Project::new();
+        project.chapters[0].set_html_modified("<p>old words</p>".into());
+        project.file_path = path.to_string_lossy().into_owned();
+        ProjectSerializer::save(&path, &project)?;
+        let before = std::fs::read(&path).unwrap();
+        project.mark_all_chapters_saved();
+        project.chapters[0].set_html_modified("<p>new words</p>".into());
+        project.add_chapter("Second");
+        project.chapters[1].set_html_modified("<p>current text</p>".into());
+        project.offload_inactive_chapters();
+        project.chapters[0].remove_cache_files();
+
+        assert!(project.try_switch_chapter_with_offload(0).is_err());
+        assert_eq!(project.active_chapter_index, 1);
+        assert_eq!(project.chapters[1].html, "<p>current text</p>");
+        assert!(project.chapters[0].unloaded && project.chapters[0].dirty_chapter);
+        assert!(ProjectSerializer::save(&path, &project).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::write(project.chapters[0].autosave_cache_path(), "<p>new words</p>").unwrap();
+        project.try_switch_chapter_with_offload(0)?;
+        assert_eq!(project.chapters[0].html, "<p>new words</p>");
+        project.cleanup_chapter_caches();
+        Ok(())
+    }
 }

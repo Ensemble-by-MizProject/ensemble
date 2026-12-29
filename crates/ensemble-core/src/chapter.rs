@@ -2,7 +2,9 @@ use crate::paths::AppPaths;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::{self, Read};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -22,6 +24,8 @@ pub struct Chapter {
     pub cached_word_count: Option<usize>,
     #[serde(skip)]
     pub cached_byte_len: usize,
+    #[serde(skip)]
+    cache_digest: Option<[u8; 32]>,
 }
 
 impl Default for Chapter {
@@ -43,10 +47,16 @@ impl Chapter {
             dirty_chapter: false,
             cached_word_count: Some(0),
             cached_byte_len: len,
+            cache_digest: None,
         }
     }
 
-    pub fn with_id(id: Uuid, title: impl Into<String>, order: i32, html: impl Into<String>) -> Self {
+    pub fn with_id(
+        id: Uuid,
+        title: impl Into<String>,
+        order: i32,
+        html: impl Into<String>,
+    ) -> Self {
         let html_str = html.into();
         let wc = Self::fast_word_count(&html_str);
         let len = html_str.len();
@@ -59,6 +69,7 @@ impl Chapter {
             dirty_chapter: false,
             cached_word_count: Some(wc),
             cached_byte_len: len,
+            cache_digest: None,
         }
     }
 
@@ -83,6 +94,10 @@ impl Chapter {
     /// Single-pass zero-allocation HTML word counter.
     /// Avoids allocating multiple multi-megabyte intermediate Strings on large chapters.
     pub fn fast_word_count(html: &str) -> usize {
+        Self::count_words_up_to(html, usize::MAX)
+    }
+
+    fn count_words_up_to(html: &str, limit: usize) -> usize {
         let bytes = html.as_bytes();
         let mut in_tag = false;
         let mut in_word = false;
@@ -115,6 +130,9 @@ impl Chapter {
                 } else if !in_word {
                     in_word = true;
                     count += 1;
+                    if count == limit {
+                        break;
+                    }
                 }
             }
             i += 1;
@@ -126,13 +144,9 @@ impl Chapter {
     /// - If `dirty_chapter` is true (unsaved changes), writes to the autosave file on disk.
     /// - If `dirty_chapter` is false (changes were saved), ensures the clean cache exists on disk and unloads.
     pub fn unload_from_memory(&mut self) {
-        if self.unloaded {
+        if self.unloaded || self.missing_content() {
             return;
         }
-        let _ = crate::fs_secure::ensure_private_dir(&AppPaths::autosave_dir());
-        let wc = Self::fast_word_count(&self.html);
-        self.cached_word_count = Some(wc);
-        self.cached_byte_len = self.html.len();
 
         let cache = if self.dirty_chapter {
             self.autosave_cache_path()
@@ -142,6 +156,7 @@ impl Chapter {
         if crate::fs_secure::write_private_file(&cache, self.html.as_bytes()).is_err() {
             return;
         }
+        self.record_cache();
         if !self.dirty_chapter {
             let _ = fs::remove_file(self.autosave_cache_path());
         }
@@ -153,53 +168,132 @@ impl Chapter {
 
     /// Reloads this chapter's HTML back into memory from autosave (if dirty) or clean disk cache.
     pub fn ensure_loaded(&mut self) {
-        if !self.unloaded {
-            return;
+        if let Err(error) = self.try_ensure_loaded() {
+            log::warn!("{error}");
         }
-        if let Ok(content) = self.try_html_for_save() {
+    }
+
+    fn record_cache(&mut self) {
+        self.cached_word_count = Some(Self::fast_word_count(&self.html));
+        self.cached_byte_len = self.html.len();
+        self.cache_digest = Some(Sha256::digest(self.html.as_bytes()).into());
+    }
+
+    fn missing_content(&self) -> bool {
+        (self.cache_digest.is_some() && self.html.len() != self.cached_byte_len)
+            || (self.cached_word_count.unwrap_or(0) > 0
+                && Self::count_words_up_to(&self.html, 1) == 0)
+    }
+
+    // A previous save can have exactly the same length and word count as the current draft.
+    fn matches_cache(&self, html: &str) -> bool {
+        html.len() == self.cached_byte_len
+            && self.cache_digest.is_some_and(|expected| {
+                <[u8; 32]>::from(Sha256::digest(html.as_bytes())) == expected
+            })
+    }
+
+    pub fn try_ensure_loaded(&mut self) -> io::Result<()> {
+        if self.unloaded || self.missing_content() {
+            self.html = self.read_cache()?;
             self.unloaded = false;
-            let wc = Self::fast_word_count(&content);
-            self.cached_byte_len = content.len();
-            self.cached_word_count = Some(wc);
-            self.html = content;
         }
+        Ok(())
+    }
+
+    pub fn load_from_project(&mut self, path: &str) -> Result<(), String> {
+        if self.try_ensure_loaded().is_ok() {
+            return Ok(());
+        }
+        let recovered = if path.is_empty() || self.cache_digest.is_none() {
+            None
+        } else {
+            crate::ProjectSerializer::recover_chapter_html_from_archive(path, self.id)
+        };
+        if let Some(html) = recovered.filter(|html| self.matches_cache(html)) {
+            self.html = html;
+            self.unloaded = false;
+            return Ok(());
+        }
+        Err(format!(
+            "Could not verify the current text of “{}”. Check the project file and select the chapter again.",
+            self.title
+        ))
     }
 
     /// Returns the chapter's HTML for saving to `.ao3proj` without forcing permanent RAM retention.
     pub fn html_for_save(&self) -> String {
-        self.try_html_for_save().unwrap_or_default()
+        match self.try_html_for_save() {
+            Ok(html) => html,
+            Err(error) => {
+                log::warn!("Could not read chapter {}: {error}", self.id);
+                String::new()
+            }
+        }
     }
 
-    pub fn try_html_for_save(&self) -> std::io::Result<String> {
-        if !self.unloaded {
-            return Ok(self.html.clone());
-        }
-        let path = if self.dirty_chapter {
+    fn read_cache_file(&self, autosave: bool) -> io::Result<String> {
+        let path = if autosave {
             self.autosave_cache_path()
         } else {
             self.clean_cache_path()
         };
-        fs::read_to_string(path)
+        let mut content = String::new();
+        fs::File::open(path)?
+            .take(self.cached_byte_len as u64 + 1)
+            .read_to_string(&mut content)?;
+        if !self.matches_cache(&content) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Chapter cache does not match the current draft.",
+            ));
+        }
+        Ok(content)
     }
 
-    /// Marks this chapter as saved, promoting any autosave file to the clean disk cache.
-    pub fn mark_saved(&mut self) {
-        let _ = crate::fs_secure::ensure_private_dir(&AppPaths::autosave_dir());
-        let clean_path = self.clean_cache_path();
-        let autosave_path = self.autosave_cache_path();
+    fn read_cache(&self) -> io::Result<String> {
+        // Renaming an offloaded chapter dirties its title while the body stays in the clean cache.
+        self.read_cache_file(self.dirty_chapter)
+            .or_else(|err| self.read_cache_file(!self.dirty_chapter).map_err(|_| err))
+    }
 
-        if !self.unloaded {
-            let _ = crate::fs_secure::write_private_file(&clean_path, self.html.as_bytes());
-        } else if self.dirty_chapter && autosave_path.exists() {
-            if let Ok(bytes) = fs::read(&autosave_path) {
-                let _ = crate::fs_secure::write_private_file(&clean_path, &bytes);
-            }
+    pub fn try_html_for_save(&self) -> io::Result<String> {
+        if self.unloaded || self.missing_content() {
+            self.read_cache()
+        } else {
+            Ok(self.html.clone())
         }
-        let _ = fs::remove_file(&autosave_path);
+    }
+
+    fn refresh_clean_cache(&mut self) -> io::Result<()> {
+        let clean = self.clean_cache_path();
+        if self.unloaded || self.missing_content() {
+            if self.read_cache_file(false).is_err() {
+                let html = self.read_cache_file(true)?;
+                crate::fs_secure::write_private_file(&clean, html.as_bytes())?;
+            }
+        } else {
+            crate::fs_secure::write_private_file(&clean, self.html.as_bytes())?;
+            self.record_cache();
+        }
+        Ok(())
+    }
+
+    /// Keep the autosave if the clean cache could not be refreshed.
+    pub fn mark_saved(&mut self) {
+        if self.unloaded && !self.dirty_chapter {
+            return;
+        }
+        if let Err(error) = self.refresh_clean_cache() {
+            log::warn!("Could not refresh chapter cache {}: {error}", self.id);
+            return;
+        }
+        let _ = fs::remove_file(self.autosave_cache_path());
         self.dirty_chapter = false;
     }
 
     pub fn set_html_modified(&mut self, new_html: String) {
+        self.cache_digest = None;
         let wc = Self::fast_word_count(&new_html);
         self.cached_byte_len = new_html.len();
         self.cached_word_count = Some(wc);
@@ -238,5 +332,80 @@ impl Chapter {
             }
         }
         Self::fast_word_count(&self.html)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renamed_offloaded_chapter_still_loads_its_content() {
+        let mut chapter = Chapter::new("Original", 0);
+        chapter.set_html_modified("<p>alpha beta gamma</p>".into());
+        chapter.mark_saved();
+        chapter.unload_from_memory();
+        assert!(chapter.unloaded);
+
+        chapter.title = "Renamed".into();
+        chapter.dirty_chapter = true;
+        assert_eq!(
+            chapter.try_html_for_save().unwrap(),
+            "<p>alpha beta gamma</p>"
+        );
+        chapter.mark_saved();
+        assert!(chapter.unloaded && !chapter.dirty_chapter);
+        chapter.try_ensure_loaded().unwrap();
+        assert_eq!(chapter.html, "<p>alpha beta gamma</p>");
+        chapter.remove_cache_files();
+    }
+
+    #[test]
+    fn missing_autosave_rejects_stale_clean_cache_even_with_identical_counts() {
+        let mut chapter = Chapter::new("Fallback", 0);
+        chapter.set_html_modified("<p>one two three</p>".into());
+        chapter.mark_saved();
+        chapter.set_html_modified("<p>two one three</p>".into());
+        chapter.unload_from_memory();
+        fs::remove_file(chapter.autosave_cache_path()).unwrap();
+
+        assert!(chapter.try_ensure_loaded().is_err());
+        assert!(chapter.try_html_for_save().is_err());
+        assert!(chapter.unloaded && chapter.dirty_chapter);
+        chapter.remove_cache_files();
+    }
+
+    #[test]
+    fn empty_cache_does_not_masquerade_as_a_blank_chapter() {
+        let mut chapter = Chapter::new("Expected content", 0);
+        chapter.set_html_modified("<p>words still exist</p>".into());
+        chapter.mark_saved();
+        chapter.unload_from_memory();
+        for bad in ["", "<p></p>", "  ", "<p>words</p>"] {
+            fs::write(chapter.clean_cache_path(), bad).unwrap();
+            let error = chapter.try_ensure_loaded().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(chapter.try_html_for_save().is_err());
+            assert_eq!(chapter.word_count(), 3);
+            assert!(chapter.unloaded);
+        }
+        chapter.remove_cache_files();
+    }
+
+    #[test]
+    fn intentional_deletions_and_media_only_chapters_survive_offload() {
+        let mut chapter = Chapter::new("Draft", 0);
+        for html in ["", "<p></p>", "<p>&nbsp;</p>", "<img src=\"cover.png\">"] {
+            chapter.set_html_modified("<p>old words</p>".into());
+            chapter.mark_saved();
+            chapter.set_html_modified(html.into());
+            chapter.unload_from_memory();
+            assert!(chapter.unloaded);
+            chapter.try_ensure_loaded().unwrap();
+            assert_eq!(chapter.html, html);
+            assert_eq!(chapter.word_count(), 0);
+            assert!(chapter.dirty_chapter);
+        }
+        chapter.remove_cache_files();
     }
 }

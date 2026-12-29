@@ -1,5 +1,6 @@
 use crate::error::{AppError, AppResult};
-use crate::state::{Ao3WebviewState, AppState, RecentProjectEntry};
+use crate::state::{Ao3WebviewState, AppState};
+use super::project::{build_workspace_state, WorkspaceStateDto};
 use ensemble_core::{Ao3Project, Chapter};
 use ensemble_html::HtmlFormatter;
 use ensemble_net::{Ao3Client, Ao3FullWork, Ao3Parser};
@@ -37,61 +38,6 @@ pub struct Ao3WorkSkinDto {
     pub skin_id: i32,
     pub title: String,
     pub css_preview: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChapterSummaryDto {
-    pub id: String,
-    pub title: String,
-    pub order: i32,
-    pub word_count: usize,
-    pub unloaded: bool,
-    pub dirty: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChapterDetailDto {
-    pub id: String,
-    pub index: usize,
-    pub title: String,
-    pub html: String,
-    pub word_count: usize,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectMetadataDto {
-    pub title: String,
-    pub author: String,
-    pub rating: String,
-    pub archive_warnings: Vec<String>,
-    pub categories: Vec<String>,
-    pub fandoms: Vec<String>,
-    pub relationships: Vec<String>,
-    pub characters: Vec<String>,
-    pub tags: Vec<String>,
-    pub created_date: String,
-    pub modified_date: String,
-    pub last_modified_by: String,
-    pub file_path: String,
-    pub dirty: bool,
-    pub is_legacy_format: bool,
-    pub work_skin_css: String,
-    pub total_words: usize,
-    pub ao3_work_url: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceStateDto {
-    pub has_project: bool,
-    pub metadata: Option<ProjectMetadataDto>,
-    pub chapters: Vec<ChapterSummaryDto>,
-    pub active_chapter_index: usize,
-    pub active_chapter: Option<ChapterDetailDto>,
-    pub recent_projects: Vec<RecentProjectEntry>,
 }
 
 fn convert_full_work_to_project(
@@ -531,79 +477,6 @@ struct CapturedSkinPayload {
     error: String,
 }
 
-fn build_workspace_state(state: &AppState) -> WorkspaceStateDto {
-    let ws_arc = state.handler.workspace();
-    let ws = ws_arc.lock();
-    let recent_projects = AppState::load_recent_projects();
-
-    let Some(proj) = ws.project.as_ref() else {
-        return WorkspaceStateDto {
-            has_project: false,
-            metadata: None,
-            chapters: Vec::new(),
-            active_chapter_index: 0,
-            active_chapter: None,
-            recent_projects,
-        };
-    };
-
-    let chapters: Vec<ChapterSummaryDto> = proj
-        .chapters
-        .iter()
-        .map(|ch| ChapterSummaryDto {
-            id: ch.id_string(),
-            title: ch.title.clone(),
-            order: ch.order,
-            word_count: ch.word_count(),
-            unloaded: ch.unloaded,
-            dirty: ch.dirty_chapter,
-        })
-        .collect();
-
-    let total_words = chapters.iter().map(|c| c.word_count).sum();
-    let active_idx = proj
-        .active_chapter_index
-        .min(proj.chapters.len().saturating_sub(1));
-
-    let active_chapter = proj.chapters.get(active_idx).map(|ch| ChapterDetailDto {
-        id: ch.id_string(),
-        index: active_idx,
-        title: ch.title.clone(),
-        html: ch.html_for_save(),
-        word_count: ch.word_count(),
-    });
-
-    let metadata = ProjectMetadataDto {
-        title: proj.title.clone(),
-        author: proj.author.clone(),
-        rating: proj.rating.clone(),
-        archive_warnings: proj.archive_warnings.clone(),
-        categories: proj.categories.clone(),
-        fandoms: proj.fandoms.clone(),
-        relationships: proj.relationships.clone(),
-        characters: proj.characters.clone(),
-        tags: proj.tags.clone(),
-        created_date: proj.created_date.to_rfc3339(),
-        modified_date: proj.modified_date.to_rfc3339(),
-        last_modified_by: proj.last_modified_by.clone(),
-        file_path: proj.file_path.clone(),
-        dirty: proj.dirty,
-        is_legacy_format: proj.is_legacy_format,
-        work_skin_css: proj.work_skin_css.clone(),
-        total_words,
-        ao3_work_url: proj.ao3_work_url.clone(),
-    };
-
-    WorkspaceStateDto {
-        has_project: true,
-        metadata: Some(metadata),
-        chapters,
-        active_chapter_index: active_idx,
-        active_chapter,
-        recent_projects,
-    }
-}
-
 pub fn has_unsaved_project(state: &AppState) -> bool {
     let ws_arc = state.handler.workspace();
     let ws = ws_arc.lock();
@@ -827,7 +700,7 @@ pub async fn ao3_import_work(
     let _ = app.emit("workspace-updated", ());
     let _ = app.emit_to("main", "project-imported", ());
 
-    Ok(build_workspace_state(&state))
+    build_workspace_state(&mut state.handler.workspace().lock())
 }
 
 #[tauri::command]
@@ -860,7 +733,7 @@ pub async fn ao3_import_from_html(
     state.handler.set_project(Some(proj));
     let _ = app.emit("workspace-updated", ());
     let _ = app.emit_to("main", "project-imported", ());
-    Ok(build_workspace_state(&state))
+    build_workspace_state(&mut state.handler.workspace().lock())
 }
 
 #[tauri::command]
@@ -1023,7 +896,7 @@ pub async fn ao3_webview_capture_work(
     state.handler.set_project(Some(proj));
     let _ = app.emit("workspace-updated", ());
     let _ = app.emit_to("main", "project-imported", ());
-    Ok(build_workspace_state(&state))
+    build_workspace_state(&mut state.handler.workspace().lock())
 }
 
 #[tauri::command]
@@ -1102,5 +975,5 @@ pub async fn ao3_webview_import_captured_download(
     state.handler.set_project(Some(proj));
     let _ = app.emit("workspace-updated", ());
     let _ = app.emit_to("main", "project-imported", ());
-    Ok(build_workspace_state(&state))
+    build_workspace_state(&mut state.handler.workspace().lock())
 }

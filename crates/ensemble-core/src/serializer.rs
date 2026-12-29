@@ -629,10 +629,15 @@ impl ProjectSerializer {
                 } else {
                     meta.order
                 };
-                let html = entries
-                    .get(&meta.file_rel_path)
-                    .map(|b| String::from_utf8_lossy(b).to_string())
-                    .unwrap_or_else(|| "<p></p>".to_string());
+                let Some(body) = entries.get(&meta.file_rel_path) else {
+                    report.failed_stage = ValidationStage::StructureCheck;
+                    report.summary_error = format!(
+                        "The archive is missing the file for chapter {}. Open a backup copy.",
+                        fallback_order + 1
+                    );
+                    return report;
+                };
+                let html = String::from_utf8_lossy(body).into_owned();
                 project.chapters.push(Chapter::with_id(id, title, order, html));
             }
 
@@ -822,6 +827,16 @@ impl ProjectSerializer {
         }
     }
 
+    pub(crate) fn recover_chapter_html_from_archive(path: &str, chapter_id: Uuid) -> Option<String> {
+        let mut saved = Ao3Project::new();
+        Self::load(path, &mut saved).ok()?;
+        saved
+            .chapters
+            .into_iter()
+            .find(|chapter| chapter.id == chapter_id)
+            .map(|chapter| chapter.html)
+    }
+
     pub fn save(path: impl AsRef<Path>, project: &Ao3Project) -> Result<(), String> {
         Self::save_with_options(path, project, ProjectSaveOptions::default())
     }
@@ -934,7 +949,13 @@ impl ProjectSerializer {
             let _ = writer.write_event(Event::Text(BytesText::new(&ch.title)));
             let _ = writer.write_event(Event::End(BytesEnd::new("chapter")));
 
-            file_entries.insert(ch_file_name, ch.try_html_for_save().map_err(|_| "Cannot save a missing chapter buffer.")?.into_bytes());
+            let html = ch.try_html_for_save().map_err(|_| {
+                format!(
+                    "Could not verify chapter {}. Select it to retry loading, then save again.",
+                    idx + 1
+                )
+            })?;
+            file_entries.insert(ch_file_name, html.into_bytes());
         }
         let _ = writer.write_event(Event::End(BytesEnd::new("chapters")));
 

@@ -207,17 +207,17 @@ pub struct SnapshotDiffDto {
     pub diff_text: String,
 }
 
-fn build_workspace_state(ws: &mut McpWorkspaceState) -> WorkspaceStateDto {
+pub(super) fn build_workspace_state(ws: &mut McpWorkspaceState) -> AppResult<WorkspaceStateDto> {
     let recent_projects = AppState::load_recent_projects();
     let Some(proj) = ws.project.as_mut() else {
-        return WorkspaceStateDto {
+        return Ok(WorkspaceStateDto {
             has_project: false,
             metadata: None,
             chapters: Vec::new(),
             active_chapter_index: 0,
             active_chapter: None,
             recent_projects,
-        };
+        });
     };
 
     let active_idx = if proj.chapters.is_empty() {
@@ -227,6 +227,11 @@ fn build_workspace_state(ws: &mut McpWorkspaceState) -> WorkspaceStateDto {
     };
     proj.active_chapter_index = active_idx;
 
+    if let Some(chapter) = proj.chapters.get_mut(active_idx) {
+        chapter
+            .load_from_project(&proj.file_path)
+            .map_err(AppError::Project)?;
+    }
     proj.offload_inactive_chapters();
 
     let mut total_words = 0usize;
@@ -276,21 +281,38 @@ fn build_workspace_state(ws: &mut McpWorkspaceState) -> WorkspaceStateDto {
         ao3_work_url: proj.ao3_work_url.clone(),
     };
 
-    WorkspaceStateDto {
+    Ok(WorkspaceStateDto {
         has_project: true,
         metadata: Some(metadata),
         chapters,
         active_chapter_index: active_idx,
         active_chapter,
         recent_projects,
+    })
+}
+
+fn clear_deleted_chapter_undo(undo: &parking_lot::Mutex<Vec<DeletedChapterEntry>>) {
+    for entry in std::mem::take(&mut *undo.lock()) {
+        entry.chapter.remove_cache_files();
     }
 }
 
-fn clear_deleted_chapter_undo(state: &AppState) {
-    let entries = std::mem::take(&mut *state.deleted_chapters_undo.lock());
-    for entry in entries {
-        entry.chapter.remove_cache_files();
+fn install_opened_project(
+    ws: &mut McpWorkspaceState,
+    undo: &parking_lot::Mutex<Vec<DeletedChapterEntry>>,
+    mut project: Ao3Project,
+) -> AppResult<WorkspaceStateDto> {
+    // Reopening a project reuses chapter IDs, including IDs in the undo list.
+    // Remove the old files before writing any replacement buffers.
+    if let Some(prev) = ws.project.as_ref() {
+        prev.cleanup_chapter_caches();
     }
+    clear_deleted_chapter_undo(undo);
+    if let Some(active) = project.active_chapter_mut() {
+        active.mark_saved();
+    }
+    ws.project = Some(project);
+    build_workspace_state(ws)
 }
 
 fn parse_history_log(history_log: &str) -> Vec<SnapshotSummaryDto> {
@@ -342,10 +364,11 @@ fn emit_workspace_updated(app_handle: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn get_workspace_state(state: State<'_, AppState>) -> AppResult<WorkspaceStateDto> {
-    let ws_arc = state.handler.workspace();
-    let mut ws = ws_arc.lock();
-    Ok(build_workspace_state(&mut ws))
+pub async fn get_workspace_state(state: State<'_, AppState>) -> AppResult<WorkspaceStateDto> {
+    let workspace = state.handler.workspace();
+    tokio::task::spawn_blocking(move || build_workspace_state(&mut workspace.lock()))
+        .await
+        .map_err(|e| AppError::Project(e.to_string()))?
 }
 
 #[tauri::command]
@@ -361,12 +384,12 @@ pub fn create_new_project(
         }
     }
     state.handler.open_new_project();
-    clear_deleted_chapter_undo(&state);
+    clear_deleted_chapter_undo(&state.deleted_chapters_undo);
 
     let dto = {
         let ws_arc = state.handler.workspace();
         let mut ws = ws_arc.lock();
-        build_workspace_state(&mut ws)
+        build_workspace_state(&mut ws)?
     };
     emit_workspace_updated(&app_handle);
     Ok(dto)
@@ -406,8 +429,6 @@ pub async fn open_project_file(
         }
         proj.dirty = false;
         proj.active_chapter_index = 0;
-        proj.mark_all_chapters_saved();
-        proj.offload_inactive_chapters();
         Ok(proj)
     })
     .await
@@ -425,17 +446,13 @@ pub async fn open_project_file(
             .approve_project_open(Path::new(&file_path));
     }
     AppState::record_recent_project(&file_path, &title, chapter_count, total_words);
-    clear_deleted_chapter_undo(&state);
-
-    let dto = {
-        let ws_arc = state.handler.workspace();
-        let mut ws = ws_arc.lock();
-        if let Some(prev) = ws.project.as_ref() {
-            prev.cleanup_chapter_caches();
-        }
-        ws.project = Some(loaded_proj);
-        build_workspace_state(&mut ws)
-    };
+    let workspace = state.handler.workspace();
+    let undo = state.deleted_chapters_undo.clone();
+    let dto = tokio::task::spawn_blocking(move || {
+        install_opened_project(&mut workspace.lock(), &undo, loaded_proj)
+    })
+    .await
+    .map_err(|e| AppError::Project(e.to_string()))??;
 
     emit_workspace_updated(&app_handle);
     Ok(dto)
@@ -518,7 +535,7 @@ pub async fn save_project(
         let title = proj.title.clone();
         let chapter_count = proj.chapters.len();
         let total_words: usize = proj.chapters.iter().map(|c| c.word_count()).sum();
-        let dto = build_workspace_state(&mut ws);
+        let dto = build_workspace_state(&mut ws)?;
         (title, chapter_count, total_words, dto)
     };
 
@@ -549,12 +566,12 @@ pub fn close_project_to_welcome(
         }
     }
     state.handler.set_project(None);
-    clear_deleted_chapter_undo(&state);
+    clear_deleted_chapter_undo(&state.deleted_chapters_undo);
 
     let dto = {
         let ws_arc = state.handler.workspace();
         let mut ws = ws_arc.lock();
-        build_workspace_state(&mut ws)
+        build_workspace_state(&mut ws)?
     };
     emit_workspace_updated(&app_handle);
     Ok(dto)
@@ -629,7 +646,7 @@ pub fn update_project_metadata(
         }
 
         proj.mark_dirty_by("user");
-        build_workspace_state(&mut ws)
+        build_workspace_state(&mut ws)?
     };
 
     emit_workspace_updated(&app_handle);
@@ -648,7 +665,7 @@ pub fn update_work_skin_css(
         let proj = ws.project.as_mut().ok_or(AppError::NoActiveProject)?;
         proj.work_skin_css = css;
         proj.mark_dirty_by("user");
-        build_workspace_state(&mut ws)
+        build_workspace_state(&mut ws)?
     };
 
     emit_workspace_updated(&app_handle);
@@ -731,7 +748,7 @@ pub async fn apply_search_edits(
         let batch: SearchBatch = serde_json::from_slice(&payload)?;
         let mut ws = workspace.lock();
         batch.apply(ws.project.as_mut().ok_or(AppError::NoActiveProject)?)?;
-        Ok(build_workspace_state(&mut ws))
+        build_workspace_state(&mut ws)
     })
     .await
     .map_err(|e| AppError::Project(e.to_string()))??;
@@ -767,21 +784,24 @@ pub async fn read_search_chapter(
 }
 
 #[tauri::command]
-pub fn select_chapter(
+pub async fn select_chapter(
     index: usize,
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> AppResult<WorkspaceStateDto> {
-    let dto = {
-        let ws_arc = state.handler.workspace();
-        let mut ws = ws_arc.lock();
+    let workspace = state.handler.workspace();
+    let dto = tokio::task::spawn_blocking(move || {
+        let mut ws = workspace.lock();
         let proj = ws.project.as_mut().ok_or(AppError::NoActiveProject)?;
         if index >= proj.chapters.len() {
             return Err(AppError::InvalidChapterIndex(index));
         }
-        proj.switch_chapter_with_offload(index);
+        proj.try_switch_chapter_with_offload(index)
+            .map_err(AppError::Project)?;
         build_workspace_state(&mut ws)
-    };
+    })
+    .await
+    .map_err(|e| AppError::Project(e.to_string()))??;
 
     emit_workspace_updated(&app_handle);
     Ok(dto)
@@ -800,7 +820,7 @@ pub fn add_chapter(
         proj.add_chapter(title.trim());
         proj.offload_inactive_chapters();
         proj.mark_dirty_by("user");
-        build_workspace_state(&mut ws)
+        build_workspace_state(&mut ws)?
     };
 
     emit_workspace_updated(&app_handle);
@@ -832,7 +852,7 @@ pub fn rename_chapter(
         ch.title = trimmed;
         ch.dirty_chapter = true;
         proj.mark_dirty_by("user");
-        build_workspace_state(&mut ws)
+        build_workspace_state(&mut ws)?
     };
 
     emit_workspace_updated(&app_handle);
@@ -855,7 +875,7 @@ pub fn update_chapter_html(
 
     ch.set_html_modified(html);
     proj.mark_dirty_by("user");
-    Ok(build_workspace_state(&mut ws))
+    build_workspace_state(&mut ws)
 }
 
 #[tauri::command]
@@ -874,6 +894,12 @@ pub fn delete_chapter(
             .get(index)
             .ok_or(AppError::InvalidChapterIndex(index))?
             .clone();
+        if index == proj.active_chapter_index && proj.chapters.len() > 1 {
+            let next = if index + 1 < proj.chapters.len() { index + 1 } else { index - 1 };
+            proj.chapters[next]
+                .load_from_project(&proj.file_path)
+                .map_err(AppError::Project)?;
+        }
         chapter_snapshot.unload_from_memory();
 
         {
@@ -887,7 +913,7 @@ pub fn delete_chapter(
         proj.remove_chapter(index);
         proj.offload_inactive_chapters();
         proj.mark_dirty_by("user");
-        build_workspace_state(&mut ws)
+        build_workspace_state(&mut ws)?
     };
 
     emit_workspace_updated(&app_handle);
@@ -904,15 +930,16 @@ pub fn restore_deleted_chapter(
         let mut ws = ws_arc.lock();
         let proj = ws.project.as_mut().ok_or(AppError::NoActiveProject)?;
 
-        let entry = state
-            .deleted_chapters_undo
-            .lock()
-            .pop()
-            .ok_or(AppError::NothingToUndo)?;
+        let mut undo = state.deleted_chapters_undo.lock();
+        undo.last_mut()
+            .ok_or(AppError::NothingToUndo)?
+            .chapter
+            .load_from_project(&proj.file_path)
+            .map_err(AppError::Project)?;
+        let entry = undo.pop().ok_or(AppError::NothingToUndo)?;
 
         let insert_at = entry.index.min(proj.chapters.len());
         let mut restored_chapter = entry.chapter;
-        restored_chapter.ensure_loaded();
         restored_chapter.dirty_chapter = true;
         let title = restored_chapter.title.clone();
 
@@ -927,7 +954,7 @@ pub fn restore_deleted_chapter(
         DeletedChapterRestoreDto {
             restored_index: insert_at,
             title,
-            workspace: build_workspace_state(&mut ws),
+            workspace: build_workspace_state(&mut ws)?,
         }
     };
 
@@ -950,7 +977,9 @@ pub fn duplicate_chapter(
             .get(index)
             .ok_or(AppError::InvalidChapterIndex(index))?;
         let dup_title = format!("{} (Copy)", src.title);
-        let dup_html = src.html_for_save();
+        let dup_html = src
+            .try_html_for_save()
+            .map_err(|error| AppError::Project(format!("Could not duplicate chapter: {error}")))?;
         let insert_at = index + 1;
 
         let mut new_ch = Chapter::with_id(Uuid::new_v4(), dup_title, insert_at as i32, dup_html);
@@ -959,9 +988,10 @@ pub fn duplicate_chapter(
         for (i, ch) in proj.chapters.iter_mut().enumerate() {
             ch.order = i as i32;
         }
-        proj.switch_chapter_with_offload(insert_at);
+        proj.try_switch_chapter_with_offload(insert_at)
+            .map_err(AppError::Project)?;
         proj.mark_dirty_by("user");
-        build_workspace_state(&mut ws)
+        build_workspace_state(&mut ws)?
     };
 
     emit_workspace_updated(&app_handle);
@@ -988,7 +1018,7 @@ pub fn reorder_chapter(
         }
         proj.move_chapter(from_index, to_index);
         proj.mark_dirty_by("user");
-        build_workspace_state(&mut ws)
+        build_workspace_state(&mut ws)?
     };
 
     emit_workspace_updated(&app_handle);
@@ -1103,16 +1133,17 @@ pub async fn restore_snapshot(
     app_handle: AppHandle,
 ) -> AppResult<WorkspaceStateDto> {
     let workspace = state.handler.workspace();
+    let undo = state.deleted_chapters_undo.clone();
     let dto = tokio::task::spawn_blocking(move || -> AppResult<WorkspaceStateDto> {
         let mut ws = workspace.lock();
         let project = ws.project.as_mut().ok_or(AppError::NoActiveProject)?;
         project.restore_snapshot(&hash, &revision).map_err(AppError::Project)?;
-        Ok(build_workspace_state(&mut ws))
+        clear_deleted_chapter_undo(&undo);
+        build_workspace_state(&mut ws)
     })
     .await
     .map_err(|e| AppError::Project(e.to_string()))??;
 
-    clear_deleted_chapter_undo(&state);
     state.staged_ao3_upload.lock().take();
     emit_workspace_updated(&app_handle);
     Ok(dto)
@@ -1160,7 +1191,7 @@ mod search_tests {
             project: Some(project),
             activity_events: Vec::new(),
         };
-        let dto = build_workspace_state(&mut ws);
+        let dto = build_workspace_state(&mut ws).unwrap();
         assert_eq!(
             dto.active_chapter.as_ref().map(|ch| ch.html.as_str()),
             Some("<p>two</p>")
@@ -1173,6 +1204,55 @@ mod search_tests {
             "<p>one</p>"
         );
         stored.cleanup_chapter_caches();
+    }
+
+    #[test]
+    fn workspace_repairs_blank_memory_without_marking_the_chapter_dirty() {
+        let mut project = Ao3Project::new();
+        project.chapters[0].set_html_modified("<p>cached words remain</p>".into());
+        project.mark_all_chapters_saved();
+        project.chapters[0].html.clear();
+        let mut ws = McpWorkspaceState {
+            project: Some(project),
+            activity_events: Vec::new(),
+        };
+        let dto = build_workspace_state(&mut ws).unwrap();
+        assert_eq!(dto.active_chapter.unwrap().html, "<p>cached words remain</p>");
+        assert!(!dto.chapters[0].dirty);
+        assert!(!dto.metadata.unwrap().dirty);
+
+        let chapter = &mut ws.project.as_mut().unwrap().chapters[0];
+        chapter.remove_cache_files();
+        chapter.html.clear();
+        assert!(build_workspace_state(&mut ws).is_err());
+    }
+
+    #[test]
+    fn reopening_replaces_old_workspace_and_undo_caches_before_offloading() {
+        let mut previous = Ao3Project::new();
+        previous.add_chapter("Second");
+        previous.chapters[1].set_html_modified("<p>discard this version</p>".into());
+        previous.add_chapter("Third");
+        let mut replacement = previous.clone();
+        replacement.active_chapter_index = 0;
+        replacement.chapters[1] = Chapter::with_id(previous.chapters[1].id, "Second", 1, "saved text");
+        replacement.chapters[2] = Chapter::with_id(previous.chapters[2].id, "Third", 2, "restored text");
+        let mut deleted = previous.remove_chapter(2).unwrap();
+        deleted.unload_from_memory();
+        let undo = parking_lot::Mutex::new(vec![DeletedChapterEntry { index: 2, chapter: deleted }]);
+        previous.active_chapter_index = 0;
+        previous.offload_inactive_chapters();
+        let mut ws = McpWorkspaceState {
+            project: Some(previous),
+            activity_events: Vec::new(),
+        };
+        let dto = install_opened_project(&mut ws, &undo, replacement).unwrap();
+        assert!(undo.lock().is_empty());
+        assert!(dto.chapters[1].unloaded && dto.chapters[2].unloaded);
+        let project = ws.project.unwrap();
+        assert_eq!(project.chapters[1].try_html_for_save().unwrap(), "saved text");
+        assert_eq!(project.chapters[2].try_html_for_save().unwrap(), "restored text");
+        project.cleanup_chapter_caches();
     }
 
     #[test]
