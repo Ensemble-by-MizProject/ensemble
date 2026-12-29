@@ -5,6 +5,127 @@ export interface AgentMarkdownProps {
   className?: string;
 }
 
+type TableAlignment = "left" | "center" | "right" | undefined;
+
+function hasUnescapedPipe(line: string): boolean {
+  let inCode = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === "\\" && line[i + 1] !== undefined) {
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      inCode = !inCode;
+      continue;
+    }
+    if (ch === "|" && !inCode) return true;
+  }
+  return false;
+}
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim();
+  const cells: string[] = [];
+  const pipePositions: number[] = [];
+  let current = "";
+  let inCode = false;
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === "\\" && trimmed[i + 1] !== undefined) {
+      const next = trimmed[i + 1];
+      if (next === "|") {
+        current += "|";
+        i += 1;
+        continue;
+      }
+      if (next === "\\") {
+        current += "\\\\";
+        i += 1;
+        continue;
+      }
+      current += ch;
+      continue;
+    }
+    if (ch === "`") {
+      inCode = !inCode;
+      current += ch;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      pipePositions.push(i);
+      cells.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current);
+
+  if (pipePositions[0] === 0) cells.shift();
+  if (pipePositions[pipePositions.length - 1] === trimmed.length - 1) cells.pop();
+  return cells.map((cell) => cell.trim());
+}
+
+function parseTableDelimiter(line: string): TableAlignment[] | null {
+  if (!hasUnescapedPipe(line)) return null;
+  const cells = splitTableRow(line);
+  if (cells.length === 0) return null;
+  const alignments: TableAlignment[] = [];
+  for (const cell of cells) {
+    if (!/^:?-{3,}:?$/.test(cell)) return null;
+    const left = cell.startsWith(":");
+    const right = cell.endsWith(":");
+    alignments.push(left && right ? "center" : right ? "right" : left ? "left" : undefined);
+  }
+  return alignments;
+}
+
+interface ParsedTable {
+  header: string[];
+  alignments: TableAlignment[];
+  rows: string[][];
+  nextIndex: number;
+}
+
+function parseTable(lines: string[], startIndex: number): ParsedTable | null {
+  const headerLine = lines[startIndex];
+  const delimiterLine = lines[startIndex + 1];
+  if (!headerLine || !delimiterLine) return null;
+  if (!hasUnescapedPipe(headerLine)) return null;
+  const alignments = parseTableDelimiter(delimiterLine);
+  if (!alignments) return null;
+  const header = splitTableRow(headerLine);
+  if (header.length !== alignments.length) return null;
+
+  const rows: string[][] = [];
+  let index = startIndex + 2;
+  while (index < lines.length) {
+    const rowLine = lines[index].trim();
+    if (!rowLine || !hasUnescapedPipe(rowLine)) break;
+    const cells = splitTableRow(rowLine);
+    rows.push(header.map((_, columnIndex) => cells[columnIndex] ?? ""));
+    index += 1;
+  }
+
+  return { header, alignments, rows, nextIndex: index };
+}
+
+function isTableStart(lines: string[], index: number): boolean {
+  const headerLine = lines[index];
+  const delimiterLine = lines[index + 1];
+  if (!headerLine || !delimiterLine) return false;
+  if (!hasUnescapedPipe(headerLine)) return false;
+  const alignments = parseTableDelimiter(delimiterLine);
+  if (!alignments) return false;
+  return splitTableRow(headerLine).length === alignments.length;
+}
+
+function alignmentClass(alignment: TableAlignment): string | undefined {
+  return alignment ? `is-${alignment}` : undefined;
+}
+
 function isSafeWebUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw.trim());
@@ -119,6 +240,47 @@ export function AgentMarkdown({ text, className }: AgentMarkdownProps) {
       continue;
     }
 
+    // GFM pipe table
+    const table = parseTable(lines, i);
+    if (table) {
+      blocks.push(
+        <div key={`table-${i}`} className="agent-md__table-wrap">
+          <table className="agent-md__table">
+            <thead>
+              <tr>
+                {table.header.map((cell, columnIndex) => (
+                  <th
+                    key={columnIndex}
+                    className={alignmentClass(table.alignments[columnIndex])}
+                  >
+                    {renderInline(cell, `th-${i}-${columnIndex}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            {table.rows.length > 0 && (
+              <tbody>
+                {table.rows.map((row, rowIndex) => (
+                  <tr key={rowIndex}>
+                    {row.map((cell, columnIndex) => (
+                      <td
+                        key={columnIndex}
+                        className={alignmentClass(table.alignments[columnIndex])}
+                      >
+                        {renderInline(cell, `td-${i}-${rowIndex}-${columnIndex}`)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            )}
+          </table>
+        </div>,
+      );
+      i = table.nextIndex;
+      continue;
+    }
+
     // Horizontal rule
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       blocks.push(<hr key={`hr-${i}`} className="agent-md__hr" />);
@@ -201,7 +363,8 @@ export function AgentMarkdown({ text, className }: AgentMarkdownProps) {
         /^#{1,4}\s+/.test(t) ||
         /^[-*]\s+/.test(t) ||
         /^\d+\.\s+/.test(t) ||
-        /^(-{3,}|\*{3,}|_{3,})$/.test(t)
+        /^(-{3,}|\*{3,}|_{3,})$/.test(t) ||
+        isTableStart(lines, i)
       ) {
         break;
       }

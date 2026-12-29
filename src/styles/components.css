@@ -3027,6 +3027,54 @@
   gap: 3px;
 }
 
+.agent-md__table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-container);
+}
+
+.agent-md__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.agent-md__table th,
+.agent-md__table td {
+  padding: 5px 8px;
+  border-right: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.agent-md__table th:last-child,
+.agent-md__table td:last-child {
+  border-right: none;
+}
+
+.agent-md__table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.agent-md__table thead th {
+  background: var(--color-surface-container-high);
+  color: var(--color-text-primary);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.agent-md__table .is-center {
+  text-align: center;
+}
+
+.agent-md__table .is-right {
+  text-align: right;
+}
+
 .agent-md__code,
 .agent-md__file-ref {
   padding: 1px 4px;
