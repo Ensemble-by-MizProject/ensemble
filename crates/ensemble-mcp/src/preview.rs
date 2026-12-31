@@ -6,6 +6,28 @@ use tokio::{process::Command, sync::Mutex};
 
 const BASE_CSS: &str = include_str!("../../../src/styles/ao3-preview.css");
 
+struct PreviewProcess(tokio::process::Child);
+
+impl PreviewProcess {
+    fn spawn(cmd: &mut Command) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        cmd.process_group(0);
+        cmd.kill_on_drop(true).spawn().map(Self)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for PreviewProcess {
+    fn drop(&mut self) {
+        use rustix::process::{kill_process_group, Pid, Signal};
+        // A shell wrapper may leave Chromium running after a timeout or cancellation.
+        // Tokio clears the child ID once wait() has reaped the process.
+        if let Some(pid) = self.0.id().and_then(|id| Pid::from_raw(id as i32)) {
+            let _ = kill_process_group(pid, Signal::KILL);
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewCapture {
@@ -50,7 +72,7 @@ impl PreviewRenderer {
             .browser
             .get()
             .and_then(|resolve| resolve())
-            .ok_or("Set a Chromium browser path in Ensemble Settings to capture previews.")?;
+            .ok_or("No preview browser found. Install Chrome Headless Shell on PATH or set a Chromium executable in Settings > AI & MCP Server > Antigravity.")?;
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
         {
@@ -81,8 +103,7 @@ impl PreviewRenderer {
             .await
             .map_err(|_| "Cannot prepare preview.")?;
         let mut cmd = Command::new(browser);
-        cmd.kill_on_drop(true)
-            .stdin(Stdio::null())
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .args([
@@ -104,10 +125,12 @@ impl PreviewRenderer {
             .arg(format!("--window-size={},{}", shot.width, shot.height))
             .arg(format!("--screenshot={}", png.display()))
             .arg(url.as_str());
-        let status = tokio::time::timeout(Duration::from_secs(20), cmd.status())
-            .await
-            .map_err(|_| "Preview timed out. Try a smaller viewport.")?
+        let mut browser = PreviewProcess::spawn(&mut cmd)
             .map_err(|_| "Could not launch Chromium. Check the browser path in Settings.")?;
+        let status = tokio::time::timeout(Duration::from_secs(20), browser.0.wait())
+            .await
+            .map_err(|_| "The browser failed to capture a preview within 20 seconds. Install Chrome Headless Shell on PATH or select a browser that supports headless screenshots. Do not retry until the browser is configured.")?
+            .map_err(|_| "Could not wait for the preview browser.")?;
         if !status.success() {
             return Err("Headless browser failed to render the chapter.".into());
         }
@@ -122,5 +145,24 @@ impl PreviewRenderer {
             return Err("Invalid or oversized screenshot. Try a smaller viewport.".into());
         }
         Ok(STANDARD.encode(bytes))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    #[tokio::test]
+    async fn cancelling_capture_closes_the_wrapper_and_its_child() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 30 & echo ready; wait"])
+            .stdout(Stdio::piped());
+        let mut process = PreviewProcess::spawn(&mut cmd).unwrap();
+        let mut lines = BufReader::new(process.0.stdout.take().unwrap()).lines();
+        assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("ready"));
+        drop(process);
+        let eof = tokio::time::timeout(Duration::from_secs(3), lines.next_line()).await;
+        assert!(matches!(eof, Ok(Ok(None))));
     }
 }

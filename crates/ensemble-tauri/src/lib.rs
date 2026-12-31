@@ -224,10 +224,9 @@ pub fn run() {
             handler.preview.configure(
                 || {
                     let settings = ensemble_theme::ThemeManager::instance();
-                    ensemble_third_party_agents_integration::detect_chromium_browser(
+                    ensemble_third_party_agents_integration::browser_check::detect_preview_browser(
                         Some(&settings.settings().antigravity_chromium_path),
-                        None,
-                    ).detected_binary
+                    )
                 },
                 move |shot| {
                     preview_handle.emit_to("main", "preview-captured", shot)

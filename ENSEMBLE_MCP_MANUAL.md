@@ -81,7 +81,17 @@ All MCP traffic respects the security controls configured in **Settings > AI Age
 
 ## 3. Preview screenshots and project tools
 
-`get_preview_screenshot` renders the chapter and work skin in a private headless Chromium session. Set the Chromium executable in Ensemble Settings if automatic detection fails. Remote media is blocked. The same chapter read allowance applies as for `get_chapter`.
+`get_preview_screenshot` renders the chapter and work skin in a private headless Chromium session. The Linux AppImage, Linux tarball, Windows ZIP and Windows installer include Chrome Headless Shell. Keep the `preview-runtime` folder beside the Ensemble executable when moving a portable installation. The renderer works offline, blocks remote media, and uses the same chapter read allowance as `get_chapter`.
+
+The raw executable and slim builds rely on local browser detection. If the bundled renderer is absent, Ensemble checks `PATH` for `chrome-headless-shell` or `chromium-headless-shell`, then the Chromium path in Settings > AI & MCP Server > Antigravity and automatic browser detection. If an interactive browser times out, install Chrome Headless Shell on `PATH`.
+
+### Packaging the renderer
+
+`build.py` downloads a pinned archive from Chrome for Testing during packaging and checks its SHA-256 digest before extraction. The cache is `tools/preview/<version>/`. To build offline, set `ENSEMBLE_PREVIEW_ARCHIVE` to a matching local ZIP. Pass `--no-preview-browser` to produce a slim package. Direct Cargo and Tauri CLI builds skip this packaging step.
+
+Update `VERSION` and both platform digests in `scripts/preview_runtime.py` together when upgrading the renderer. The packaged `preview-runtime` directory includes the upstream notices, version and support files. Update Ensemble to update its bundled browser.
+
+### Example capture
 
 ```json
 {"chapterIndex":0,"width":390,"height":844,"theme":"default"}

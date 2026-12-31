@@ -11,22 +11,39 @@ const CHROMIUM_CANDIDATES: &[&str] = &[
     "brave-browser",
     "microsoft-edge",
     "vivaldi",
-    "chrome-headless-shell",
-    "chromium-headless-shell",
 ];
 
+const HEADLESS_SHELLS: &[&str] = &["chrome-headless-shell", "chromium-headless-shell"];
+
 const GUIDANCE_MISSING: &str = "Full Power browser access needs a Chromium-based browser configured. Install Chromium or Chrome, or enter its executable path in Ensemble Settings > AI & MCP Server (or configure browser settings with 'agy /config' / chrome-devtools MCP).";
-const GUIDANCE_READY: &str = "A Chromium-based browser is available for Full Power mode web research.";
+const GUIDANCE_READY: &str =
+    "A Chromium-based browser is available for Full Power mode web research.";
 
 fn is_valid_binary(path: &Path) -> bool {
     path.is_file()
 }
 
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
+        if !dir.is_absolute() {
+            continue;
+        }
         let candidate = dir.join(name);
-        if is_valid_binary(&candidate) {
+        if is_executable(&candidate) {
             return Some(candidate);
         }
         #[cfg(target_os = "windows")]
@@ -38,6 +55,25 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn bundled_preview_browser(exe: &Path) -> Option<PathBuf> {
+    let directory = exe.parent()?.join("preview-runtime");
+    let shell = directory.join(format!(
+        "chrome-headless-shell{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    is_executable(&shell).then_some(shell)
+}
+
+// In an AppImage current_exe points inside the mounted package. Never search the project directory.
+pub fn detect_preview_browser(browser_override: Option<&str>) -> Option<String> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| bundled_preview_browser(&exe))
+        .or_else(|| HEADLESS_SHELLS.iter().find_map(|name| find_in_path(name)))
+        .map(|path| path.to_string_lossy().into_owned())
+        .or_else(|| detect_chromium_browser(browser_override, None).detected_binary)
 }
 
 fn find_standard_install_paths() -> Option<PathBuf> {
@@ -79,7 +115,12 @@ fn check_agy_browser_config(home: &Path) -> Option<String> {
     let settings_path = home.join(".gemini/antigravity-cli/settings.json");
     if let Ok(raw) = fs::read_to_string(&settings_path) {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-            for key in ["browserPath", "chromePath", "chromiumPath", "browserSubagentPolicy"] {
+            for key in [
+                "browserPath",
+                "chromePath",
+                "chromiumPath",
+                "browserSubagentPolicy",
+            ] {
                 if val.get(key).is_some() {
                     return Some(format!("agy settings ({})", key));
                 }
@@ -138,7 +179,7 @@ pub fn detect_chromium_browser(
         }
     }
 
-    for bin in CHROMIUM_CANDIDATES {
+    for bin in CHROMIUM_CANDIDATES.iter().chain(HEADLESS_SHELLS) {
         if let Some(found) = find_in_path(bin) {
             return ChromiumBrowserStatus {
                 configured: true,
@@ -163,5 +204,31 @@ pub fn detect_chromium_browser(
         detected_binary: None,
         configured_source: None,
         setup_guidance: GUIDANCE_MISSING.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_shell_is_private_to_the_installation() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("ensemble");
+        assert!(bundled_preview_browser(&app).is_none());
+        let dir = root.path().join("preview-runtime");
+        fs::create_dir(&dir).unwrap();
+        let shell = dir.join(format!(
+            "chrome-headless-shell{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+        fs::write(&shell, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(bundled_preview_browser(&app).is_none());
+            fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(bundled_preview_browser(&app), Some(shell));
     }
 }

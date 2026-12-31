@@ -19,6 +19,9 @@ from pathlib import Path
 from typing import Callable, List, Optional
 import re
 import urllib.request
+import zipfile
+
+from scripts import preview_runtime
 
 REPO_ROOT = Path(__file__).resolve().parent
 
@@ -197,6 +200,7 @@ class BuildConfig:
     jobs: int = os.cpu_count() or 4
     appimagetool_path: str = ""
     download_tools: bool = False
+    bundle_preview: bool = True
     installer: bool = False           # build an Inno Setup installer (windows target)
     iscc_path: str = ""               # custom path to ISCC.exe (Inno Setup compiler)
     verbose: bool = False
@@ -242,6 +246,8 @@ class BuildConfig:
             args.append("--test")
         if self.package:
             args.append("--package")
+        if not self.bundle_preview:
+            args.append("--no-preview-browser")
         if self.installer:
             args.append("--installer")
         if self.iscc_path.strip():
@@ -482,6 +488,19 @@ class EnsembleBuilder:
 
         return None
 
+    def _stage_preview(self, bin_dir: Path) -> bool:
+        if not self.config.bundle_preview:
+            self.log("[PREVIEW] Slim package: screenshots require an installed Chromium browser.")
+            return True
+        target = "win64" if self.config.target == "windows" else "linux64"
+        self.log(f"[PREVIEW] Staging Chrome Headless Shell {preview_runtime.VERSION} ({target})...")
+        try:
+            preview_runtime.stage_runtime(target, bin_dir, REPO_ROOT / "tools" / "preview")
+        except (OSError, ValueError, zipfile.BadZipFile) as err:
+            self.log(f"[ERROR] Could not package the preview browser: {err}")
+            return False
+        return True
+
     def package_appimage(self) -> int:
         bdir = self.config.resolved_build_dir()
         out_dir = self.config.resolved_output_dir()
@@ -506,6 +525,8 @@ class EnsembleBuilder:
             return 1
 
         shutil.copy2(exe_src, appdir / "usr" / "bin" / "ensemble")
+        if not self._stage_preview(appdir / "usr" / "bin"):
+            return 1
 
         desktop_src = REPO_ROOT / "resources" / "ensemble.desktop"
         icon_src = self._resolve_icon_png()
@@ -583,6 +604,8 @@ class EnsembleBuilder:
             return 1
 
         shutil.copy2(exe_src, dist_dir / "ensemble")
+        if not self._stage_preview(dist_dir):
+            return 1
         desktop_src = REPO_ROOT / "resources" / "ensemble.desktop"
         icon_src = self._resolve_icon_png()
         if desktop_src.exists():
@@ -621,6 +644,8 @@ class EnsembleBuilder:
             return 1
 
         shutil.copy2(exe_src, dist_dir / "ensemble.exe")
+        if not self._stage_preview(dist_dir):
+            return 1
 
         variant_suffix = "-debug" if self.config.build_type.lower() == "debug" else ""
         zip_stem = f"Ensemble-{self.config.full_version()}-windows-x64{variant_suffix}"
@@ -1473,6 +1498,7 @@ class EnsembleBuildGui:
             clean=self.var_clean.get(),
             run_tests=self.var_tests.get(),
             download_tools=self.var_download.get(),
+            bundle_preview=self.config.bundle_preview,
             installer=self.var_installer.get(),
             iscc_path=self.entry_iscc.get().strip(),
         )
@@ -1598,6 +1624,8 @@ Note: flag values beginning with '-' must use the '=' form, e.g. --cxxflags="-O2
     parser.add_argument("--jobs", "-j", type=int, default=os.cpu_count() or 4, help="Parallel build concurrency")
     parser.add_argument("--appimagetool", default="", help="Custom path to appimagetool binary")
     parser.add_argument("--download-tools", action="store_true", help="Auto-download appimagetool if not found")
+    parser.add_argument("--no-preview-browser", dest="bundle_preview", action="store_false",
+                        help="Skip the bundled Chrome Headless Shell download and use a system browser for screenshots")
     parser.add_argument("--list-flags", action="store_true", help="Print the compiler/CMake flag guidance list and exit")
     parser.add_argument("--gui", action="store_true", help="Launch interactive graphical interface")
     parser.add_argument("--cli", "--no-gui", dest="no_gui", action="store_true", help="Force command-line mode")
@@ -1678,6 +1706,7 @@ def main():
         jobs=args.jobs,
         appimagetool_path=args.appimagetool,
         download_tools=args.download_tools,
+        bundle_preview=args.bundle_preview,
         installer=build_installer,
         iscc_path=args.iscc,
     )
