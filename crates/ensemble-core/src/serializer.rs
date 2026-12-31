@@ -6,8 +6,22 @@ use crate::archive::{
 use crate::chapter::Chapter;
 use crate::project::Ao3Project;
 use chrono::{DateTime, Utc};
-use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
+use quick_xml::events::{BytesDecl, BytesEnd, BytesRef, BytesStart, BytesText, Event};
+use quick_xml::{Reader, Writer, XmlVersion};
+
+fn decode_xml_ref(ref_ev: &BytesRef<'_>) -> Option<String> {
+    if let Ok(Some(ch)) = ref_ev.resolve_char_ref() {
+        return Some(ch.to_string());
+    }
+    match ref_ev.xml10_content().as_ref() {
+        "amp" => Some("&".to_string()),
+        "lt" => Some("<".to_string()),
+        "gt" => Some(">".to_string()),
+        "quot" => Some("\"".to_string()),
+        "apos" => Some("'".to_string()),
+        _ => None,
+    }
+}
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
@@ -365,7 +379,6 @@ impl ProjectSerializer {
 
             // Parse metadata.xml
             let mut reader = Reader::from_reader(manifest_bytes.as_slice());
-            reader.config_mut().trim_text(true);
             let mut buf = Vec::new();
             let mut root_tag_checked = false;
 
@@ -380,6 +393,7 @@ impl ProjectSerializer {
             let mut chap_metas: Vec<ChapMeta> = Vec::new();
             let mut current_chap: Option<ChapMeta> = None;
             let mut current_tag = String::new();
+            let mut current_text = String::new();
 
             let mut parsed_title = "Untitled Work".to_string();
             let mut parsed_author = String::new();
@@ -399,7 +413,8 @@ impl ProjectSerializer {
             loop {
                 match reader.read_event_into(&mut buf) {
                     Ok(Event::Start(e)) => {
-                        let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                        let name = e.name().as_ref().to_string();
+                        current_text.clear();
                         if !root_tag_checked {
                             root_tag_checked = true;
                             if name != "ao3project" && name != "project" && name != "ensembleproject" {
@@ -417,9 +432,12 @@ impl ProjectSerializer {
                         } else if name == "chapter" {
                             let mut cm = ChapMeta::default();
                             for attr in e.attributes().flatten() {
-                                let k = String::from_utf8_lossy(attr.key.as_ref());
-                                let v = attr.unescape_value().unwrap_or_default().to_string();
-                                match k.as_ref() {
+                                let k = attr.key.as_ref();
+                                let v = attr
+                                    .normalized_value(XmlVersion::Implicit1_0)
+                                    .unwrap_or_default()
+                                    .to_string();
+                                match k {
                                     "id" => cm.id_str = v,
                                     "order" => cm.order = v.parse().unwrap_or(0),
                                     "file" => cm.file_rel_path = v,
@@ -431,10 +449,22 @@ impl ProjectSerializer {
                         current_tag = name;
                     }
                     Ok(Event::Text(t)) => {
-                        let text = t.unescape().unwrap_or_default().to_string();
-                        if let Some(ref mut cm) = current_chap {
-                            cm.title.push_str(&text);
-                        } else {
+                        current_text.push_str(&t.xml10_content());
+                    }
+                    Ok(Event::GeneralRef(ref_ev)) => {
+                        if let Some(decoded) = decode_xml_ref(&ref_ev) {
+                            current_text.push_str(&decoded);
+                        }
+                    }
+                    Ok(Event::End(e)) => {
+                        let name = e.name().as_ref().to_string();
+                        let text = current_text.trim().to_string();
+                        if name == "chapter" {
+                            if let Some(mut cm) = current_chap.take() {
+                                cm.title.push_str(&text);
+                                chap_metas.push(cm);
+                            }
+                        } else if !text.is_empty() {
                             match current_tag.as_str() {
                                 "title" => parsed_title = text,
                                 "author" => parsed_author = text,
@@ -442,22 +472,22 @@ impl ProjectSerializer {
                                 "warning" => parsed_warnings.push(text),
                                 "category" => parsed_categories.push(text),
                                 "fandom" => {
-                                    if !text.is_empty() && !parsed_fandoms.contains(&text) {
+                                    if !parsed_fandoms.contains(&text) {
                                         parsed_fandoms.push(text);
                                     }
                                 }
                                 "relationship" => {
-                                    if !text.is_empty() && !parsed_relationships.contains(&text) {
+                                    if !parsed_relationships.contains(&text) {
                                         parsed_relationships.push(text);
                                     }
                                 }
                                 "character" => {
-                                    if !text.is_empty() && !parsed_characters.contains(&text) {
+                                    if !parsed_characters.contains(&text) {
                                         parsed_characters.push(text);
                                     }
                                 }
                                 "tag" => {
-                                    if !text.is_empty() && !parsed_tags.contains(&text) {
+                                    if !parsed_tags.contains(&text) {
                                         parsed_tags.push(text);
                                     }
                                 }
@@ -472,7 +502,7 @@ impl ProjectSerializer {
                                     }
                                 }
                                 "lastModifiedBy" => parsed_last_mod_by = text,
-                                "ao3WorkUrl" => parsed_ao3_work_url = text.trim().to_string(),
+                                "ao3WorkUrl" => parsed_ao3_work_url = text,
                                 "lastModifiedAt" => {
                                     if let Ok(dt) = DateTime::parse_from_rfc3339(&text) {
                                         parsed_last_mod_at = Some(dt.with_timezone(&Utc));
@@ -481,15 +511,8 @@ impl ProjectSerializer {
                                 _ => {}
                             }
                         }
-                    }
-                    Ok(Event::End(e)) => {
-                        let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                        if name == "chapter" {
-                            if let Some(cm) = current_chap.take() {
-                                chap_metas.push(cm);
-                            }
-                        }
                         current_tag.clear();
+                        current_text.clear();
                     }
                     Ok(Event::Eof) => break,
                     Err(e) => {
@@ -854,7 +877,7 @@ impl ProjectSerializer {
         let mut file_entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
         // 1. Build metadata.xml
-        let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 4);
+        let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), ' ', 4);
         let _ = writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)));
 
         let root_tag = match options.format {

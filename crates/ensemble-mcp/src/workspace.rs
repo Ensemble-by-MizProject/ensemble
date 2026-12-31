@@ -192,7 +192,7 @@ pub fn build_safe_image_embed_html(
 }
 
 pub fn generate_metadata_xml(proj: &Ao3Project) -> String {
-    let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 2);
+    let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), ' ', 2);
     let _ = writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)));
     let _ = writer.write_event(Event::Start(BytesStart::new("ao3-project")));
 

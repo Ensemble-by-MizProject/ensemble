@@ -1,7 +1,21 @@
 use crate::lore_graph::{LoreGraph, LoreGraphFollowup, LoreGraphNode};
 use chrono::{DateTime, Utc};
-use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::{BytesDecl, BytesEnd, BytesRef, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
+
+fn decode_xml_ref(ref_ev: &BytesRef<'_>) -> Option<String> {
+    if let Ok(Some(ch)) = ref_ev.resolve_char_ref() {
+        return Some(ch.to_string());
+    }
+    match ref_ev.xml10_content().as_ref() {
+        "amp" => Some("&".to_string()),
+        "lt" => Some("<".to_string()),
+        "gt" => Some(">".to_string()),
+        "quot" => Some("\"".to_string()),
+        "apos" => Some("'".to_string()),
+        _ => None,
+    }
+}
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -877,7 +891,7 @@ impl LoreManager {
     }
 
     pub fn serialize_metadata_xml(&self) -> Vec<u8> {
-        let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 4);
+        let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), ' ', 4);
         let _ = writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)));
 
         let mut root = BytesStart::new("lore-metadata");
@@ -920,25 +934,37 @@ impl LoreManager {
 
     pub fn deserialize_metadata_xml(&mut self, xml_bytes: &[u8]) -> bool {
         let mut reader = Reader::from_reader(xml_bytes);
-        reader.config_mut().trim_text(true);
         let mut buf = Vec::new();
         let mut current_tag = String::new();
+        let mut current_text = String::new();
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Start(e)) => {
-                    current_tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    current_tag = e.name().as_ref().to_string();
+                    current_text.clear();
                 }
                 Ok(Event::Text(t)) => {
-                    let text = t.unescape().unwrap_or_default().to_string();
-                    if current_tag == "lastUpdated" {
-                        if let Ok(dt) = DateTime::parse_from_rfc3339(&text) {
-                            self.last_updated = dt.with_timezone(&Utc);
-                        }
-                    } else if current_tag == "lastModifiedBy" {
-                        self.last_modified_by = text;
+                    current_text.push_str(&t.xml10_content());
+                }
+                Ok(Event::GeneralRef(ref_ev)) => {
+                    if let Some(decoded) = decode_xml_ref(&ref_ev) {
+                        current_text.push_str(&decoded);
                     }
                 }
-                Ok(Event::End(_)) => current_tag.clear(),
+                Ok(Event::End(_)) => {
+                    let text = current_text.trim().to_string();
+                    if !text.is_empty() {
+                        if current_tag == "lastUpdated" {
+                            if let Ok(dt) = DateTime::parse_from_rfc3339(&text) {
+                                self.last_updated = dt.with_timezone(&Utc);
+                            }
+                        } else if current_tag == "lastModifiedBy" {
+                            self.last_modified_by = text;
+                        }
+                    }
+                    current_tag.clear();
+                    current_text.clear();
+                }
                 Ok(Event::Eof) | Err(_) => break,
                 _ => {}
             }

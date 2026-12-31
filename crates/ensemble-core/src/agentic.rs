@@ -1,7 +1,21 @@
 use crate::crypto::AesCipher;
 use chrono::{DateTime, Utc};
-use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
+use quick_xml::events::{BytesDecl, BytesEnd, BytesRef, BytesStart, BytesText, Event};
+use quick_xml::{Reader, Writer, XmlVersion};
+
+fn decode_xml_ref(ref_ev: &BytesRef<'_>) -> Option<String> {
+    if let Ok(Some(ch)) = ref_ev.resolve_char_ref() {
+        return Some(ch.to_string());
+    }
+    match ref_ev.xml10_content().as_ref() {
+        "amp" => Some("&".to_string()),
+        "lt" => Some("<".to_string()),
+        "gt" => Some(">".to_string()),
+        "quot" => Some("\"".to_string()),
+        "apos" => Some("'".to_string()),
+        _ => None,
+    }
+}
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -376,7 +390,7 @@ impl AgenticData {
     }
 
     pub fn raw_model_history_xml(&self) -> String {
-        let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 4);
+        let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), ' ', 4);
         let _ = writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)));
 
         let mut root = BytesStart::new("agent-model-history");
@@ -425,15 +439,16 @@ impl AgenticData {
         self.last_changes_by_model.clear();
 
         let mut reader = Reader::from_str(xml);
-        reader.config_mut().trim_text(true);
         let mut buf = Vec::new();
         let mut current_entry: Option<AgentModelHistoryEntry> = None;
         let mut current_tag = String::new();
+        let mut current_text = String::new();
 
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Start(e)) => {
-                    let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    let name = e.name().as_ref().to_string();
+                    current_text.clear();
                     if name == "entry" {
                         let mut entry = AgentModelHistoryEntry {
                             id: String::new(),
@@ -448,9 +463,12 @@ impl AgenticData {
                             details: String::new(),
                         };
                         for attr in e.attributes().flatten() {
-                            let k = String::from_utf8_lossy(attr.key.as_ref());
-                            let v = attr.unescape_value().unwrap_or_default().to_string();
-                            match k.as_ref() {
+                            let k = attr.key.as_ref();
+                            let v = attr
+                                .normalized_value(XmlVersion::Implicit1_0)
+                                .unwrap_or_default()
+                                .to_string();
+                            match k {
                                 "id" => entry.id = v,
                                 "timestamp" => {
                                     if let Ok(dt) = DateTime::parse_from_rfc3339(&v) {
@@ -472,24 +490,32 @@ impl AgenticData {
                     }
                 }
                 Ok(Event::Text(t)) => {
-                    if let Some(ref mut entry) = current_entry {
-                        let text = t.unescape().unwrap_or_default().to_string();
-                        if current_tag == "summary" {
-                            entry.summary = text;
-                        } else if current_tag == "details" {
-                            entry.details = text;
-                        }
+                    current_text.push_str(&t.xml10_content());
+                }
+                Ok(Event::GeneralRef(ref_ev)) => {
+                    if let Some(decoded) = decode_xml_ref(&ref_ev) {
+                        current_text.push_str(&decoded);
                     }
                 }
                 Ok(Event::End(e)) => {
-                    let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    let name = e.name().as_ref().to_string();
                     if name == "entry" {
                         if let Some(entry) = current_entry.take() {
                             self.record_model_change(&entry);
                             self.history_entries.push(entry);
                         }
+                    } else if let Some(ref mut entry) = current_entry {
+                        let text = current_text.trim().to_string();
+                        if !text.is_empty() {
+                            if current_tag == "summary" {
+                                entry.summary = text;
+                            } else if current_tag == "details" {
+                                entry.details = text;
+                            }
+                        }
                     }
                     current_tag.clear();
+                    current_text.clear();
                 }
                 Ok(Event::Eof) | Err(_) => break,
                 _ => {}
