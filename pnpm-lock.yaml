@@ -27,8 +27,8 @@ importers:
         specifier: ^6.44.5
         version: 6.44.5
       '@fontsource-variable/literata':
-        specifier: ^6.0.1
-        version: 6.0.1
+        specifier: ^6.0.2
+        version: 6.0.2
       '@fontsource-variable/plus-jakarta-sans':
         specifier: ^6.0.1
         version: 6.0.1
@@ -380,8 +380,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@fontsource-variable/literata@6.0.1':
-    resolution: {integrity: sha512-o0hn2H+rGdjZA6ynW99fGfvxlP3BxlXoQUy0xIVgCkSHPNSuU/jN+h67er5eYgQTI9Vxc6mB6UCvKt4C4/8+fA==}
+  '@fontsource-variable/literata@6.0.2':
+    resolution: {integrity: sha512-rKauGgAFYiDh+6QVd1tsgCCiWJJWBtUpB60Etuh+CkHChJeHwmCxSjZV+pfXD8OjS6qz7B1nI+EvyNYc5OeOOQ==}
 
   '@fontsource-variable/plus-jakarta-sans@6.0.1':
     resolution: {integrity: sha512-aDylK8dyqBBlWfWOppGKFknDvS74qmDEck9b1GhefMFNfVz8pqGgmIsun+QIKKiUgmBu2cPc25jK88GtdiZ0uQ==}
@@ -1434,7 +1434,7 @@ snapshots:
   '@esbuild/win32-x64@0.25.12':
     optional: true
 
-  '@fontsource-variable/literata@6.0.1': {}
+  '@fontsource-variable/literata@6.0.2': {}
 
   '@fontsource-variable/plus-jakarta-sans@6.0.1': {}
 
