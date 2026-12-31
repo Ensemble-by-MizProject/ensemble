@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useI18n } from "../../i18n";
-import { api, copyToClipboard } from "../../lib/tauri";
+import { api, copyToClipboard, isPrereleaseVersion } from "../../lib/tauri";
 import type { AboutInfoDto, HelpTopicDto, UpdateCheckDto } from "../../types/ipc";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -181,7 +181,7 @@ export function HelpAboutModal({
       const info = await api.getAboutInfo();
       setAbout(info);
       setIncludePrereleases((prev) =>
-        prereleaseTouched ? prev : Boolean(info.isPrerelease || info.version.includes("-")),
+        prereleaseTouched ? prev : Boolean(info.isPrerelease || isPrereleaseVersion(info.version)),
       );
     } catch (err) {
       setAboutError(
@@ -401,7 +401,7 @@ export function HelpAboutModal({
                 <span className="status-pill">
                   {t("help.licenseBadge", { license: about.license })}
                 </span>
-                {(about.isPrerelease || about.version.includes("-")) && (
+                {(about.isPrerelease || isPrereleaseVersion(about.version)) && (
                   <span className="status-pill about-view__prerelease-pill">
                     {t("help.prereleaseBadge")}
                   </span>

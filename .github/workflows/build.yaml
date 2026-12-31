@@ -8,12 +8,12 @@ on:
   workflow_dispatch:
     inputs:
       version_id:
-        description: "Version for release (e.g. 1.3.0 or 1.3.0-rc5)"
+        description: "Version for release (e.g. 1.3.0, 1.3.1-txko08, or 1.3.0-rc10)"
         required: true
         type: string
         default: "1.3.0"
       release_channel:
-        description: "Release channel (auto detects pre-release from '-' in version, or force release/prerelease)"
+        description: "Release channel (auto treats -rc<number> as pre-release and other suffixes as release; -rc is strictly pre-release)"
         required: true
         type: choice
         options:
@@ -71,16 +71,32 @@ jobs:
             RAW_VER="1.3.0"
           fi
 
-          # Strip leading 'v' for semantic versioning
-          CLEAN_VER="${RAW_VER#v}"
+          # Strip leading 'v'/'V' only when followed by a digit
+          if [[ "$RAW_VER" =~ ^[vV][0-9] ]]; then
+            CLEAN_VER="${RAW_VER:1}"
+          else
+            CLEAN_VER="$RAW_VER"
+          fi
           TAG_NAME="v${CLEAN_VER}"
 
+          # Ignore SemVer build metadata (+...) when detecting -rc<number>
+          CLEAN_VER_NO_BUILD="${CLEAN_VER%%+*}"
+          IS_RC="false"
+          if [[ "$CLEAN_VER_NO_BUILD" == *-* ]]; then
+            SUFFIX_LOWER="$(printf '%s' "${CLEAN_VER_NO_BUILD#*-}" | tr '[:upper:]' '[:lower:]')"
+            if [[ "$SUFFIX_LOWER" =~ ^rc\.?[0-9]+$ ]]; then
+              IS_RC="true"
+            fi
+          fi
+
           CHANNEL_INPUT="${{ inputs.release_channel }}"
-          if [ "$CHANNEL_INPUT" = "prerelease" ]; then
+          RC_OVERRIDE_NOTE=""
+          if [ "$IS_RC" = "true" ]; then
             IS_PRE="true"
-          elif [ "$CHANNEL_INPUT" = "release" ]; then
-            IS_PRE="false"
-          elif [[ "$CLEAN_VER" == *-* ]]; then
+            if [ "$CHANNEL_INPUT" = "release" ]; then
+              RC_OVERRIDE_NOTE=" (note: -rc tags are strictly pre-release, overriding release_channel=release)"
+            fi
+          elif [ "$CHANNEL_INPUT" = "prerelease" ]; then
             IS_PRE="true"
           else
             IS_PRE="false"
@@ -101,7 +117,7 @@ jobs:
           echo "is_prerelease=${IS_PRE}" >> $GITHUB_OUTPUT
           echo "make_latest=${MAKE_LATEST}" >> $GITHUB_OUTPUT
           echo "release_title=${REL_TITLE}" >> $GITHUB_OUTPUT
-          echo "### Release Version: \`${CLEAN_VER}\` (Tag: \`${TAG_NAME}\`, Channel: \`${CHANNEL_LABEL}\`)" >> $GITHUB_STEP_SUMMARY
+          echo "### Release Version: \`${CLEAN_VER}\` (Tag: \`${TAG_NAME}\`, Channel: \`${CHANNEL_LABEL}\`)${RC_OVERRIDE_NOTE}" >> $GITHUB_STEP_SUMMARY
 
   build:
     name: ${{ matrix.name }}
@@ -194,6 +210,10 @@ jobs:
           choco install innosetup -y --no-progress
 
       # ---------------- Build & Test & Package ----------------
+      - name: Test preview runtime packaging
+        if: steps.check_variant.outputs.should_run == 'true'
+        run: python -m unittest scripts.test_preview_runtime
+
       - name: Build, Test & Package (Linux AppImage)
         if: steps.check_variant.outputs.should_run == 'true' && runner.os == 'Linux' && matrix.target == 'appimage'
         run: |
@@ -385,6 +405,8 @@ jobs:
           ---
 
           ### Available Binaries & Packages
+          The AppImage, Linux tarball, Windows ZIP and installer include the offline screenshot renderer. The raw Linux binary requires a local Chromium browser for screenshots.
+
           | Package | File | Size |
           | :--- | :--- | :--- |
           EOF

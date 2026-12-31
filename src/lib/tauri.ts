@@ -644,6 +644,16 @@ const browserAccountState: {
   },
 };
 
+export function isPrereleaseVersion(version: string): boolean {
+  const trimmed = version.trim();
+  const withoutV = /^[vV]\d/.test(trimmed) ? trimmed.slice(1) : trimmed;
+  const withoutBuild = withoutV.split("+", 1)[0];
+  const dashIdx = withoutBuild.indexOf("-");
+  if (dashIdx === -1) return false;
+  const suffix = withoutBuild.slice(dashIdx + 1).trim();
+  return /^rc\.?\d+$/i.test(suffix);
+}
+
 function sanitizeAo3HtmlBrowserFallback(html: string): string {
   if (typeof DOMParser === "undefined") {
     return "";
@@ -4923,7 +4933,7 @@ export const api = {
     return {
       name: "Ensemble",
       version: envVersion,
-      isPrerelease: envVersion.includes("-"),
+      isPrerelease: isPrereleaseVersion(envVersion),
       license: "MIT",
       description: "Local-first AO3 fanfiction writing studio with live Work Skin preview, HTML diagnostics, lore mapping, and embedded MCP.",
       repository: "https://github.com/Ensemble-by-MizProject/ensemble",
@@ -4970,7 +4980,7 @@ export const api = {
     const envVersion =
       (import.meta as ImportMeta & { env?: { VITE_ENSEMBLE_VERSION?: string } }).env?.VITE_ENSEMBLE_VERSION?.trim() ||
       "1.3.0";
-    const isPre = envVersion.includes("-");
+    const isPre = isPrereleaseVersion(envVersion);
     return {
       currentVersion: envVersion,
       latestVersion: envVersion,

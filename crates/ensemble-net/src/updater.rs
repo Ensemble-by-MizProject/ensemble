@@ -10,8 +10,8 @@ const OFFICIAL_RELEASE_PREFIX: &str = "https://github.com/ensemble-by-mizproject
 const OFFICIAL_RELEASE_LATEST: &str =
     "https://github.com/Ensemble-by-MizProject/ensemble/releases/latest";
 const OFFICIAL_RELEASES_API: &str =
-    "https://api.github.com/repos/Ensemble-by-MizProject/ensemble/releases?per_page=20";
-const MAX_RELEASE_RESPONSE_BYTES: u64 = 512 * 1024;
+    "https://api.github.com/repos/Ensemble-by-MizProject/ensemble/releases?per_page=50";
+const MAX_RELEASE_RESPONSE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ReleaseInfo {
@@ -29,23 +29,68 @@ pub struct ReleaseInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum PreId {
+enum SuffixToken {
     Numeric(u64),
-    AlphaNum(String),
+    Alpha(String),
 }
 
-impl Ord for PreId {
+impl Ord for SuffixToken {
     fn cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
-            (PreId::Numeric(a), PreId::Numeric(b)) => a.cmp(b),
-            (PreId::Numeric(_), PreId::AlphaNum(_)) => Ordering::Less,
-            (PreId::AlphaNum(_), PreId::Numeric(_)) => Ordering::Greater,
-            (PreId::AlphaNum(a), PreId::AlphaNum(b)) => a.cmp(b),
+            (SuffixToken::Numeric(a), SuffixToken::Numeric(b)) => a.cmp(b),
+            (SuffixToken::Numeric(_), SuffixToken::Alpha(_)) => Ordering::Less,
+            (SuffixToken::Alpha(_), SuffixToken::Numeric(_)) => Ordering::Greater,
+            (SuffixToken::Alpha(a), SuffixToken::Alpha(b)) => a.cmp(b),
         }
     }
 }
 
-impl PartialOrd for PreId {
+impl PartialOrd for SuffixToken {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReleaseSuffix {
+    Rc(u64),
+    Base,
+    Named(Vec<SuffixToken>),
+}
+
+impl ReleaseSuffix {
+    fn tier(&self) -> u8 {
+        match self {
+            ReleaseSuffix::Rc(_) => 0,
+            ReleaseSuffix::Base => 1,
+            ReleaseSuffix::Named(_) => 2,
+        }
+    }
+}
+
+impl Ord for ReleaseSuffix {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self.tier().cmp(&other.tier()) {
+            Ordering::Equal => match (self, other) {
+                (ReleaseSuffix::Rc(a), ReleaseSuffix::Rc(b)) => a.cmp(b),
+                (ReleaseSuffix::Base, ReleaseSuffix::Base) => Ordering::Equal,
+                (ReleaseSuffix::Named(a), ReleaseSuffix::Named(b)) => {
+                    for (ta, tb) in a.iter().zip(b.iter()) {
+                        match ta.cmp(tb) {
+                            Ordering::Equal => continue,
+                            non_eq => return non_eq,
+                        }
+                    }
+                    a.len().cmp(&b.len())
+                }
+                _ => Ordering::Equal,
+            },
+            non_eq => non_eq,
+        }
+    }
+}
+
+impl PartialOrd for ReleaseSuffix {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
@@ -56,26 +101,69 @@ struct ParsedVersion {
     major: u64,
     minor: u64,
     patch: u64,
-    pre: Vec<PreId>,
+    suffix: ReleaseSuffix,
+}
+
+fn parse_rc_number(suffix: &str) -> Option<u64> {
+    let trimmed = suffix.trim().to_ascii_lowercase();
+    let rest = trimmed.strip_prefix("rc")?;
+    let digits = rest.strip_prefix('.').unwrap_or(rest);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+fn parse_suffix_tokens(raw: &str) -> Vec<SuffixToken> {
+    let mut tokens = Vec::new();
+    for segment in raw.split(['.', '-']) {
+        if segment.is_empty() {
+            continue;
+        }
+        let mut current = String::new();
+        let mut current_is_digit: Option<bool> = None;
+
+        for ch in segment.chars() {
+            if !ch.is_ascii_alphanumeric() {
+                continue;
+            }
+            let is_digit = ch.is_ascii_digit();
+            if let Some(prev_is_digit) = current_is_digit {
+                if prev_is_digit != is_digit && !current.is_empty() {
+                    push_suffix_token(&mut tokens, &current, prev_is_digit);
+                    current.clear();
+                }
+            }
+            current.push(ch.to_ascii_lowercase());
+            current_is_digit = Some(is_digit);
+        }
+        if let Some(is_digit) = current_is_digit {
+            if !current.is_empty() {
+                push_suffix_token(&mut tokens, &current, is_digit);
+            }
+        }
+    }
+    tokens
 }
 
 impl ParsedVersion {
     fn parse(raw: &str) -> Self {
         let trimmed = raw.trim();
-        let without_v = if let Some(rest) = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')) {
-            if rest.starts_with(|c: char| c.is_ascii_digit()) {
-                rest
+        let without_v =
+            if let Some(rest) = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')) {
+                if rest.starts_with(|c: char| c.is_ascii_digit()) {
+                    rest
+                } else {
+                    trimmed
+                }
             } else {
                 trimmed
-            }
-        } else {
-            trimmed
-        };
+            };
 
-        // Ignore SemVer build metadata (+...) for precedence comparisons.
+        // Ignore SemVer build metadata (+...) for precedence and RC checks.
         let without_build = without_v.split('+').next().unwrap_or(without_v);
-        let (core, pre_raw) = match without_build.split_once('-') {
-            Some((c, p)) => (c, Some(p)),
+        let (core, suffix_raw) = match without_build.split_once('-') {
+            Some((c, s)) => (c, Some(s)),
             None => (without_build, None),
         };
 
@@ -87,75 +175,46 @@ impl ParsedVersion {
         let minor = core_nums.next().unwrap_or(0);
         let patch = core_nums.next().unwrap_or(0);
 
-        let mut pre = Vec::new();
-        if let Some(pre_str) = pre_raw {
-            for segment in pre_str.split(['.', '-']) {
-                if segment.is_empty() {
-                    continue;
-                }
-                let mut current = String::new();
-                let mut current_is_digit: Option<bool> = None;
-
-                for ch in segment.chars() {
-                    if !ch.is_ascii_alphanumeric() {
-                        continue;
-                    }
-                    let is_digit = ch.is_ascii_digit();
-                    if let Some(prev_is_digit) = current_is_digit {
-                        if prev_is_digit != is_digit && !current.is_empty() {
-                            push_pre_id(&mut pre, &current, prev_is_digit);
-                            current.clear();
-                        }
-                    }
-                    current.push(ch.to_ascii_lowercase());
-                    current_is_digit = Some(is_digit);
-                }
-                if let Some(is_digit) = current_is_digit {
-                    if !current.is_empty() {
-                        push_pre_id(&mut pre, &current, is_digit);
+        let suffix = match suffix_raw {
+            None => ReleaseSuffix::Base,
+            Some(raw_suffix) => {
+                if let Some(rc_num) = parse_rc_number(raw_suffix) {
+                    ReleaseSuffix::Rc(rc_num)
+                } else {
+                    let tokens = parse_suffix_tokens(raw_suffix);
+                    if tokens.is_empty() {
+                        ReleaseSuffix::Base
+                    } else {
+                        ReleaseSuffix::Named(tokens)
                     }
                 }
             }
-        }
+        };
 
         Self {
             major,
             minor,
             patch,
-            pre,
+            suffix,
         }
     }
 }
 
-fn push_pre_id(out: &mut Vec<PreId>, token: &str, is_digit: bool) {
+fn push_suffix_token(out: &mut Vec<SuffixToken>, token: &str, is_digit: bool) {
     if is_digit {
         if let Ok(num) = token.parse::<u64>() {
-            out.push(PreId::Numeric(num));
+            out.push(SuffixToken::Numeric(num));
             return;
         }
     }
-    out.push(PreId::AlphaNum(token.to_string()));
+    out.push(SuffixToken::Alpha(token.to_string()));
 }
 
 impl Ord for ParsedVersion {
     fn cmp(&self, other: &Self) -> Ordering {
-        match (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)) {
-            Ordering::Equal => match (self.pre.is_empty(), other.pre.is_empty()) {
-                (true, true) => Ordering::Equal,
-                (true, false) => Ordering::Greater,
-                (false, true) => Ordering::Less,
-                (false, false) => {
-                    for (a, b) in self.pre.iter().zip(other.pre.iter()) {
-                        match a.cmp(b) {
-                            Ordering::Equal => continue,
-                            non_eq => return non_eq,
-                        }
-                    }
-                    self.pre.len().cmp(&other.pre.len())
-                }
-            },
-            non_eq => non_eq,
-        }
+        (self.major, self.minor, self.patch)
+            .cmp(&(other.major, other.minor, other.patch))
+            .then_with(|| self.suffix.cmp(&other.suffix))
     }
 }
 
@@ -218,7 +277,7 @@ impl UpdateChecker {
     }
 
     pub fn is_prerelease_version(ver_str: &str) -> bool {
-        !ParsedVersion::parse(ver_str).pre.is_empty()
+        matches!(ParsedVersion::parse(ver_str).suffix, ReleaseSuffix::Rc(_))
     }
 
     pub fn check_for_updates(&self) -> Result<ReleaseInfo, String> {
@@ -482,15 +541,54 @@ mod tests {
     fn semver_prerelease_comparison_orders_rc_and_stable_accurately() {
         assert!(UpdateChecker::is_version_newer("1.3.0-rc5", "1.3.0-rc4"));
         assert!(UpdateChecker::is_version_newer("1.3.0-rc10", "1.3.0-rc5"));
+        assert!(UpdateChecker::is_version_newer("1.3.0-rc10", "1.3.0-rc9"));
+        assert!(!UpdateChecker::is_version_newer("1.3.0-rc9", "1.3.0-rc10"));
+        assert!(UpdateChecker::is_version_newer("1.3.0-rc12", "1.3.0-rc9"));
+        assert!(!UpdateChecker::is_version_newer("1.3.0-rc9", "1.3.0-rc12"));
+        assert!(UpdateChecker::is_version_newer("1.3.0-rc11", "1.3.0-rc10"));
         assert!(UpdateChecker::is_version_newer("1.3.0", "1.3.0-rc4"));
         assert!(UpdateChecker::is_version_newer("1.3.0", "1.3.0-rc10"));
-        assert!(UpdateChecker::is_version_newer("1.3.0-rc1", "1.3.0-beta.2"));
+        assert!(UpdateChecker::is_version_newer("1.3.0", "1.3.0-rc12"));
+        assert!(UpdateChecker::is_version_newer("1.3.0-1", "1.3.0"));
+        assert!(UpdateChecker::is_version_newer("1.3.0-1", "1.3.0-rc9"));
+        assert!(!UpdateChecker::is_version_newer("1.3.0-rc9", "1.3.0-1"));
+        assert!(UpdateChecker::is_version_newer("1.3.0-x1", "1.3.0-1"));
+        assert!(UpdateChecker::is_version_newer("1.3.1-txko08", "1.3.0-x1"));
+        assert!(UpdateChecker::is_version_newer("1.3.2-10bcf", "1.3.1-txko08"));
+        assert!(UpdateChecker::is_version_newer("1.2.4-h10", "1.2.4-h9"));
+        assert!(!UpdateChecker::is_version_newer("1.3.0-rc9", "1.3.2-10bcf"));
         assert!(!UpdateChecker::is_version_newer("1.3.0", "1.3.0"));
         assert!(!UpdateChecker::is_version_newer("1.3.0-rc5", "1.3.0"));
         assert!(!UpdateChecker::is_version_newer("v1.3.0-rc.4", "1.3.0-rc4"));
         assert!(!UpdateChecker::is_version_newer("1.3.0-rc4", "v1.3.0-rc.4"));
-        assert!(UpdateChecker::is_prerelease_version("1.3.0-rc4"));
-        assert!(!UpdateChecker::is_prerelease_version("1.3.0"));
+
+        for rc in [
+            "1.3.0-rc1",
+            "1.3.0-rc9",
+            "1.3.0-rc10",
+            "v1.3.0-rc.4",
+            "1.3.0-RC12",
+            "1.3.0-rc10+meta",
+        ] {
+            assert!(
+                UpdateChecker::is_prerelease_version(rc),
+                "Expected '{rc}' to be strictly pre-release"
+            );
+        }
+        for rel in [
+            "1.3.0",
+            "1.3.0-1",
+            "1.3.0-x1",
+            "1.3.1-txko08",
+            "1.3.2-10bcf",
+            "1.2.4-h2",
+            "1.3.0-rcade",
+        ] {
+            assert!(
+                !UpdateChecker::is_prerelease_version(rel),
+                "Expected '{rel}' not to be treated as pre-release"
+            );
+        }
         assert_eq!(UpdateChecker::parse_version_parts("v1.3.0-rc4"), [1, 3, 0]);
     }
 
@@ -498,11 +596,11 @@ mod tests {
     fn parse_releases_json_filters_drafts_and_prereleases_by_channel() {
         let payload = br#"[
             {
-                "tag_name": "v1.4.0-alpha1",
-                "name": "Draft Alpha",
+                "tag_name": "v1.4.0-rc1",
+                "name": "Draft RC",
                 "draft": true,
                 "prerelease": true,
-                "html_url": "https://github.com/Ensemble-by-MizProject/ensemble/releases/tag/v1.4.0-alpha1",
+                "html_url": "https://github.com/Ensemble-by-MizProject/ensemble/releases/tag/v1.4.0-rc1",
                 "published_at": "2026-12-24T01:00:00Z"
             },
             {
@@ -566,5 +664,77 @@ mod tests {
         assert_eq!(picked.tag_name, "v1.3.0");
         assert!(!picked.prerelease);
         assert!(picked.is_update_available);
+
+        // Named releases can be stable when GitHub flag is false, while -rc is always prerelease.
+        let named_and_rc = br#"[
+            {
+                "tag_name": "v1.3.0-rc10",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-26T10:00:00Z"
+            },
+            {
+                "tag_name": "v1.3.0-rc9",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-29T10:00:00Z"
+            },
+            {
+                "tag_name": "v1.3.0-rc12",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-27T10:00:00Z"
+            },
+            {
+                "tag_name": "v1.3.1-txko08",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-28T10:00:00Z"
+            },
+            {
+                "tag_name": "v1.3.2-10bcf",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-30T10:00:00Z"
+            }
+        ]"#;
+
+        let latest_named = UpdateChecker::parse_releases_json(named_and_rc, "1.3.1-txko08", false)
+            .expect("expected named stable release");
+        assert_eq!(latest_named.tag_name, "v1.3.2-10bcf");
+        assert!(!latest_named.prerelease);
+        assert!(latest_named.is_update_available);
+
+        let rc_only = br#"[
+            {
+                "tag_name": "v1.3.0-rc10",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-26T10:00:00Z"
+            },
+            {
+                "tag_name": "v1.3.0-rc9",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-29T10:00:00Z"
+            },
+            {
+                "tag_name": "v1.3.0-rc12",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-27T10:00:00Z"
+            }
+        ]"#;
+        assert!(UpdateChecker::parse_releases_json(rc_only, "1.3.0-rc9", false).is_none());
+        let rc_from_10 = UpdateChecker::parse_releases_json(rc_only, "1.3.0-rc10", true)
+            .expect("expected v1.3.0-rc12");
+        assert_eq!(rc_from_10.tag_name, "v1.3.0-rc12");
+        assert!(rc_from_10.prerelease);
+        assert!(rc_from_10.is_update_available);
+
+        let rc_from_12 = UpdateChecker::parse_releases_json(rc_only, "1.3.0-rc12", true)
+            .expect("expected v1.3.0-rc12");
+        assert_eq!(rc_from_12.tag_name, "v1.3.0-rc12");
+        assert!(!rc_from_12.is_update_available);
     }
 }
