@@ -635,6 +635,53 @@ const browserAccountState: {
   },
 };
 
+function sanitizeAo3HtmlBrowserFallback(html: string): string {
+  if (typeof DOMParser === "undefined") {
+    return "";
+  }
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc
+    .querySelectorAll(
+      "script, style, iframe, object, embed, form, input, button, textarea, select, link, meta, base, svg, math, template, noscript",
+    )
+    .forEach((el) => el.remove());
+
+  const urlAttrs = new Set(["href", "src", "action", "formaction", "xlink:href"]);
+  doc.body.querySelectorAll("*").forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name === "style" || name === "srcdoc" || name.startsWith("on")) {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      if (urlAttrs.has(name)) {
+        const cleaned = attr.value.replace(/[\u0000-\u0020\u007F-\u009F]+/g, "").toLowerCase();
+        if (
+          cleaned.startsWith("javascript:") ||
+          cleaned.startsWith("vbscript:") ||
+          cleaned.startsWith("data:") ||
+          cleaned.startsWith("file:")
+        ) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+  });
+
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_COMMENT);
+  const comments: Node[] = [];
+  let node = walker.nextNode();
+  while (node) {
+    comments.push(node);
+    node = walker.nextNode();
+  }
+  for (const comment of comments) {
+    comment.parentNode?.removeChild(comment);
+  }
+
+  return doc.body.innerHTML;
+}
+
 function countWordsHtml(html: string): number {
   const plain = html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").trim();
   if (!plain) return 0;
@@ -1482,7 +1529,7 @@ export const api = {
 
   async sanitizeAo3Html(html: string): Promise<string> {
     if (isTauriRuntime()) return invoke("sanitize_ao3_html", { html });
-    return html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/\sstyle\s*=\s*["'][^"']*["']/gi, "");
+    return sanitizeAo3HtmlBrowserFallback(html);
   },
 
   async formatHtml(html: string): Promise<string> {
@@ -4681,12 +4728,32 @@ export const api = {
     if (isTauriRuntime()) {
       return invoke("ao3_preview_html_import", { html, customCss: customCss ?? null });
     }
-    const titleMatch = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || html.match(/<h2[^>]*class=["'][^"']*title[^"']*["'][^>]*>([\s\S]*?)<\/h2>/i);
-    const plainWords = html.replace(/<[^>]+>/g, " ").trim().split(/\s+/).filter(Boolean).length;
-    const styleMatch = html.match(/<style[^>]*id=["']workskin["'][^>]*>([\s\S]*?)<\/style>/i);
-    const resolvedCss = customCss?.trim() || (styleMatch ? styleMatch[1].trim() : "");
+    if (typeof DOMParser === "undefined") {
+      return {
+        title: "Imported AO3 HTML",
+        author: "Author",
+        rating: "Not Rated",
+        fandoms: [],
+        tags: [],
+        chapterCount: 0,
+        totalWords: 0,
+        hasWorkSkin: Boolean(customCss?.trim()),
+        workSkinCss: customCss?.trim() ?? "",
+        sourceKind: html.includes('id="preface"') ? "download-html" : "live-page",
+        warnings: ["HTML preview parsing requires a browser DOM."],
+        suspiciousDirectiveWarnings: [],
+      };
+    }
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const workskinStyle = doc.querySelector("style#workskin");
+    const resolvedCss = customCss?.trim() || (workskinStyle?.textContent?.trim() ?? "");
+    doc.querySelectorAll("script, style, noscript, template").forEach((el) => el.remove());
+    const heading = doc.querySelector("h1, h2.title");
+    const title = (heading?.textContent ?? "").replace(/\s+/g, " ").trim() || "Imported AO3 HTML";
+    const plainText = (doc.body.textContent ?? "").replace(/\s+/g, " ").trim();
+    const plainWords = plainText ? plainText.split(" ").length : 0;
     return {
-      title: titleMatch ? titleMatch[1].replace(/<[^>]+>/g, "").trim() : "Imported AO3 HTML",
+      title,
       author: "Author",
       rating: "Not Rated",
       fandoms: [],
@@ -4695,7 +4762,7 @@ export const api = {
       totalWords: plainWords,
       hasWorkSkin: resolvedCss.length > 0,
       workSkinCss: resolvedCss,
-      sourceKind: html.includes('id="preface"') ? "download-html" : "live-page",
+      sourceKind: doc.getElementById("preface") ? "download-html" : "live-page",
       warnings: plainWords === 0 ? ["No chapter prose detected."] : [],
       suspiciousDirectiveWarnings: [],
     };
