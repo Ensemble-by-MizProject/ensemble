@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-pub const MAX_PROJECT_FILE_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_PLUGIN_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_SKILL_FILE_BYTES: u64 = 512 * 1024;
 pub const MAX_SKILL_ARCHIVE_BYTES: u64 = ensemble_mcp::MAX_SKILL_ARCHIVE_BYTES;
@@ -162,12 +161,6 @@ pub fn validate_project_open_path(
         return Err(AppError::Validation(
             "Project path is not a regular file.".to_string(),
         ));
-    }
-    if meta.len() > MAX_PROJECT_FILE_BYTES {
-        return Err(AppError::Validation(format!(
-            "Project file exceeds maximum supported size ({} bytes).",
-            MAX_PROJECT_FILE_BYTES
-        )));
     }
 
     let is_active = active_project_path

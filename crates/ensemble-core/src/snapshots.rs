@@ -1,5 +1,5 @@
 use crate::{
-    archive::MAX_ARCHIVE_ENTRY_BYTES, diff::DiffUtil, lore::LoreManager, Ao3Project, Chapter,
+    archive::archive_memory_budget, diff::DiffUtil, lore::LoreManager, Ao3Project, Chapter,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -73,10 +73,10 @@ impl Story {
         decoder.window_log_max(26).map_err(|_| invalid)?;
         let mut raw = Vec::new();
         decoder
-            .take(MAX_ARCHIVE_ENTRY_BYTES as u64 + 1)
+            .take(archive_memory_budget() as u64 + 1)
             .read_to_end(&mut raw)
             .map_err(|_| invalid)?;
-        if raw.len() > MAX_ARCHIVE_ENTRY_BYTES {
+        if raw.len() > archive_memory_budget() {
             return Err(invalid.into());
         }
         let story: Self = serde_json::from_slice(&raw).map_err(|_| invalid)?;
@@ -110,7 +110,7 @@ impl Story {
 impl Ao3Project {
     pub(crate) fn encode_story(&self) -> Result<Vec<u8>, String> {
         let raw = serde_json::to_vec(&Story::capture(self)?).map_err(|e| e.to_string())?;
-        if raw.len() > MAX_ARCHIVE_ENTRY_BYTES {
+        if raw.len() > archive_memory_budget() {
             return Err("Story is too large for a checkpoint.".into());
         }
         zstd::encode_all(raw.as_slice(), 1).map_err(|e| e.to_string())

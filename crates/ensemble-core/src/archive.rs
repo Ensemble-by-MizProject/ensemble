@@ -12,12 +12,37 @@ pub const ZIP_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
 pub const ZIP_EMPTY_MAGIC: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
 pub const ZIP_SPANNED_MAGIC: [u8; 4] = [0x50, 0x4B, 0x07, 0x08];
 
-pub const MAX_COMPRESSED_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
-pub const MAX_DECOMPRESSED_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
-pub const MAX_ARCHIVE_ENTRY_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_ARCHIVE_ENTRIES: usize = 4096;
 pub const MAX_DECOMPRESSION_RATIO: usize = 100;
 const RATIO_CHECK_MIN_BYTES: usize = 1024 * 1024;
+
+// The serializer can hold the workspace, an archive, and decoded entries simultaneously.
+pub(crate) fn archive_memory_budget() -> usize {
+    static BUDGET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BUDGET.get_or_init(|| {
+        let mut system = sysinfo::System::new();
+        system.refresh_memory();
+        (system.total_memory() / 4).clamp(256 * 1024 * 1024, isize::MAX as u64 - 1) as usize
+    })
+}
+
+fn write_archive(dest: &Path, prefix: &[u8], bytes: &[u8]) -> Result<(), String> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let save = || -> std::io::Result<()> {
+        std::fs::create_dir_all(parent)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+        crate::fs_secure::set_private_file_permissions(tmp.path())?;
+        tmp.write_all(prefix)?;
+        tmp.write_all(bytes)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(dest).map_err(|e| e.error)?;
+        Ok(())
+    };
+    save().map_err(|e| format!("Could not save '{}': {e}", dest.display()))
+}
 
 fn is_zip_symlink(unix_mode: Option<u32>) -> bool {
     unix_mode
@@ -43,7 +68,10 @@ fn validate_archive_entry_path(raw: &str) -> Result<String, String> {
     }
     for segment in trimmed.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." {
-            return Err(format!("Archive entry contains invalid path segment: '{}'", raw));
+            return Err(format!(
+                "Archive entry contains invalid path segment: '{}'",
+                raw
+            ));
         }
     }
     Ok(trimmed.to_string())
@@ -81,6 +109,8 @@ fn read_bounded_stream<R: Read>(
                 ));
             }
         }
+        out.try_reserve(n)
+            .map_err(|_| format!("Insufficient memory for {label}"))?;
         out.extend_from_slice(&buf[..n]);
     }
     Ok(out)
@@ -122,14 +152,17 @@ impl ZstdArchive {
     }
 
     // A growing history must never replace the last save with an unreadable archive.
-    fn validate_output(entries: &BTreeMap<String, Vec<u8>>, raw: usize, encoded: usize) -> Result<(), String> {
-        if entries.len() > MAX_ARCHIVE_ENTRIES
-            || entries.values().any(|v| v.len() > MAX_ARCHIVE_ENTRY_BYTES)
-            || raw > MAX_DECOMPRESSED_ARCHIVE_BYTES
-            || encoded > MAX_COMPRESSED_ARCHIVE_BYTES
-            || (raw > RATIO_CHECK_MIN_BYTES && raw > encoded.saturating_mul(MAX_DECOMPRESSION_RATIO))
-        {
-            return Err("Project and history exceed archive limits. The previous file was kept.".into());
+    fn validate_output(
+        entries: &BTreeMap<String, Vec<u8>>,
+        raw: usize,
+        encoded: usize,
+    ) -> Result<(), String> {
+        if entries.len() > MAX_ARCHIVE_ENTRIES {
+            return Err(format!("Project contains more than {MAX_ARCHIVE_ENTRIES} archive entries. The previous file was kept."));
+        }
+        let budget = archive_memory_budget();
+        if raw > budget || encoded > budget {
+            return Err(format!("Project needs more than the archive memory budget ({budget} bytes). The previous file was kept."));
         }
         Ok(())
     }
@@ -146,25 +179,43 @@ impl ZstdArchive {
                 header.set_cksum();
                 builder
                     .append_data(&mut header, &clean_path, Cursor::new(data))
-                    .map_err(|e| format!("Failed to append '{}' to tar builder: {}", clean_path, e))?;
+                    .map_err(|e| {
+                        format!("Failed to append '{}' to tar builder: {}", clean_path, e)
+                    })?;
             }
             builder
                 .finish()
                 .map_err(|e| format!("Failed to finalize tar container: {}", e))?;
         }
         let raw = tar_buf.len();
-        let encoded = zstd::stream::encode_all(Cursor::new(tar_buf), 3)
+        let mut encoded = zstd::stream::encode_all(Cursor::new(tar_buf), 3)
             .map_err(|e| format!("Zstandard compression failed: {}", e))?;
+        // A standard skippable frame keeps repetitive prose readable by ratio-limited readers.
+        let minimum = raw.div_ceil(MAX_DECOMPRESSION_RATIO);
+        if raw > RATIO_CHECK_MIN_BYTES && encoded.len() < minimum {
+            let padding = u32::try_from((minimum - encoded.len()).saturating_sub(8))
+                .map_err(|_| "Zstandard padding exceeds frame capacity")?;
+            encoded.extend_from_slice(&0x184D2A50u32.to_le_bytes());
+            encoded.extend_from_slice(&padding.to_le_bytes());
+            encoded.resize(encoded.len() + padding as usize, 0);
+        }
         Self::validate_output(file_entries, raw, encoded.len())?;
         Ok(encoded)
     }
 
     fn encode_zip(file_entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
+        Self::encode_zip_with_method(file_entries, CompressionMethod::Deflated)
+    }
+
+    fn encode_zip_with_method(
+        file_entries: &BTreeMap<String, Vec<u8>>,
+        method: CompressionMethod,
+    ) -> Result<Vec<u8>, String> {
         let mut zip_buf = Cursor::new(Vec::new());
         {
             let mut zip = ZipWriter::new(&mut zip_buf);
             let options = SimpleFileOptions::default()
-                .compression_method(CompressionMethod::Deflated)
+                .compression_method(method)
                 .unix_permissions(0o600);
             for (rel_path, data) in file_entries {
                 let clean_path = rel_path.trim_start_matches("./").replace('\\', "/");
@@ -176,7 +227,17 @@ impl ZstdArchive {
             zip.finish()
                 .map_err(|e| format!("ZIP finish failed: {}", e))?;
         }
-        let raw = file_entries.values().map(Vec::len).sum();
+        let raw: usize = file_entries.values().map(Vec::len).sum();
+        if method == CompressionMethod::Deflated
+            && raw > RATIO_CHECK_MIN_BYTES
+            && raw
+                > zip_buf
+                    .get_ref()
+                    .len()
+                    .saturating_mul(MAX_DECOMPRESSION_RATIO)
+        {
+            return Self::encode_zip_with_method(file_entries, CompressionMethod::Stored);
+        }
         Self::validate_output(file_entries, raw, zip_buf.get_ref().len())?;
         Ok(zip_buf.into_inner())
     }
@@ -187,9 +248,7 @@ impl ZstdArchive {
         file_entries: &BTreeMap<String, Vec<u8>>,
     ) -> Result<(), String> {
         let compressed = Self::encode_tar_zstd(file_entries)?;
-        let dest = dest_path.as_ref();
-        crate::fs_secure::write_private_file(dest, &compressed)
-            .map_err(|e| format!("Could not write archive '{}': {}", dest.display(), e))
+        write_archive(dest_path.as_ref(), &[], &compressed)
     }
 
     /// Compresses `file_entries` into a standard PKZIP Deflate container (`0x504B0304`).
@@ -198,9 +257,7 @@ impl ZstdArchive {
         file_entries: &BTreeMap<String, Vec<u8>>,
     ) -> Result<(), String> {
         let zip_bytes = Self::encode_zip(file_entries)?;
-        let dest = dest_path.as_ref();
-        crate::fs_secure::write_private_file(dest, &zip_bytes)
-            .map_err(|e| format!("Could not write ZIP archive '{}': {}", dest.display(), e))
+        write_archive(dest_path.as_ref(), &[], &zip_bytes)
     }
 
     /// Compresses `file_entries` into an Ensemble Fanfic File (`.eff`) container prefixed with `EFF_MAGIC`
@@ -219,16 +276,7 @@ impl ZstdArchive {
             Self::encode_zip(&eff_entries)?
         };
 
-        if inner_bytes.len() + EFF_MAGIC.len() > MAX_COMPRESSED_ARCHIVE_BYTES {
-            return Err("Project exceeds the EFF archive size limit.".into());
-        }
-        let mut output = Vec::with_capacity(EFF_MAGIC.len() + inner_bytes.len());
-        output.extend_from_slice(&EFF_MAGIC);
-        output.extend_from_slice(&inner_bytes);
-
-        let dest = dest_path.as_ref();
-        crate::fs_secure::write_private_file(dest, &output)
-            .map_err(|e| format!("Could not write .eff archive '{}': {}", dest.display(), e))
+        write_archive(dest_path.as_ref(), &EFF_MAGIC, &inner_bytes)
     }
 
     /// Decompresses an `.eff` container, Zstandard frame (`0x28B52FFD`), or PKZIP archive (`0x504B0304`) into `BTreeMap`.
@@ -236,27 +284,16 @@ impl ZstdArchive {
         src_path: impl AsRef<Path>,
     ) -> Result<BTreeMap<String, Vec<u8>>, String> {
         let src = src_path.as_ref();
-        let meta = std::fs::metadata(src)
-            .map_err(|e| format!("Could not stat archive '{}': {}", src.display(), e))?;
-        if meta.len() > MAX_COMPRESSED_ARCHIVE_BYTES as u64 {
-            return Err(format!(
-                "Archive '{}' exceeds maximum compressed size ({} bytes)",
-                src.display(),
-                MAX_COMPRESSED_ARCHIVE_BYTES
-            ));
-        }
-
-        let archive_bytes = std::fs::read(src)
-            .map_err(|e| format!("Could not read archive '{}': {}", src.display(), e))?;
+        let mut file =
+            File::open(src).map_err(|e| format!("Cannot open '{}': {e}", src.display()))?;
+        let archive_bytes = read_bounded_stream(
+            &mut file,
+            archive_memory_budget() + EFF_MAGIC.len(),
+            None,
+            "Project archive",
+        )?;
         if archive_bytes.len() < 4 {
             return Err("Archive is smaller than 4-byte magic header".to_string());
-        }
-        if archive_bytes.len() > MAX_COMPRESSED_ARCHIVE_BYTES {
-            return Err(format!(
-                "Archive '{}' exceeds maximum compressed size ({} bytes)",
-                src.display(),
-                MAX_COMPRESSED_ARCHIVE_BYTES
-            ));
         }
 
         let payload = if archive_bytes.len() >= EFF_MAGIC.len()
@@ -277,7 +314,7 @@ impl ZstdArchive {
                 .map_err(|e| format!("Zstandard decoder init failed: {}", e))?;
             let decompressed = read_bounded_stream(
                 &mut decoder,
-                MAX_DECOMPRESSED_ARCHIVE_BYTES,
+                archive_memory_budget(),
                 Some(payload.len()),
                 "Zstandard archive stream",
             )?;
@@ -319,7 +356,10 @@ impl ZstdArchive {
                 continue;
             }
             if !entry_type.is_file() {
-                return Err("TAR archive contains unsupported non-regular entry (symlink/special)".to_string());
+                return Err(
+                    "TAR archive contains unsupported non-regular entry (symlink/special)"
+                        .to_string(),
+                );
             }
             let path_str = entry
                 .path()
@@ -330,24 +370,13 @@ impl ZstdArchive {
             if clean_path.is_empty() {
                 continue;
             }
-            let declared_size = entry.size();
-            if declared_size > MAX_ARCHIVE_ENTRY_BYTES as u64 {
-                return Err(format!(
-                    "TAR entry '{}' exceeds per-entry size cap ({} bytes)",
-                    clean_path, MAX_ARCHIVE_ENTRY_BYTES
-                ));
-            }
-            let mut limited = (&mut entry).take((MAX_ARCHIVE_ENTRY_BYTES + 1) as u64);
-            let data = read_bounded_stream(&mut limited, MAX_ARCHIVE_ENTRY_BYTES, None, &clean_path)?;
-            total_bytes = total_bytes
-                .checked_add(data.len())
-                .ok_or_else(|| "TAR extracted size overflow".to_string())?;
-            if total_bytes > MAX_DECOMPRESSED_ARCHIVE_BYTES {
-                return Err(format!(
-                    "TAR extracted contents exceed maximum allowed size ({} bytes)",
-                    MAX_DECOMPRESSED_ARCHIVE_BYTES
-                ));
-            }
+            let data = read_bounded_stream(
+                &mut entry,
+                archive_memory_budget() - total_bytes,
+                None,
+                &clean_path,
+            )?;
+            total_bytes += data.len();
             out_entries.insert(clean_path, data);
         }
         if out_entries.is_empty() {
@@ -382,7 +411,10 @@ impl ZstdArchive {
                 .map_err(|e| format!("Invalid ZIP entry filename #{}: {}", i, e))?
                 .into_owned();
             if file.is_symlink() || is_zip_symlink(file.unix_mode()) {
-                return Err(format!("ZIP entry '{}' is a symlink (not allowed)", raw_name));
+                return Err(format!(
+                    "ZIP entry '{}' is a symlink (not allowed)",
+                    raw_name
+                ));
             }
             if file.is_dir() {
                 continue;
@@ -391,33 +423,13 @@ impl ZstdArchive {
             if clean_path.is_empty() {
                 continue;
             }
-            if file.size() > MAX_ARCHIVE_ENTRY_BYTES as u64 {
-                return Err(format!(
-                    "ZIP entry '{}' exceeds per-entry size cap ({} bytes)",
-                    clean_path, MAX_ARCHIVE_ENTRY_BYTES
-                ));
-            }
-            let mut limited = (&mut file).take((MAX_ARCHIVE_ENTRY_BYTES + 1) as u64);
-            let data = read_bounded_stream(&mut limited, MAX_ARCHIVE_ENTRY_BYTES, None, &clean_path)?;
-            total_bytes = total_bytes
-                .checked_add(data.len())
-                .ok_or_else(|| "ZIP extracted size overflow".to_string())?;
-            if total_bytes > MAX_DECOMPRESSED_ARCHIVE_BYTES {
-                return Err(format!(
-                    "ZIP extracted contents exceed maximum allowed size ({} bytes)",
-                    MAX_DECOMPRESSED_ARCHIVE_BYTES
-                ));
-            }
-            if let Some(comp_len) = compressed_len {
-                if total_bytes > RATIO_CHECK_MIN_BYTES
-                    && total_bytes > comp_len.max(1).saturating_mul(MAX_DECOMPRESSION_RATIO)
-                {
-                    return Err(format!(
-                        "ZIP archive exceeded maximum decompression ratio ({}x)",
-                        MAX_DECOMPRESSION_RATIO
-                    ));
-                }
-            }
+            let limit = compressed_len.map_or(archive_memory_budget(), |len| {
+                len.saturating_mul(MAX_DECOMPRESSION_RATIO)
+                    .max(RATIO_CHECK_MIN_BYTES)
+                    .min(archive_memory_budget())
+            });
+            let data = read_bounded_stream(&mut file, limit - total_bytes, None, &clean_path)?;
+            total_bytes += data.len();
             out_entries.insert(clean_path, data);
         }
         if out_entries.is_empty() {

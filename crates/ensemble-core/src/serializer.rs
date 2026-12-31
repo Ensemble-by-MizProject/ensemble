@@ -695,6 +695,11 @@ impl ProjectSerializer {
                 cb(25, "Reading legacy JSON project file…");
             }
 
+            if report.file_size > 128 * 1024 * 1024 {
+                report.failed_stage = ValidationStage::FileAccess;
+                report.summary_error = "Legacy JSON projects cannot exceed 128 MiB.".into();
+                return report;
+            }
             let raw_bytes = match fs::read(path_ref) {
                 Ok(b) => b,
                 Err(e) => {

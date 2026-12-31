@@ -5,9 +5,65 @@ use std::path::PathBuf;
 use ensemble_core::{
     init_debug_system, AgenticData, Ao3Project, Chapter, LoreConflict, LoreEntity, LoreGraph,
     LoreGraphBox, LoreGraphFollowup, LoreGraphNode, LoreHistoryEvent, LorePlan, LoreReference,
-    ProjectFormatType, ProjectSerializer, ValidationStage, ZstdArchive,
+    ProjectFormatType, ProjectSaveFormat, ProjectSaveOptions, ProjectSerializer, ValidationStage,
+    ZstdArchive, EFF_MIME_TYPE,
 };
 use tempfile::tempdir;
+
+#[test]
+fn repetitive_chapters_reopen_in_both_formats_and_codecs() {
+    let dir = tempdir().unwrap();
+    let mut project = Ao3Project::new();
+    let mut chapter = Chapter::new("Bulk", 1);
+    chapter.html = "<p>A repeated line of text.</p>".repeat(65_536);
+    project.chapters = vec![chapter];
+    for (format, name) in [
+        (ProjectSaveFormat::Ao3Proj, "bulk.ao3proj"),
+        (ProjectSaveFormat::Eff, "bulk.eff"),
+    ] {
+        let path = dir.path().join(name);
+        for use_zstd in [false, true] {
+            ProjectSerializer::save_with_options(
+                &path,
+                &project,
+                ProjectSaveOptions { format, use_zstd },
+            )
+            .unwrap();
+            let mut restored = Ao3Project::new();
+            ProjectSerializer::load(&path, &mut restored).unwrap();
+            assert_eq!(restored.chapters[0].html, project.chapters[0].html);
+        }
+    }
+}
+
+#[test]
+fn large_history_and_chapter_survive_old_archive_thresholds() {
+    let dir = tempdir().unwrap();
+    let mut entries = BTreeMap::new();
+    entries.insert(
+        "chapters/chapter_1.html".into(),
+        vec![b'a'; 65 * 1024 * 1024],
+    );
+    entries.insert("history/bulk.diff".into(), vec![b'b'; 65 * 1024 * 1024]);
+    let path = dir.path().join("history.eff");
+    ZstdArchive::compress_eff_archive(&path, &entries, false).unwrap();
+    assert!(fs::metadata(&path).unwrap().len() > 128 * 1024 * 1024);
+    let restored = ZstdArchive::decompress_archive(&path).unwrap();
+    entries.insert("mimetype".into(), EFF_MIME_TYPE.as_bytes().to_vec());
+    assert!(entries == restored);
+}
+
+#[test]
+fn rejected_save_preserves_existing_file() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("previous.ao3proj");
+    fs::write(&path, b"previous").unwrap();
+    let entries = (0..=ensemble_core::archive::MAX_ARCHIVE_ENTRIES)
+        .map(|index| (format!("history/{index}.diff"), Vec::new()))
+        .collect();
+    assert!(ZstdArchive::compress_archive(&path, &entries).is_err());
+    assert_eq!(fs::read(path).unwrap(), b"previous");
+}
 
 #[test]
 fn test_project_archive_full_suite() {

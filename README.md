@@ -67,7 +67,7 @@ Ensemble separates domain logic into nine pure Rust crates, linked into a dedica
 
 ## Security & CI Automation
 
-- **Hardened `.ao3proj` Archive Limits:** Archive loading enforces bounded Zstandard/ZIP stream reading (`128 MB` compressed, `256 MB` decompressed, `64 MB` per entry, `4,096` max entries, `100x` max decompression ratio) and rejects absolute paths, drive prefixes, control characters, and `..` traversal segments.
+- **Large projects:** `.ao3proj` and `.eff` use a shared archive budget based on one quarter of system RAM (minimum 256 MiB). A single chapter can use the remaining budget. Readers still check archive paths, entry counts (4,096), and expansion ratios (100× above 1 MiB). Saves write a private temporary file before replacing the previous copy. Older builds may reject projects above their former size limits.
 - **Private File Permissions:** Sensitive config, MCP discovery (`mcp.json`), and IPC socket/pipe paths are written with `0600` permissions on Unix and owner-only DACLs on Windows.
 - **PBKDF2-HMAC-SHA256 v2 Encryption:** Encrypted project/agentic envelopes use authenticated AES-256-CBC + HMAC-SHA256 with `600,000` PBKDF2-HMAC-SHA256 iterations for user passphrases (retaining v1 read compatibility).
 - **Server-Side Path Guards:** Tauri IPC commands verify approved read/write/plugin/skill paths on the backend (`crates/ensemble-tauri/src/path_guard.rs`) and block access to sensitive system directories.
