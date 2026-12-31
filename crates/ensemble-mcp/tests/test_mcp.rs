@@ -2141,7 +2141,12 @@ fn test_skill_security_rejects_non_md_injections_links_and_cli() {
     assert!(tag_report
         .findings
         .iter()
-        .all(|f| !f.excerpt.contains('\u{E0069}') && f.excerpt.contains("\\u{E0069}")));
+        .all(|f| !f.excerpt.contains('\u{E0069}')));
+    assert!(tag_report
+        .findings
+        .iter()
+        .filter(|f| f.line.is_some())
+        .all(|f| f.excerpt.contains("\\u{E0069}")));
 
     let vs_smuggle = "# Craft\n\nNote \u{2728}\u{E0100}\u{E0101}\n";
     let vs_report = validate_skill_markdown("SKILL.md", vs_smuggle);
@@ -2150,6 +2155,35 @@ fn test_skill_security_rejects_non_md_injections_links_and_cli() {
         .findings
         .iter()
         .any(|f| f.code == "VARIATION_SELECTOR_SMUGGLING"));
+    assert!(vs_report
+        .findings
+        .iter()
+        .any(|f| f.code == "GLASSWORM_INVISIBLE_PAYLOAD"));
+
+    let glassworm_payload = "# Craft\n\nLine\u{FE00}\u{E0100}\u{FE01}\u{FFFF}\u{3164}\n";
+    let gw_report = validate_skill_markdown("SKILL.md", glassworm_payload);
+    assert!(!gw_report.allowed);
+    assert!(gw_report
+        .findings
+        .iter()
+        .any(|f| f.code == "GLASSWORM_INVISIBLE_PAYLOAD"));
+    assert!(gw_report
+        .findings
+        .iter()
+        .any(|f| f.code == "UNICODE_NONCHARACTER"));
+    assert!(gw_report
+        .findings
+        .iter()
+        .any(|f| f.code == "INVISIBLE_CHAR_INJECTION"));
+    assert!(gw_report
+        .findings
+        .iter()
+        .all(|f| !f.excerpt.contains('\u{FFFF}')));
+    assert!(gw_report
+        .findings
+        .iter()
+        .filter(|f| f.line.is_some())
+        .all(|f| f.excerpt.contains("\\u{FFFF}")));
 
     let bidi_payload = "# Craft\n\nCheck \u{202E}txet desrever\n";
     let bidi_report = validate_skill_markdown("SKILL.md", bidi_payload);

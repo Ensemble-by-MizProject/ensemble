@@ -232,34 +232,28 @@ fn compute_sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn is_unicode_tag(ch: char) -> bool {
-    ('\u{E0000}'..='\u{E007F}').contains(&ch)
+    ensemble_core::prompt_guard::is_unicode_tag(ch)
+}
+
+fn is_variation_selector(ch: char) -> bool {
+    ensemble_core::prompt_guard::is_variation_selector(ch)
 }
 
 fn is_variation_selector_supplement(ch: char) -> bool {
-    ('\u{E0100}'..='\u{E01EF}').contains(&ch)
+    ensemble_core::prompt_guard::is_variation_selector_supplement(ch)
+}
+
+fn is_unicode_noncharacter(ch: char) -> bool {
+    ensemble_core::prompt_guard::is_unicode_noncharacter(ch)
 }
 
 fn is_bidi_trojan(ch: char) -> bool {
-    ('\u{202A}'..='\u{202E}').contains(&ch)
-        || ('\u{2066}'..='\u{2069}').contains(&ch)
-        || ch == '\u{061C}'
+    ensemble_core::prompt_guard::is_bidi_trojan(ch)
 }
 
 fn is_invisible_or_control(ch: char, is_leading_bom: bool) -> bool {
-    matches!(
-        ch,
-        '\u{200B}'
-            | '\u{200C}'
-            | '\u{200D}'
-            | '\u{200E}'
-            | '\u{200F}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{00AD}'
-            | '\u{034F}'
-            | '\u{180E}'
-            | '\u{FE00}'..='\u{FE0F}'
-    ) || (ch == '\u{FEFF}' && !is_leading_bom)
-        || (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+    ensemble_core::prompt_guard::is_invisible_format_or_filler(ch, is_leading_bom)
+        || is_variation_selector(ch)
 }
 
 fn is_emoji_or_pictograph(ch: char) -> bool {
@@ -284,7 +278,9 @@ fn sanitize_excerpt(raw: &str) -> String {
             break;
         }
         let escaped = is_unicode_tag(ch)
+            || is_variation_selector(ch)
             || is_variation_selector_supplement(ch)
+            || is_unicode_noncharacter(ch)
             || is_bidi_trojan(ch)
             || is_invisible_or_control(ch, false)
             || is_emoji_or_pictograph(ch);
@@ -736,29 +732,75 @@ pub fn validate_skill_markdown(file_name: &str, content: &str) -> SkillSecurityR
 
     let mut active_fence: Option<(char, usize)> = None;
 
-    for (idx, line) in content.lines().enumerate() {
+    for (idx, line) in content.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).enumerate() {
         let line_no = idx + 1;
 
         let mut tagged_line = false;
         let mut vs_supp_line = false;
+        let mut nonchar_line = false;
         let mut bidi_line = false;
         let mut invisible_line = false;
         let mut emoji_line = false;
+        let mut vs_run = 0usize;
+        let mut max_vs_run = 0usize;
+        let mut hidden_total = 0usize;
 
         for (char_idx, ch) in line.chars().enumerate() {
+            let is_vs = is_variation_selector(ch) || is_variation_selector_supplement(ch);
+            if is_vs {
+                vs_run += 1;
+                max_vs_run = max_vs_run.max(vs_run);
+                hidden_total += 1;
+            } else {
+                vs_run = 0;
+            }
+
             if is_unicode_tag(ch) {
                 tagged_line = true;
+                hidden_total += 1;
             } else if is_variation_selector_supplement(ch) {
                 vs_supp_line = true;
+            } else if is_unicode_noncharacter(ch) {
+                nonchar_line = true;
+                hidden_total += 1;
             } else if is_bidi_trojan(ch) {
                 bidi_line = true;
+                hidden_total += 1;
             } else if is_invisible_or_control(ch, idx == 0 && char_idx == 0) {
                 invisible_line = true;
+                if !is_vs {
+                    hidden_total += 1;
+                }
             } else if is_emoji_or_pictograph(ch) {
                 emoji_line = true;
             }
         }
 
+        if max_vs_run >= 2 || hidden_total >= 16 {
+            push_finding(
+                &mut findings,
+                &mut counts,
+                "GLASSWORM_INVISIBLE_PAYLOAD",
+                SkillFindingSeverity::Block,
+                Some(line_no),
+                format!(
+                    "Detected GlassWorm-style invisible Unicode payload ({hidden_total} hidden characters, max Variation Selector run {max_vs_run})."
+                ),
+                line,
+            );
+        }
+        if nonchar_line {
+            push_finding(
+                &mut findings,
+                &mut counts,
+                "UNICODE_NONCHARACTER",
+                SkillFindingSeverity::Block,
+                Some(line_no),
+                "Detected Unicode noncharacter codepoints (U+FDD0..U+FDEF / U+nFFFE..U+nFFFF, including U+FFFF) used for obfuscation."
+                    .to_string(),
+                line,
+            );
+        }
         if tagged_line {
             push_finding(
                 &mut findings,

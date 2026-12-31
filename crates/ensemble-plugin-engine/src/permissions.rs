@@ -1,5 +1,6 @@
 use crate::lexer::ScriptLexer;
 use crate::parser::{AstNode, ScriptParser};
+use ensemble_core::prompt_guard::{scan_strict_invisible_unicode, UnicodeSmugglingFinding};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -169,6 +170,7 @@ fn identify_homograph_lookalike(ch: char) -> (&'static str, Option<char>) {
     };
 
     let script = match cp {
+        0x061C | 0x2000..=0x206F | 0xFEFF => "Zero-Width / BiDi Formatting Control",
         0x0400..=0x052F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => "Cyrillic",
         0x0370..=0x03FF | 0x1F00..=0x1FFF => "Greek",
         0x0530..=0x058F => "Armenian",
@@ -176,7 +178,13 @@ fn identify_homograph_lookalike(ch: char) -> (&'static str, Option<char>) {
         0x0600..=0x06FF => "Arabic",
         0x13A0..=0x13FF => "Cherokee",
         0x0080..=0x024F => "Latin Extended / Diacritic",
-        0x2000..=0x206F | 0xFEFF => "Zero-Width / BiDi Formatting Control",
+        0xFE00..=0xFE0F | 0xE0100..=0xE01EF => "Variation Selector / GlassWorm Steganography",
+        0xE0000..=0xE007F => "Unicode Tag Smuggling",
+        0xFDD0..=0xFDEF => "Unicode Noncharacter",
+        c if (c & 0xFFFF) >= 0xFFFE => "Unicode Noncharacter",
+        0x115F..=0x1160 | 0x3164 | 0xFFA0 | 0x180E | 0x17B4..=0x17B5 => {
+            "Invisible Format / Filler Control"
+        }
         0xFF00..=0xFFEF => "Fullwidth / Halfwidth Form",
         0x0000..=0x0020 | 0x007F => "Control / Whitespace Character",
         _ => "Non-ASCII Unicode",
@@ -388,6 +396,8 @@ pub struct PluginScanReport {
     pub detected_urls: Vec<String>,
     pub detected_domains: Vec<String>,
     pub url_security_findings: Vec<UrlSecurityAnalysis>,
+    #[serde(default)]
+    pub unicode_smuggling_findings: Vec<UnicodeSmugglingFinding>,
 }
 
 pub const LOCAL_SERVICE_WARNING: &str = "Check which program listens on the local port. It could act as a proxy and forward your writing elsewhere. Leave access off unless you trust both the plugin and that program.";
@@ -932,6 +942,7 @@ impl PluginScanner {
             }
         }
 
+        report.unicode_smuggling_findings = scan_strict_invisible_unicode(source_code);
         report.detected_domains.sort();
         report
     }
@@ -1017,9 +1028,29 @@ impl PluginScanner {
             .url_security_findings
             .iter()
             .any(|f| f.violation_summary.is_some());
+        let has_unicode_smuggling = !scan_report.unicode_smuggling_findings.is_empty();
         let requests_outbound_http = ctx.uses_http_get || ctx.uses_http_post;
 
         let mut risk_reasons = Vec::new();
+        if has_unicode_smuggling {
+            let summary_parts: Vec<String> = scan_report
+                .unicode_smuggling_findings
+                .iter()
+                .take(4)
+                .map(|f| {
+                    format!(
+                        "{} (line {}, {})",
+                        f.code,
+                        f.line,
+                        f.sample_codepoints.join(", ")
+                    )
+                })
+                .collect();
+            risk_reasons.push(format!(
+                "Contains hidden Unicode smuggling characters (GlassWorm / Trojan Source risk): {}. Plugin is quarantined and blocked from loading.",
+                summary_parts.join("; ")
+            ));
+        }
         if scan_report.has_local_host() {
             risk_reasons.push(LOCAL_SERVICE_WARNING.to_string());
         }
@@ -1107,6 +1138,7 @@ impl PluginScanner {
 
         let risk_level = if !syntax_valid
             || has_url_violation
+            || has_unicode_smuggling
             || (scan_report.uses_editor_read && ctx.uses_http_post)
             || (scan_report.uses_external_files && ctx.uses_http_post)
             || (scan_report.uses_clipboard_read

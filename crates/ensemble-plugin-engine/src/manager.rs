@@ -385,6 +385,62 @@ impl PluginManager {
         }
 
         meta.scan_report = PluginScanner::scan_script(source_code);
+        if !meta.scan_report.unicode_smuggling_findings.is_empty() {
+            let details: Vec<String> = meta
+                .scan_report
+                .unicode_smuggling_findings
+                .iter()
+                .take(4)
+                .map(|f| {
+                    format!(
+                        "{} on line {} ({})",
+                        f.code,
+                        f.line,
+                        f.sample_codepoints.join(", ")
+                    )
+                })
+                .collect();
+            let reason = format!(
+                "Quarantined before execution: detected invisible Unicode smuggling characters (GlassWorm / Trojan Source risk): {}.",
+                details.join("; ")
+            );
+            meta.quarantined = true;
+            meta.enabled = false;
+            meta.quarantine_reason = reason.clone();
+            meta.last_error = reason.clone();
+
+            let secret = if secret_uidp_override.is_empty() {
+                self.get_or_create_secret_uidp(plugin_id)
+            } else {
+                secret_uidp_override.to_string()
+            };
+            let sandbox = PluginSandbox::new(plugin_id, &secret);
+            sandbox.set_plugin_name(meta.name.clone());
+            sandbox.set_permissions(meta.permissions.clone());
+            let guard = ResourceGuard::new(ResourceLimits::default());
+            let plugin_name = meta.name.clone();
+
+            self.instances.insert(
+                plugin_id.to_string(),
+                LoadedPluginInstance {
+                    meta,
+                    secret_uidp: secret,
+                    sandbox,
+                    guard,
+                    evaluator: None,
+                    program: None,
+                },
+            );
+            self.emitted_quarantines.push(SecurityQuarantineEvent {
+                plugin_id: plugin_id.to_string(),
+                plugin_name,
+                reason: reason.clone(),
+                target_url: String::new(),
+            });
+            PluginLogger::log_event(plugin_id, "SECURITY", "unicode_quarantine", false, &reason);
+            self.save_manifest();
+            return Err(reason);
+        }
         for d in &meta.scan_report.detected_domains {
             meta.permissions
                 .allowed_domains

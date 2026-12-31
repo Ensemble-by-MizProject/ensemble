@@ -78,6 +78,71 @@ jobs:
           fi
           echo "Verified zero unexpected script extensions under resources/agent-kit."
 
+      - name: Scan Source Tree for Invisible Unicode (GlassWorm)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          ROOTS = ("crates", "src", "resources", ".github")
+          EXTS = {".rs", ".ts", ".tsx", ".js", ".mjs", ".yml", ".yaml", ".er"}
+          hits = []
+
+          def is_always_bad(cp):
+              return (
+                  (0xFE00 <= cp <= 0xFE0D)
+                  or (0xE0100 <= cp <= 0xE01EF)
+                  or (0xE0000 <= cp <= 0xE007F)
+                  or (0x202A <= cp <= 0x202E)
+                  or (0x2066 <= cp <= 0x2069)
+                  or cp == 0x061C
+                  or (0xFDD0 <= cp <= 0xFDEF)
+                  or ((cp & 0xFFFF) >= 0xFFFE)
+              )
+
+          def is_emoji_base(cp):
+              return (0x2600 <= cp <= 0x27BF) or (0x1F000 <= cp <= 0x1FAFF)
+
+          for root in ROOTS:
+              p = pathlib.Path(root)
+              if not p.exists():
+                  continue
+              for f in sorted(p.rglob("*")):
+                  if not f.is_file() or f.suffix.lower() not in EXTS:
+                      continue
+                  try:
+                      text = f.read_text(encoding="utf-8")
+                  except UnicodeDecodeError:
+                      continue
+                  for line_no, line in enumerate(text.split("\n"), 1):
+                      bad = set()
+                      vs_run = 0
+                      prev_cp = None
+                      for ch in line:
+                          cp = ord(ch)
+                          is_vs = (0xFE00 <= cp <= 0xFE0F) or (0xE0100 <= cp <= 0xE01EF)
+                          if is_vs:
+                              vs_run += 1
+                              if vs_run >= 2:
+                                  bad.add(f"U+{cp:04X}(run)")
+                          else:
+                              vs_run = 0
+                          if is_always_bad(cp):
+                              bad.add(f"U+{cp:04X}")
+                          elif cp == 0xFE0F and (prev_cp is None or not is_emoji_base(prev_cp)):
+                              bad.add("U+FE0F")
+                          prev_cp = cp
+                      if bad:
+                          hits.append(f"{f}:{line_no}: {', '.join(sorted(bad))}")
+
+          if hits:
+              print("::error::Detected invisible/GlassWorm Unicode characters in source files:")
+              for h in hits[:40]:
+                  print("  " + h)
+              sys.exit(1)
+          print("Zero GlassWorm/invisible Unicode characters found across scanned source files.")
+          PY
+
       - name: Scan Skills Tree for Malicious Instructions
         run: cargo run --locked -p ensemble-mcp --bin skill-scanner -- resources/agent-kit/skills resources/agent-kit/agy-plugin/rules
 

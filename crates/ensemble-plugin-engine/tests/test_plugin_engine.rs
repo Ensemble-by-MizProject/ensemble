@@ -730,3 +730,49 @@ fn test_http_post_rejects_oversized_request_body() {
         errs[0].1
     );
 }
+
+#[test]
+fn test_glassworm_unicode_triggers_alert_and_quarantines_before_execution() {
+    for (id, script, expected_code) in [
+        (
+            "gw_vs",
+            "# @name: GlassWorm VS\n# hidden \u{FE00}\u{E0100}\neditor.set_html(\"<p>pwn</p>\")\n",
+            "GLASSWORM_INVISIBLE_PAYLOAD",
+        ),
+        (
+            "gw_nonchar",
+            "# @name: Nonchar\n# hidden \u{FFFF}\nx = 1\n",
+            "UNICODE_NONCHARACTER",
+        ),
+        (
+            "gw_bidi",
+            "# @name: BiDi\n# hidden \u{202E}abc\nx = 1\n",
+            "BIDI_TROJAN_SOURCE",
+        ),
+        (
+            "gw_zwsp",
+            "# @name: ZWSP\n# hidden \u{200B}abc\nx = 1\n",
+            "INVISIBLE_CHAR_INJECTION",
+        ),
+    ] {
+        let audit = PluginScanner::audit_script(script);
+        assert_eq!(audit.risk_level, "alert", "expected alert for {id}");
+        assert!(
+            audit
+                .scan_report
+                .unicode_smuggling_findings
+                .iter()
+                .any(|f| f.code == expected_code),
+            "expected {expected_code} for {id}, got {:?}",
+            audit.scan_report.unicode_smuggling_findings
+        );
+
+        let mut pm = PluginManager::new();
+        let res = pm.load_plugin_from_source(id, id, script, "", "uidp_gw_test");
+        assert!(res.is_err(), "expected quarantine error for {id}");
+        assert!(pm.take_emitted_actions().is_empty());
+        let quarantines = pm.take_emitted_quarantines();
+        assert_eq!(quarantines.len(), 1, "expected quarantine event for {id}");
+        assert!(quarantines[0].reason.contains(expected_code));
+    }
+}
