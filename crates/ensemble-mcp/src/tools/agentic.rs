@@ -110,6 +110,8 @@ pub struct ListAgentChatsArgs {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadAgentChatArgs {
+    /// One-use ID from the current prompt. Returns attached images instead of history.
+    pub attachment_id: Option<String>,
     /// Conversation ID to read (for example 'chat-a1b2c3d4').
     pub chat_id: String,
     /// Optional project key override. Defaults to the currently open project.
@@ -727,6 +729,12 @@ impl EnsembleMcpService {
             Ok(id) => id,
             Err(err) => return err_text(err),
         };
+        if let Some(ticket) = args.attachment_id {
+            return match self.handler.chat_images.read(&chat_id, &ticket) {
+                Some(images) => CallToolResult::success(images),
+                None => err_text("The attachment expired or belongs to another chat."),
+            };
+        }
         let project_key = args
             .project_key
             .map(|s| s.trim().to_string())

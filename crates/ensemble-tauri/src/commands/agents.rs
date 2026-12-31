@@ -553,6 +553,7 @@ fn build_studio_context(
     };
 
     StudioPromptContext {
+        images: None,
         chat_id: Some(conv.chat_id.clone()),
         project_title,
         active_chapter_title,
@@ -1240,6 +1241,8 @@ fn wrap_follow_up_prompt(topic: &str) -> String {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendAgentMessagePayload {
+    #[serde(default)]
+    pub images: Vec<String>,
     pub turn_id: String,
     pub project_key: String,
     #[serde(default)]
@@ -1413,7 +1416,7 @@ pub async fn agents_send_message(
     };
     let has_live_session = conv.provider_sessions.contains_key(&session_key_for_check);
 
-    let studio_context = build_studio_context(
+    let mut studio_context = build_studio_context(
         &state,
         &conv,
         &payload.project_key,
@@ -1422,6 +1425,8 @@ pub async fn agents_send_message(
         !conv.agent_titled && !conv.title_locked_by_user,
         !has_live_session,
     );
+    studio_context.images = state.handler.chat_images.prepare(&conv.chat_id, payload.images).await
+        .map_err(AppError::Validation)?;
 
     let now = Utc::now().to_rfc3339();
     conv.updated_at = now.clone();
@@ -1812,6 +1817,9 @@ pub async fn agents_send_message(
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunHaa2aTurnPayload {
+    #[serde(default)]
+    pub images: Vec<String>,
+    pub max_autonomous_calls: Option<u8>,
     pub turn_id: String,
     pub project_key: String,
     #[serde(default)]
@@ -1822,12 +1830,6 @@ pub struct RunHaa2aTurnPayload {
     pub participants: Vec<AgentParticipantConfig>,
     #[serde(default)]
     pub plan_and_execute: bool,
-    pub lead_alias: Option<String>,
-    pub lead_provider: Option<String>,
-    pub lead_model: Option<String>,
-    pub executor_alias: Option<String>,
-    pub executor_provider: Option<String>,
-    pub executor_model: Option<String>,
     pub max_review_rounds: Option<u8>,
     #[serde(default)]
     pub referenced_chat_ids: Vec<String>,
@@ -1846,9 +1848,9 @@ pub async fn agents_run_haa2a_turn(
     app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<RunHaa2aTurnResponse> {
-    let pid = payload.lead_provider.clone()
-        .or_else(|| payload.participants.first().map(|p| p.provider_id.clone()))
-        .unwrap_or_else(|| "antigravity".into());
+    let lead = payload.participants.iter().find(|p| p.enabled).cloned()
+        .ok_or_else(|| AppError::Validation("Enable a HAA2A participant first.".into()))?;
+    let pid = lead.provider_id.clone();
     let (_default_model, default_mode, default_effort, chromium_path, mcp_access_mode) =
         ensure_ai_enabled(&pid)?;
     let trimmed_prompt = payload.prompt.trim().to_string();
@@ -1870,6 +1872,12 @@ pub async fn agents_run_haa2a_turn(
         Some(SlashCommand::Compact(_)) | None => (trimmed_prompt.clone(), payload.plan_and_execute),
     };
 
+    let drafter = if effective_plan_and_execute {
+        Some(payload.participants.iter().find(|p| p.enabled && p.alias.trim().eq_ignore_ascii_case("Drafter"))
+            .cloned().ok_or_else(|| AppError::Validation("Enable Drafter to run /plan in HAA2A.".into()))?)
+    } else {
+        None
+    };
     let execution_mode = payload
         .execution_mode
         .as_deref()
@@ -1898,7 +1906,7 @@ pub async fn agents_run_haa2a_turn(
     if auto_compact_on && active_conversational_message_count(&conv) > 0 {
         let pre_diag = compute_context_diagnostics(
             &conv,
-            payload.lead_model.as_deref(),
+            lead.model.as_deref(),
             preferences,
         );
         if pre_diag.percent_used >= f64::from(auto_compact_pct) {
@@ -1918,7 +1926,7 @@ pub async fn agents_run_haa2a_turn(
                 &mut conv,
                 None,
                 &pid,
-                payload.lead_model.clone(),
+                lead.model.clone(),
                 true,
             )
             .await;
@@ -1927,7 +1935,7 @@ pub async fn agents_run_haa2a_turn(
 
     let history_inputs = build_haa2a_history_inputs(&conv);
     let stats_summary = format_conv_stats_summary(&conv);
-    let studio_context = build_studio_context(
+    let mut studio_context = build_studio_context(
         &state,
         &conv,
         &payload.project_key,
@@ -1936,6 +1944,8 @@ pub async fn agents_run_haa2a_turn(
         !conv.agent_titled && !conv.title_locked_by_user,
         conv.compacted_summary.is_some(),
     );
+    studio_context.images = state.handler.chat_images.prepare(&conv.chat_id, payload.images).await
+        .map_err(AppError::Validation)?;
 
     conv.messages.push(AgentChatMessageRecord {
         id: format!("{}-user", payload.turn_id),
@@ -1964,7 +1974,7 @@ pub async fn agents_run_haa2a_turn(
 
     let registry_bg = enabled_registry(&state);
     let initial_phase = if effective_plan_and_execute {
-        "Room planning and delegating to executor...".to_string()
+        "Planning with Drafter...".to_string()
     } else {
         "Running group chat turn...".to_string()
     };
@@ -2056,26 +2066,19 @@ pub async fn agents_run_haa2a_turn(
             let _ = emit_handle.emit("agent-chat-stream", &event);
         });
 
-        let exec_res = if effective_plan_and_execute {
-            let lead_provider = payload.lead_provider.unwrap_or_else(|| pid.clone());
-            let executor_provider = payload.executor_provider.unwrap_or_else(|| pid.clone());
+        let exec_res = if let Some(drafter) = drafter {
+            let room = registry_bg.filtered(|id| id == lead.provider_id || id == drafter.provider_id);
             run_haa2a_plan_and_execute(
-                &registry_bg,
+                &room,
                 Haa2aPlanExecuteRequest {
                     turn_id: turn_id_bg.clone(),
                     prompt: effective_prompt,
-                    lead_provider,
-                    lead_model: payload.lead_model.filter(|s| !s.trim().is_empty()),
-                    lead_alias: payload
-                        .lead_alias
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or_else(|| "Lead".to_string()),
-                    executor_provider,
-                    executor_model: payload.executor_model.filter(|s| !s.trim().is_empty()),
-                    executor_alias: payload
-                        .executor_alias
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or_else(|| "Executor".to_string()),
+                    lead_provider: lead.provider_id,
+                    lead_model: lead.model,
+                    lead_alias: lead.alias,
+                    executor_provider: drafter.provider_id,
+                    executor_model: drafter.model,
+                    executor_alias: drafter.alias,
                     history: history_inputs,
                     effort: default_effort,
                     execution_mode,
@@ -2097,6 +2100,7 @@ pub async fn agents_run_haa2a_turn(
             run_haa2a_discussion(
                 &registry_bg,
                 Haa2aTurnRequest {
+                    max_autonomous_calls: payload.max_autonomous_calls,
                     turn_id: turn_id_bg.clone(),
                     prompt: effective_prompt,
                     order,

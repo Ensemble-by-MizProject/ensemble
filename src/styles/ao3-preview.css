@@ -1,0 +1,165 @@
+@layer ao3-base, workskin, reversi-override, preview-tools;
+
+@layer ao3-base {
+  :host {
+    all: initial;
+    display: block;
+    min-height: 100%;
+    color-scheme: light dark;
+  }
+
+  #ao3-preview-surface {
+    --ao3-bg: #ffffff;
+    --ao3-fg: #2a2a2a;
+    --ao3-muted: #595959;
+    --ao3-border: #d4d4d4;
+    --ao3-heading: #1a1a1a;
+    --ao3-link: #990000;
+    --ao3-code-bg: #f3f3f3;
+    --ao3-find-bg: #fde68a;
+    --ao3-find-fg: #1a1a1a;
+    --ao3-find-curr-bg: #990000;
+    --ao3-find-curr-fg: #fff8f7;
+    --ao3-sync-bar: #990000;
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background-color: var(--ao3-bg);
+    color: var(--ao3-fg);
+    font-family: "Lucida Grande", "Lucida Sans Unicode", Verdana, Helvetica, sans-serif;
+    font-size: 16px;
+    line-height: 1.55;
+  }
+
+  #workskin {
+    box-sizing: border-box;
+    max-width: 52rem;
+    margin: 0 auto;
+    padding: 1.25rem 2rem 2.5rem;
+    background-color: var(--ao3-bg);
+    color: var(--ao3-fg);
+    min-height: 100%;
+  }
+
+  #workskin *, #workskin *::before, #workskin *::after {
+    box-sizing: border-box;
+  }
+
+  #chapter-title {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--ao3-heading);
+    margin: 0 0 1.25rem 0;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--ao3-border);
+  }
+
+  #chapter-content {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 1rem;
+    line-height: 1.65;
+  }
+
+  #chapter-content p {
+    margin: 0 0 0.9em 0;
+    text-indent: 0;
+  }
+
+  #chapter-content h1,
+  #chapter-content h2,
+  #chapter-content h3,
+  #chapter-content h4,
+  #chapter-content h5,
+  #chapter-content h6 {
+    color: var(--ao3-heading);
+    margin: 1.35em 0 0.5em 0;
+    line-height: 1.3;
+  }
+
+  #chapter-content a {
+    color: var(--ao3-link);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  #chapter-content blockquote {
+    margin: 1em 1.75em;
+    padding-left: 1em;
+    border-left: 3px solid var(--ao3-border);
+    font-style: italic;
+  }
+
+  #chapter-content hr {
+    border: 0;
+    border-top: 1px solid var(--ao3-border);
+    margin: 1.5em auto;
+    width: 45%;
+  }
+
+  #chapter-content pre {
+    white-space: pre-wrap;
+    font-family: monospace;
+    background: var(--ao3-code-bg);
+    padding: 0.75em;
+    border-radius: 4px;
+  }
+
+  #chapter-content img {
+    max-width: 100%;
+    height: auto;
+  }
+
+  #workskin span[class*="box"],
+  #workskin span[class*="-box"],
+  #workskin span[class*="card"] {
+    display: inline-block;
+    width: 100%;
+  }
+
+  .preview-empty-hint {
+    color: var(--ao3-muted);
+    font-style: italic;
+  }
+}
+
+@layer workskin {}
+
+@layer reversi-override {
+  #ao3-preview-surface[data-ao3-preview="reversi"] {
+    --ao3-bg: #272727;
+    --ao3-fg: #eaeaea;
+    --ao3-muted: #b8b8b8;
+    --ao3-border: #4a4a4a;
+    --ao3-heading: #ffffff;
+    --ao3-link: #f07a7a;
+    --ao3-code-bg: #1e1e1e;
+    --ao3-find-bg: #5c4314;
+    --ao3-find-fg: #fef3c7;
+    --ao3-find-curr-bg: #990000;
+    --ao3-find-curr-fg: #fff8f7;
+    --ao3-sync-bar: #f07a7a;
+  }
+}
+
+@layer preview-tools {
+  mark.ao3-find-match {
+    background-color: var(--ao3-find-bg);
+    color: var(--ao3-find-fg);
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+
+  mark.ao3-find-match.is-current {
+    background-color: var(--ao3-find-curr-bg);
+    color: var(--ao3-find-curr-fg);
+    outline: 2px solid var(--ao3-find-curr-bg);
+  }
+
+  #chapter-content > .ao3-sync-active {
+    box-shadow: inset 3px 0 0 var(--ao3-sync-bar);
+    padding-left: 8px;
+    margin-left: -8px;
+    border-radius: 2px;
+  }
+}

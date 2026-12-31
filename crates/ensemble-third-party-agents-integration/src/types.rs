@@ -70,6 +70,8 @@ impl Haa2aTurnOrder {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StudioPromptContext {
+    #[serde(skip)]
+    pub images: Option<std::sync::Arc<ensemble_mcp::chat_images::ChatImages>>,
     #[serde(default)]
     pub chat_id: Option<String>,
     #[serde(default)]
@@ -462,6 +464,8 @@ pub struct Haa2aMessageInput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Haa2aTurnRequest {
+    #[serde(default)]
+    pub max_autonomous_calls: Option<u8>,
     pub turn_id: String,
     pub prompt: String,
     pub order: Haa2aTurnOrder,

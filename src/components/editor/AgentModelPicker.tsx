@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import type { AgentModelInfoDto } from "../../types/ipc";
 import { Icon } from "../ui/Icon";
@@ -7,7 +7,7 @@ export interface AgentModelPickerProps {
   label?: string;
   value: string;
   models: AgentModelInfoDto[];
-  onChange: (modelId: string) => void;
+  onChange: (modelId: string, providerId?: string) => void;
   onRefresh?: () => void;
   onViewUsage?: () => void;
   align?: "left" | "right";
@@ -26,6 +26,7 @@ interface ModelTier {
 
 interface ModelFamily {
   key: string;
+  providerId: string;
   name: string;
   group: string;
   icon: string;
@@ -85,6 +86,7 @@ function groupModels(models: AgentModelInfoDto[]): ModelFamily[] {
     } else {
       map.set(key, {
         key,
+        providerId: m.providerId,
         name: familyName,
         group: m.group || "Models",
         icon: familyIcon(m.group || "", m.isOrchestrator),
@@ -137,6 +139,31 @@ export function AgentModelPicker({
   const [open, setOpen] = useState(false);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const trigger = wrapRef.current?.querySelector("button");
+    const panel = trigger?.closest(".agent-drawer__config-body");
+    if (!open || !menu || !trigger || !panel) return;
+    const position = () => {
+      const rect = trigger.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom;
+      const up = below < Math.min(310, rect.top);
+      menu.style.position = "fixed";
+      menu.style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
+      menu.style.top = up ? "auto" : `${rect.bottom + 4}px`;
+      menu.style.bottom = up ? `${window.innerHeight - rect.top + 4}px` : "auto";
+      menu.style.maxHeight = `${Math.min(310, (up ? rect.top : below) - 12)}px`;
+    };
+    position();
+    window.addEventListener("resize", position);
+    panel.addEventListener("scroll", position);
+    return () => {
+      window.removeEventListener("resize", position);
+      panel.removeEventListener("scroll", position);
+    };
+  }, [open]);
 
   const families = useMemo(() => groupModels(models), [models]);
 
@@ -211,6 +238,7 @@ export function AgentModelPicker({
       {open && (
         <div
           className={`model-picker__menu is-align-${align}${placement === "up" ? " is-placement-up" : ""}`}
+          ref={menuRef}
           role="menu"
           aria-label={t("modelPicker.heading")}
         >
@@ -267,7 +295,7 @@ export function AgentModelPicker({
                       if (multiTier) {
                         setExpandedKey((prev) => (prev === fam.key ? null : fam.key));
                       } else if (activeTier) {
-                        onChange(activeTier.id);
+                        onChange(activeTier.id, fam.providerId);
                         setOpen(false);
                       }
                     }}
@@ -304,7 +332,7 @@ export function AgentModelPicker({
                             aria-checked={selected}
                             className={`model-picker__subrow${selected ? " is-selected" : ""}`}
                             onClick={() => {
-                              onChange(tier.id);
+                              onChange(tier.id, fam.providerId);
                               setOpen(false);
                             }}
                           >

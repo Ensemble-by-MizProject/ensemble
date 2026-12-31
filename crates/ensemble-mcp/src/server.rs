@@ -101,6 +101,8 @@ type SimpleListeners = Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>;
 type ChapterDeletedListeners = Mutex<Vec<Arc<dyn Fn(usize, Chapter) + Send + Sync>>>;
 
 pub struct McpHandler {
+    pub chat_images: crate::chat_images::ImageStore,
+    pub preview: crate::preview::PreviewRenderer,
     server_state: Arc<Mutex<ServerSharedState>>,
     workspace: Arc<Mutex<McpWorkspaceState>>,
     security: Arc<McpSecurityManager>,
@@ -117,6 +119,8 @@ impl McpHandler {
 
     pub fn new_with_config(server: &McpServer, config: McpSecurityConfig) -> Arc<Self> {
         let handler = Arc::new(Self {
+            chat_images: Default::default(),
+            preview: Default::default(),
             server_state: Arc::clone(&server.state),
             workspace: Arc::new(Mutex::new(McpWorkspaceState::default())),
             security: Arc::new(McpSecurityManager::new(config)),
@@ -730,6 +734,8 @@ impl McpServer {
             return h;
         }
         let h = Arc::new(McpHandler {
+            chat_images: Default::default(),
+            preview: Default::default(),
             server_state: Arc::clone(&self.state),
             workspace: Arc::new(Mutex::new(McpWorkspaceState::default())),
             security: Arc::new(McpSecurityManager::default()),

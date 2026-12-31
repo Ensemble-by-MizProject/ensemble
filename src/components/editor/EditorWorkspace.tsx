@@ -13,6 +13,7 @@ import type { Editor } from "@tiptap/react";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { copyToClipboard, readFromClipboard } from "../../lib/tauri";
 import type {
+  ChapterSummaryDto,
   ContextMenuStyle,
   DiagnosticItemDto,
   EditorMode,
@@ -35,6 +36,7 @@ import { CodeEditorPane, type CodeEditorPaneHandle } from "./CodeEditorPane";
 import { FormattingToolbar } from "./FormattingToolbar";
 import { DiagnosticsBanner } from "./DiagnosticsBanner";
 import { FindReplaceBar } from "./FindReplaceBar";
+import { PreviewCaptures } from "./PreviewCaptures";
 import {
   Ao3LivePreview,
   type Ao3LivePreviewHandle,
@@ -46,6 +48,7 @@ export interface EditorWorkspaceProps {
   searchTarget?: SearchTarget | null;
   onSearchHandled?: (selected: boolean) => void;
   chapterId: string;
+  chapters: ChapterSummaryDto[];
   chapterTitle: string;
   chapterHtml: string;
   workSkinCss: string;
@@ -96,6 +99,7 @@ const MODE_TABS: { id: EditorMode; labelKey: TranslationKey; icon: string }[] = 
 ];
 
 export function EditorWorkspace({
+  chapters,
   searchTarget,
   onSearchHandled,
   chapterId,
@@ -985,6 +989,7 @@ export function EditorWorkspace({
         </div>
 
         <div className="editor-mode-bar-actions">
+          <PreviewCaptures chapters={chapters} />
           {activeMode === "html" && onFormatHtml && (
             <button
               type="button"

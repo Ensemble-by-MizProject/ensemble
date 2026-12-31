@@ -137,12 +137,16 @@ impl Server {
             req.chapter_context.as_deref(),
             req.studio_context.as_ref(),
         );
+        let mut input = vec![json!({"type":"text","text":text})];
+        if let Some(images) = req.studio_context.as_ref().and_then(|ctx| ctx.images.as_ref()) {
+            input.extend(images.urls().iter().map(|url| json!({"type":"image","url":url})));
+        }
         let response = self
             .call(
                 "turn/start",
                 json!({
                     "threadId": thread_id,
-                    "input": [{"type":"text","text":text}],
+                    "input": input,
                     "effort": req.effort.as_str()
                 }),
             )

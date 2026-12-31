@@ -1,6 +1,7 @@
 /* Editorial Material 3 Editor Workspace, Engines & AO3 Live Preview */
 
 .editor-workspace {
+  container: editor / inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -264,6 +265,7 @@
 
 .toolbar-pill-btn {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 4px;
   height: 28px;
@@ -1167,6 +1169,10 @@
   background: var(--color-surface-base);
 }
 
+.editor-split-container.has-preview .editor-panes-column {
+  max-width: calc(100% - 245px);
+}
+
 .editor-pane-subheader {
   display: flex;
   align-items: center;
@@ -1797,12 +1803,13 @@
   }
 }
 
-@media (max-width: 780px) {
+@container editor (max-width: 540px) {
   .editor-split-container.has-preview {
     flex-direction: column;
   }
 
-  .editor-panes-column {
+  .editor-split-container.has-preview .editor-panes-column {
+    max-width: none;
     flex-basis: 52% !important;
   }
 
@@ -1813,6 +1820,38 @@
   .editor-preview-column {
     min-width: 0;
     border-top: 1px solid var(--color-border-subtle);
+  }
+}
+
+@container editor (max-width: 350px) {
+  .formatting-toolbar {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+
+  .formatting-toolbar > .toolbar-divider {
+    display: none;
+  }
+
+  .toolbar-pill-btn {
+    padding-inline: 5px;
+    gap: 2px;
+    font-size: 11px;
+  }
+
+  .editor-mode-bar {
+    padding-inline: 6px;
+  }
+
+  .editor-mode-tab {
+    padding-inline: 5px;
+    gap: 3px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .editor-mode-tab .material-symbols-rounded {
+    display: none;
   }
 }
 

@@ -2065,6 +2065,7 @@ export function App() {
             </WorkspaceSidebar>
 
             <EditorWorkspace
+              chapters={workspace.chapters}
               searchTarget={searchTarget}
               onSearchHandled={handleSearchHandled}
               chapterId={workspace.activeChapter?.id ?? "empty-chapter"}
@@ -2474,6 +2475,7 @@ export function App() {
       />
 
       <UndoToast
+        className={view === "editor" && themeState.settings.editorAgentPanelOpen ? "beside-chat" : ""}
         visible={toast.visible}
         message={toast.message}
         tone={toast.tone}

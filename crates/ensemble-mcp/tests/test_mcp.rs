@@ -143,6 +143,7 @@ impl IpcTestClient {
     }
 
     async fn request(&mut self, method: &str, params: Value) -> Value {
+        let timeout = if params["name"] == "get_preview_screenshot" { 25 } else { 5 };
         let id = self.next_id;
         self.next_id += 1;
         let payload = json!({
@@ -158,7 +159,7 @@ impl IpcTestClient {
         self.writer.flush().await.expect("flush req");
 
         loop {
-            let line = tokio::time::timeout(Duration::from_secs(5), self.reader.next_line())
+            let line = tokio::time::timeout(Duration::from_secs(timeout), self.reader.next_line())
                 .await
                 .expect("ipc read timeout")
                 .expect("ipc read io")
@@ -712,6 +713,45 @@ fn test_security_modes_kill_switch_and_ask_before_write_grants() {
 }
 
 #[test]
+#[ignore = "requires CHROMIUM_PATH pointing to a headless Chromium browser"]
+fn preview_capture_matches_author_png_and_preserves_offload() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let _guard = TEST_SERIAL_LOCK.lock();
+    let browser = std::env::var("CHROMIUM_PATH").expect("set CHROMIUM_PATH");
+    let _env = TestEnv::new();
+    let server = McpServer::new();
+    let handler = McpHandler::new(&server);
+    let mut project = make_sample_project_with_two_chapters();
+    project.work_skin_css = "@media(max-width:500px){#workskin{background:#123456}}".into();
+    handler.set_project(Some(project));
+    let shot = Arc::new(Mutex::new(String::new()));
+    let copy = shot.clone();
+    handler.preview.configure(move || Some(browser.clone()), move |capture| {
+        *copy.lock() = capture.png.clone();
+        Ok(())
+    });
+    assert!(server.start(0));
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let mut client = IpcTestClient::connect(&server.ipc_path(), "Screenshot", "1").await;
+        for (width, height, theme, color) in [(390,844,"default",[18,52,86]), (1280,800,"reversi",[39,39,39])] {
+            let resp = client.request("tools/call", json!({
+                "name":"get_preview_screenshot",
+                "arguments":{"chapterIndex":1,"width":width,"height":height,"theme":theme}
+            })).await;
+            let block = &resp["result"]["content"][1];
+            assert_eq!(block["mimeType"], "image/png", "{resp}");
+            assert_eq!(block["data"], *shot.lock());
+            let bytes = STANDARD.decode(block["data"].as_str().unwrap()).unwrap();
+            let image = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            assert_eq!(image.dimensions(), (width, height));
+            assert_eq!(image.get_pixel(2,2).0, color);
+        }
+        assert_eq!(handler.with_project(|p| p.chapters[1].unloaded), Some(true));
+    });
+    server.stop();
+}
+
+#[test]
 fn test_deprecated_conditional_tools_and_escaping() {
     let _guard = TEST_SERIAL_LOCK.lock();
     let env = TestEnv::new();
@@ -752,10 +792,11 @@ fn test_deprecated_conditional_tools_and_escaping() {
         assert!(save_err);
         assert!(save_res.to_string().contains("deprecated"));
 
-        // Migrating get_preview_screenshot
         let (shot_res, shot_err) = client.call_tool("get_preview_screenshot", json!({})).await;
         assert!(shot_err);
-        assert!(shot_res.to_string().to_lowercase().contains("migrat"));
+        assert!(shot_res.to_string().contains("Chromium"));
+        let (bad_size, err) = client.call_tool("get_preview_screenshot", json!({"width": 99999})).await;
+        assert!(err && bad_size.to_string().contains("width"));
 
         // Attribute escaping in insert_image_embed
         let (img_res, img_err) = client
@@ -2843,7 +2884,7 @@ fn test_every_read_only_hint_tool_preserves_project_digest() {
             };
             let (res, is_err) = client.call_tool(tool_name, args).await;
             if tool_name == "get_preview_screenshot" {
-                assert!(is_err, "deprecated preview screenshot should return migration error");
+                assert!(is_err && res.to_string().contains("Chromium"));
                 continue;
             }
             assert!(!is_err, "read-only tool {} failed: {}", tool_name, res);

@@ -99,6 +99,15 @@ import type {
 import { validateAndSanitizeComment } from "./commentSanitize";
 import { formatChapterHtml } from "./htmlFormat";
 
+export interface PreviewCapture {
+  chapterId: string;
+  title: string;
+  width: number;
+  height: number;
+  theme: "default" | "reversi";
+  png: string;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -1043,7 +1052,7 @@ function defaultBrowserParticipants(kind: AgentConversationKind): AgentParticipa
     return [
       { alias: "Lead", providerId: "antigravity", model: "gemini-4-neon-high", role: "Lead planner and reviewer", enabled: true },
       { alias: "Critic", providerId: "antigravity", model: "claude-sonnet-5-5-medium", role: "Continuity and voice critic", enabled: true },
-      { alias: "Drafter", providerId: "antigravity", model: "gemini-helium-low", role: "Fast low-cost executor", enabled: true },
+      { alias: "Drafter", providerId: "antigravity", model: "gemini-helium-low", role: "Draft and revise prose", enabled: true },
     ];
   }
   if (kind === "orchestrate") {
@@ -4228,15 +4237,18 @@ export const api = {
     });
     const steps: NonNullable<RunHaa2aTurnResponseDto["result"]["stepMessages"]> = [];
     if (isPlan) {
-      const lead = payload.leadAlias || "Lead";
-      const exec = payload.executorAlias || "Drafter";
-      const leadModel = payload.leadModel || "gemini-4-neon-high";
-      const execModel = payload.executorModel || "gemini-helium-low";
+      const planner = payload.participants.find((p) => p.enabled);
+      const drafter = payload.participants.find((p) => p.enabled && p.alias.toLowerCase() === "drafter");
+      if (!planner || !drafter) throw new Error("Enable Drafter to run /plan in HAA2A.");
+      const lead = planner.alias;
+      const exec = drafter.alias;
+      const leadModel = planner.model || "";
+      const execModel = drafter.model || "";
       steps.push(
         {
           stage: "haa2a-plan",
           senderAlias: `${lead} (Planner)`,
-          providerId: payload.leadProvider || "antigravity",
+          providerId: planner.providerId,
           model: leadModel,
           text: `Plan synthesized from HAA2A discussion:\n1. Consolidate beats agreed by room.\n2. Delegate drafting to ${exec} (${execModel}).`,
           durationSeconds: 0.5,
@@ -4245,10 +4257,10 @@ export const api = {
         },
         {
           stage: "haa2a-execute",
-          senderAlias: `${exec} (Executor)`,
-          providerId: payload.executorProvider || "antigravity",
+          senderAlias: exec,
+          providerId: drafter.providerId,
           model: execModel,
-          text: `[Preview] Low-cost executor completed task for "${effectivePrompt}".`,
+          text: `[Preview] ${exec} drafted a response to "${effectivePrompt}".`,
           durationSeconds: 0.3,
           usageTokens: { inputTokens: 150, outputTokens: 90, thinkingTokens: 0, cacheReadTokens: 0, totalTokens: 240 },
           reviewVerdict: null,
@@ -4256,7 +4268,7 @@ export const api = {
         {
           stage: "haa2a-review",
           senderAlias: `${lead} (Verifier r1)`,
-          providerId: payload.leadProvider || "antigravity",
+          providerId: planner.providerId,
           model: leadModel,
           text: `VERDICT: APPROVED\n- Output matches the room consensus and acceptance criteria.`,
           durationSeconds: 0.4,
@@ -4980,6 +4992,11 @@ export const api = {
 
   async onProjectImported(cb: () => void): Promise<UnlistenFn> {
     if (isTauriRuntime()) return listen("project-imported", () => cb());
+    return () => {};
+  },
+
+  async onPreviewCaptured(cb: (shot: PreviewCapture) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) return listen<PreviewCapture>("preview-captured", (e) => cb(e.payload));
     return () => {};
   },
 

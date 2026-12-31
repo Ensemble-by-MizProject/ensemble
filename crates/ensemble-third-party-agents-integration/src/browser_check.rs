@@ -11,6 +11,8 @@ const CHROMIUM_CANDIDATES: &[&str] = &[
     "brave-browser",
     "microsoft-edge",
     "vivaldi",
+    "chrome-headless-shell",
+    "chromium-headless-shell",
 ];
 
 const GUIDANCE_MISSING: &str = "Full Power browser access needs a Chromium-based browser configured. Install Chromium or Chrome, or enter its executable path in Ensemble Settings > AI & MCP Server (or configure browser settings with 'agy /config' / chrome-devtools MCP).";

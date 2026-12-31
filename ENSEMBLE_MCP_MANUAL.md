@@ -79,10 +79,21 @@ All MCP traffic respects the security controls configured in **Settings > AI Age
 
 ---
 
-## 3. Deprecated & Migrating Tools
+## 3. Preview screenshots and project tools
+
+`get_preview_screenshot` renders the chapter and work skin in a private headless Chromium session. Set the Chromium executable in Ensemble Settings if automatic detection fails. Remote media is blocked. The same chapter read allowance applies as for `get_chapter`.
+
+```json
+{"chapterIndex":0,"width":390,"height":844,"theme":"default"}
+```
+
+Omit `chapterIndex` to capture the active chapter. Width accepts 240 to 2560 CSS pixels and height accepts 200 to 2560. The default is 1280 × 800 with `reversi`. Choose `default` for the light AO3 theme. The response includes the viewport PNG. Authors can open **Agent screenshots** beside Find in the editor to compare the six latest captures at fit or actual size.
+
+### Chat images
+
+Codex receives uploaded images directly. Antigravity retrieves them with `read_agent_chat`, using the `chatId` and single-use `attachmentId` in the turn prompt. That request returns only image blocks. The attachment expires when the speaker finishes. Ensemble keeps the image bytes out of saved chat history.
 
 - `load_project` and `save_project` are deprecated from MCP and fail immediately. Open and save `.ao3proj` archives directly inside Ensemble.
-- `get_preview_screenshot` remains registered for compatibility and returns an explicit message explaining that live preview capture is migrating to the Tauri v2 WebView.
 - `test_firewall_connection` runs a live probe against Ensemble's active IPC/HTTP endpoints and discovery metadata rather than returning a static stub.
 
 ---

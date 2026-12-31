@@ -220,6 +220,21 @@ pub fn run() {
         .setup(move |app| {
             let app_handle = app.handle().clone();
 
+            let preview_handle = app_handle.clone();
+            handler.preview.configure(
+                || {
+                    let settings = ensemble_theme::ThemeManager::instance();
+                    ensemble_third_party_agents_integration::detect_chromium_browser(
+                        Some(&settings.settings().antigravity_chromium_path),
+                        None,
+                    ).detected_binary
+                },
+                move |shot| {
+                    preview_handle.emit_to("main", "preview-captured", shot)
+                        .map_err(|e| e.to_string())
+                },
+            );
+
             let refresh_handle = app_handle.clone();
             handler.on_ui_refresh(move || {
                 let _ = refresh_handle.emit("workspace-updated", ());

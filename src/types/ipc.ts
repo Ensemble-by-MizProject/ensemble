@@ -460,6 +460,7 @@ export interface IntegrationInstallReportDto {
 }
 
 export interface SendAgentMessagePayload {
+  images?: string[];
   turnId: string;
   projectKey: string;
   chatId?: string;
@@ -482,6 +483,8 @@ export interface SendAgentMessagePayload {
 }
 
 export interface RunHaa2aTurnPayload {
+  images?: string[];
+  maxAutonomousCalls?: number;
   turnId: string;
   projectKey: string;
   chatId?: string;
@@ -490,12 +493,6 @@ export interface RunHaa2aTurnPayload {
   executionMode?: AgentExecutionMode;
   participants: AgentParticipantConfigDto[];
   planAndExecute?: boolean;
-  leadAlias?: string;
-  leadProvider?: string;
-  leadModel?: string;
-  executorAlias?: string;
-  executorProvider?: string;
-  executorModel?: string;
   maxReviewRounds?: number;
   referencedChatIds?: string[];
 }

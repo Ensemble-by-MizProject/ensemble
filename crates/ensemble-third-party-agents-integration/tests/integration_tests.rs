@@ -454,7 +454,16 @@ impl CloudAgentProvider for ScriptedProvider {
         let reviews = Arc::clone(&self.review_calls);
         Box::pin(async move {
             seen.lock().push(req.prompt.clone());
-            let response_text = if req.prompt.contains("VERDICT: APPROVED") {
+            let response_text = if req.turn_id == "peers-call-0" {
+                "Check both aspects.\nHAA2A_CALLS: [{\"alias\":\"Critic\",\"task\":\"Check voice\"},{\"alias\":\"Drafter\",\"task\":\"Write ending\"}]".into()
+            } else if req.turn_id.starts_with("auto-") {
+                let calls = if req.prompt.starts_with("You are Lead ") {
+                    r#"[{"alias":"Lead","task":"self"},{"alias":"Drafter","task":"disabled"},{"alias":"Unknown","task":"unknown"},{"alias":"Critic","task":"timeline"},{"alias":"Critic","task":"voice"}]"#
+                } else {
+                    r#"[{"alias":"Lead","task":"review"}]"#
+                };
+                format!("REPLY_BY_{}\nHAA2A_CALLS: {calls}", req.turn_id)
+            } else if req.prompt.contains("VERDICT: APPROVED") {
                 let mut count = reviews.lock();
                 *count += 1;
                 if *count == 1 {
@@ -602,6 +611,44 @@ async fn orchestrator_loops_revision_until_agent_a_approves() {
 }
 
 #[tokio::test]
+async fn autonomous_calls_share_one_budget_and_only_reach_enabled_peers() {
+    for (order, limit, expected) in [
+        (Haa2aTurnOrder::InOrder, None, 6),
+        (Haa2aTurnOrder::AllAtOnce, Some(200), 8),
+        (Haa2aTurnOrder::AllAtOnce, Some(2), 2),
+    ] {
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = CloudAgentRegistry::empty();
+        registry.register(Arc::new(ScriptedProvider {
+            id: "antigravity", name: "Antigravity",
+            prompts_seen: prompts.clone(), review_calls: Default::default(),
+        }));
+        let mut participants = ensemble_core::default_haa2a_participants();
+        participants[2].enabled = false;
+        let mut req = Haa2aTurnRequest {
+            turn_id: "auto".into(), prompt: "/agents-only-until-done Check chapter 1".into(),
+            max_autonomous_calls: limit, order, participants,
+            history: vec![], stats_summary: String::new(), effort: AgentEffortLevel::Medium,
+            execution_mode: AgentExecutionMode::SafeMode, working_dir: None,
+            chromium_override: None, studio_context: None,
+        };
+        let result = run_haa2a_discussion(&registry, req.clone(), Arc::new(|_| {})).await.unwrap();
+        let steps = result.step_messages;
+        assert_eq!(steps.len(), 1 + expected);
+        assert_eq!(result.total_usage.total_tokens, (1 + expected as u64) * 100);
+        assert_eq!(steps[1].sender_alias, "Critic");
+        assert_eq!(steps[2].sender_alias, "Critic");
+        assert_ne!(steps[1].text, steps[2].text);
+        assert!(steps.iter().all(|s| s.sender_alias != "Drafter" && !s.text.contains("HAA2A_CALLS:")));
+        let saw_previous_peer = prompts.lock()[2].contains("REPLY_BY_auto-call-1");
+        assert_eq!(saw_previous_peer, order == Haa2aTurnOrder::InOrder);
+        req.prompt = "@Lead check chapter 1".into();
+        let normal = run_haa2a_discussion(&registry, req, Arc::new(|_| {})).await.unwrap();
+        assert_eq!(normal.step_messages.len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn haa2a_in_order_all_at_once_mentions_and_plan_execute() {
     let prompts_seen = Arc::new(Mutex::new(Vec::new()));
     let review_calls = Arc::new(Mutex::new(0u32));
@@ -644,6 +691,7 @@ async fn haa2a_in_order_all_at_once_mentions_and_plan_execute() {
         &reg,
         Haa2aTurnRequest {
             turn_id: "seq".into(),
+            max_autonomous_calls: None,
             prompt: "Brainstorm chapter 3 ending".into(),
             order: Haa2aTurnOrder::InOrder,
             participants: participants.clone(),
@@ -668,10 +716,33 @@ async fn haa2a_in_order_all_at_once_mentions_and_plan_execute() {
     // Second speaker prompt includes first speaker reply.
     assert!(prompts_seen.lock()[1].contains("REPLY_BY_seq-haa2a-0"));
 
+    let peers = run_haa2a_discussion(
+        &reg,
+        Haa2aTurnRequest {
+            turn_id: "peers".into(),
+            max_autonomous_calls: Some(6),
+            prompt: "/agents-only-until-done @Lead Finish chapter 3".into(),
+            order: Haa2aTurnOrder::AllAtOnce,
+            participants: participants.clone(),
+            history: Vec::new(),
+            stats_summary: String::new(),
+            effort: AgentEffortLevel::Medium,
+            execution_mode: AgentExecutionMode::SafeMode,
+            working_dir: None,
+            chromium_override: None,
+            studio_context: None,
+        },
+        Arc::new(|_| {}),
+    ).await.unwrap();
+    assert_eq!(peers.step_messages.iter().map(|s| s.sender_alias.as_str()).collect::<Vec<_>>(),
+        ["Lead", "Critic", "Drafter"]);
+    assert_eq!(peers.total_duration_seconds, 0.4);
+
     let par = run_haa2a_discussion(
         &reg,
         Haa2aTurnRequest {
             turn_id: "par".into(),
+            max_autonomous_calls: None,
             prompt: "Give parallel takes".into(),
             order: Haa2aTurnOrder::AllAtOnce,
             participants,

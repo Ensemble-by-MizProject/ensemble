@@ -371,7 +371,7 @@ export function FormattingToolbar({
   const enabledPlugins = plugins.filter((p) => p.enabled && !p.quarantined);
   const pinnedSet = new Set(pinnedPluginIds);
   const pinnedPlugins = enabledPlugins.filter((p) => pinnedSet.has(p.id));
-  const isNarrow = toolbarWidth < 650;
+  const isNarrow = toolbarWidth < 700;
   const hidePluginsInBar =
     enabledPlugins.length > 0 && toolbarWidth < 700 + pinnedPlugins.length * 155;
   const showOverflow = isNarrow || hidePluginsInBar;

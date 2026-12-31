@@ -39,7 +39,8 @@ tar.workspace = true
 flate2.workspace = true
 zip.workspace = true
 
-[dev-dependencies]
+base64.workspace = true
+image.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]

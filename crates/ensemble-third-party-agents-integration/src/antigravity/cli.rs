@@ -369,11 +369,15 @@ pub async fn execute_agy_stream_turn(
         }
     }
 
-    let prompt = build_turn_prompt(
+    let mut prompt = build_turn_prompt(
         &req.prompt,
         req.chapter_context.as_deref(),
         req.studio_context.as_ref(),
     );
+    let ticket = req.studio_context.as_ref().and_then(|ctx| ctx.images.as_ref()).map(|images| images.ticket());
+    if let Some(ticket) = &ticket {
+        prompt.push_str(&ticket.instruction());
+    }
     let args = build_agy_args(
         &prompt,
         req.model.as_deref(),
@@ -383,7 +387,7 @@ pub async fn execute_agy_stream_turn(
     );
 
     let mut cmd = Command::new(bin);
-    cmd.args(&args)
+    cmd.kill_on_drop(true).args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -585,6 +589,11 @@ pub async fn execute_agy_stream_turn(
         return Err(AgentIntegrationError::ProviderError(msg));
     }
 
+    if ticket.is_some_and(|ticket| !ticket.retrieved()) {
+        return Err(AgentIntegrationError::ProviderError(
+            "Antigravity did not retrieve the attached images. Check the Ensemble MCP connection and retry.".into()
+        ));
+    }
     let result = AgentTurnResult {
         conversation_id,
         response_text: response_text.trim().to_string(),

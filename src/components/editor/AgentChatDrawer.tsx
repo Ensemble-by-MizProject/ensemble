@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "../../i18n";
 import {
   cancelStoreTurn,
@@ -58,6 +58,12 @@ const SIDE_SHORT_PREFIX = "/side";
 
 const SLASH_COMMANDS = [
   {
+    cmd: "/agents-only-until-done",
+    icon: "groups",
+    labelKey: "agentDrawer.slashAgentsLabel",
+    descKey: "agentDrawer.slashAgentsDesc",
+  },
+  {
     cmd: "/plan",
     icon: "account_tree",
     labelKey: "agentDrawer.slashPlanLabel",
@@ -84,7 +90,7 @@ const SLASH_COMMANDS = [
 ] as const;
 
 function detectLeadingSlashCommand(text: string): { cmd: string; body: string } | null {
-  const m = /^(\/plan|\/follow-up|\/grill-me|\/compact|\/yeah-side-question|\/side)(?=\s|$)([\s\S]*)$/i.exec(
+  const m = /^(\/agents-only-until-done|\/plan|\/follow-up|\/grill-me|\/compact|\/yeah-side-question|\/side)(?=\s|$)([\s\S]*)$/i.exec(
     text.trimStart(),
   );
   if (!m) return null;
@@ -166,7 +172,9 @@ export function AgentChatDrawer({
     model,
     plannerModel,
     workerModel,
-    cheapExecutorModel,
+    plannerProvider,
+    workerProvider,
+    maxAutonomousCalls,
     maxReviewRounds,
     requireReview,
     haa2aOrder,
@@ -188,7 +196,9 @@ export function AgentChatDrawer({
   } = sess;
 
   const codex = providerId === "codex";
-  const defaultModel = codex ? s.codexDefaultModel : s.antigravityDefaultModel;
+  const usesAntigravity = tab === "haa2a"
+    ? participants.some((p) => p.enabled && p.providerId === "antigravity")
+    : tab === "orchestrate" ? workerProvider === "antigravity" : !codex;
   const prompt = getAgentChatDraft(sess);
 
   const setView = useCallback(
@@ -207,16 +217,14 @@ export function AgentChatDrawer({
     [projectKey],
   );
   const setPlannerModel = useCallback(
-    (next: string) => patchAgentChatSession(projectKey, { plannerModel: next }),
-    [projectKey],
+    (next: string, provider = plannerProvider) =>
+      patchAgentChatSession(projectKey, { plannerModel: next, plannerProvider: provider }),
+    [projectKey, plannerProvider],
   );
   const setWorkerModel = useCallback(
-    (next: string) => patchAgentChatSession(projectKey, { workerModel: next }),
-    [projectKey],
-  );
-  const setCheapExecutorModel = useCallback(
-    (next: string) => patchAgentChatSession(projectKey, { cheapExecutorModel: next }),
-    [projectKey],
+    (next: string, provider = workerProvider) =>
+      patchAgentChatSession(projectKey, { workerModel: next, workerProvider: provider }),
+    [projectKey, workerProvider],
   );
   const setMaxReviewRounds = useCallback(
     (next: number) => patchAgentChatSession(projectKey, { maxReviewRounds: next }),
@@ -277,13 +285,70 @@ export function AgentChatDrawer({
     },
     [projectKey, sess],
   );
-  const providerFor = (id: string) => models.find((m) => m.id === id)?.providerId ?? providerId;
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const pendingPrependRef = useRef<{ prevHeight: number; prevTop: number } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const [images, setImages] = useState<{ url: string; name: string; size: number }[]>([]);
+  const [readingImages, setReadingImages] = useState(false);
+  const imageBatch = useRef(0);
+  useLayoutEffect(() => {
+    imageBatch.current++;
+    setImages([]);
+    setReadingImages(false);
+  }, [projectKey, sess.activeChatId]);
+
+  const attachImages = async (files: File[]) => {
+    if (!files.length || readingImages || streaming) return;
+    const batch = ++imageBatch.current;
+    setReadingImages(true);
+    setError(null);
+    try {
+      if (files.length + images.length > 4 ||
+          [...images, ...files].reduce((sum, file) => sum + file.size, 0) > 5 * 1024 * 1024 ||
+          files.some((file) => !["image/png", "image/jpeg", "image/webp"].includes(file.type))) {
+        throw new Error();
+      }
+      const added = await Promise.all(files.map(async (file) => {
+        const url = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        const preview = new Image();
+        preview.src = url;
+        await preview.decode();
+        return { url, name: file.name, size: file.size };
+      }));
+      if (imageBatch.current === batch) setImages((prev) => [...prev, ...added]);
+    } catch {
+      if (imageBatch.current === batch) setError(t("agentDrawer.imageError"));
+    } finally {
+      if (imageBatch.current === batch) setReadingImages(false);
+    }
+  };
+  useLayoutEffect(() => {
+    const input = textareaRef.current;
+    if (!input || !open) return;
+    let width = input.clientWidth;
+    const resize = () => {
+      input.style.height = "auto";
+      input.style.height = `${input.scrollHeight}px`;
+    };
+    resize();
+    const observer = new ResizeObserver(() => {
+      if (width !== input.clientWidth) {
+        width = input.clientWidth;
+        resize();
+      }
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [open, prompt, view]);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -321,7 +386,7 @@ export function AgentChatDrawer({
       const stripped = prev
         .trimStart()
         .replace(
-          /^(\/plan|\/follow-up|\/grill-me|\/compact|\/yeah-side-question|\/side)(?=\s|$)\s*/i,
+          /^(\/agents-only-until-done|\/plan|\/follow-up|\/grill-me|\/compact|\/yeah-side-question|\/side)(?=\s|$)\s*/i,
           "",
         )
         .replace(/^\/\S*\s?/, "");
@@ -337,7 +402,7 @@ export function AgentChatDrawer({
       prev
         .trimStart()
         .replace(
-          /^(\/plan|\/follow-up|\/grill-me|\/compact|\/yeah-side-question|\/side)(?=\s|$)\s*/i,
+          /^(\/agents-only-until-done|\/plan|\/follow-up|\/grill-me|\/compact|\/yeah-side-question|\/side)(?=\s|$)\s*/i,
           "",
         ),
     );
@@ -347,19 +412,22 @@ export function AgentChatDrawer({
   const switchProvider = useCallback(
     (id: string) => {
       switchSessionProvider(projectKey, id, {
+        onlyProvider: !(s.codexEnabled && s.antigravityEnabled),
         antigravityDefaultModel: s.antigravityDefaultModel,
         codexDefaultModel: s.codexDefaultModel,
       });
     },
-    [projectKey, s.codexDefaultModel, s.antigravityDefaultModel],
+    [projectKey, s.codexDefaultModel, s.antigravityDefaultModel, s.codexEnabled, s.antigravityEnabled],
   );
 
   useEffect(() => {
-    if (!s.codexEnabled && !s.antigravityEnabled) return;
-    if (codex ? !s.codexEnabled : !s.antigravityEnabled) {
-      switchProvider(codex ? "antigravity" : "codex");
+    if (s.codexEnabled === s.antigravityEnabled) return;
+    const only = s.codexEnabled ? "codex" : "antigravity";
+    if (providerId !== only || plannerProvider !== only || workerProvider !== only ||
+        participants.some((p) => p.providerId !== only)) {
+      switchProvider(only);
     }
-  }, [codex, s.codexEnabled, s.antigravityEnabled, switchProvider]);
+  }, [providerId, plannerProvider, workerProvider, participants, s.codexEnabled, s.antigravityEnabled, switchProvider]);
 
   const refreshChats = useCallback(async () => {
     await refreshStoreChats(projectKey);
@@ -465,7 +533,7 @@ export function AgentChatDrawer({
     if (view === "chat" && stickToBottomRef.current && !activeConv?.hasNewer && !pendingPrependRef.current) {
       feedEndRef.current?.scrollIntoView({ block: "end" });
     }
-  }, [messages.length, liveSteps.length, streamingText, view, activeConv?.hasNewer]);
+  }, [messages.length, liveSteps.length, streamingText, view, activeConv?.hasNewer, error, streaming]);
 
   const askSideQuestion = useCallback(
     async (question: string) => {
@@ -576,8 +644,22 @@ export function AgentChatDrawer({
 
   const handleSubmit = async (e?: FormEvent) => {
     e?.preventDefault();
-    const trimmed = prompt.trim();
-    if (!trimmed) return;
+    const trimmed = prompt.trim() || (images.length ? t("agentDrawer.describeImages") : "");
+    if (!trimmed || readingImages || streaming || compacting) return;
+    const slash = detectLeadingSlashCommand(trimmed);
+    if (slash?.cmd === "/agents-only-until-done" && tab !== "haa2a") {
+      setError(t("agentDrawer.haaOnly"));
+      return;
+    }
+    if (images.length && (slash?.cmd === "/compact" || slash?.cmd === SIDE_CMD_PREFIX)) {
+      setError(t("agentDrawer.imageCommandError"));
+      return;
+    }
+    if (tab === "haa2a" && slash?.cmd === "/plan" &&
+        !participants.some((p) => p.enabled && p.alias.trim().toLowerCase() === "drafter")) {
+      setError(t("agentDrawer.enableDrafter"));
+      return;
+    }
     setSlashMenuOpen(false);
     setActionsMenuOpen(false);
     setView("chat");
@@ -595,7 +677,6 @@ export function AgentChatDrawer({
       return;
     }
 
-    const slash = detectLeadingSlashCommand(trimmed);
     if (slash?.cmd === "/compact") {
       setPrompt("");
       await handleCompactChat(slash.body);
@@ -605,8 +686,10 @@ export function AgentChatDrawer({
     const isPlanSlash = slash?.cmd === "/plan";
     const isFollowUpSlash = slash?.cmd === "/follow-up";
     stickToBottomRef.current = true;
-    await sendStoreMessage(projectKey, {
+    const batch = imageBatch.current;
+    const sent = await sendStoreMessage(projectKey, {
       trimmed,
+      images: images.map((image) => image.url),
       youLabel: t("agentDrawer.you"),
       initialPhase: isFollowUpSlash
         ? t("agentDrawer.followUpPhase")
@@ -619,20 +702,20 @@ export function AgentChatDrawer({
             : t("agentDrawer.thinking"),
       isPlanSlash,
       isFollowUpSlash,
-      codex,
-      providerFor,
     });
+    if (sent && batch === imageBatch.current) setImages([]);
   };
 
   const handleAddParticipant = () => {
     const clean = addingAlias.trim();
     if (!clean) return;
+    const roomProvider = participants.find((p) => p.enabled)?.providerId ?? providerId;
     setParticipants((prev) => [
       ...prev,
       {
         alias: clean,
-        providerId,
-        model: codex ? defaultModel : "gemini-helium-low",
+        providerId: roomProvider,
+        model: roomProvider === "codex" ? s.codexDefaultModel : "gemini-helium-low",
         role: addingRole.trim() || "Collaborator",
         enabled: true,
       },
@@ -1255,10 +1338,10 @@ export function AgentChatDrawer({
                             compact
                             hintCheap={p.alias.toLowerCase().includes("draft")}
                             ariaLabel={`${p.alias} model`}
-                            onChange={(nextModel) =>
+                            onChange={(nextModel, provider) =>
                               setParticipants((prev) =>
                                 prev.map((item, i) =>
-                                  i === idx ? { ...item, model: nextModel, providerId: providerFor(nextModel) } : item,
+                                  i === idx ? { ...item, model: nextModel, providerId: provider ?? item.providerId } : item,
                                 ),
                               )
                             }
@@ -1308,14 +1391,20 @@ export function AgentChatDrawer({
                     </div>
                   </div>
 
-                  <AgentModelPicker
-                    label={t("agentDrawer.cheapExecutorLabel")}
-                    value={cheapExecutorModel}
-                    models={models}
-                    compact
-                    hintCheap
-                    onChange={setCheapExecutorModel}
-                  />
+                  <div className="agent-drawer__rounds-pick">
+                    <span>{t("agentDrawer.callLimit")}</span>
+                    <SelectField
+                      label={t("agentDrawer.callLimit")}
+                      className="agent-drawer__rounds-select"
+                      hideLabel
+                      size="sm"
+                      width="auto"
+                      menuMinWidth={72}
+                      value={String(maxAutonomousCalls)}
+                      options={Array.from({ length: 8 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
+                      onChange={(val) => patchAgentChatSession(projectKey, { maxAutonomousCalls: Number(val) })}
+                    />
+                  </div>
                 </div>
               )}
             </div>
@@ -1708,7 +1797,7 @@ export function AgentChatDrawer({
               role="menu"
               aria-label={t("agentDrawer.slashMenuAria")}
             >
-              {SLASH_COMMANDS.map((item) => (
+              {SLASH_COMMANDS.filter((item) => item.cmd !== "/agents-only-until-done" || tab === "haa2a").map((item) => (
                 <button
                   key={item.cmd}
                   type="button"
@@ -1726,7 +1815,7 @@ export function AgentChatDrawer({
               {actionsMenuOpen && (
                 <>
                   <div className="agent-drawer__menu-divider" />
-                  {!codex && (
+                  {usesAntigravity && (
                   <button
                     type="button"
                     role="menuitem"
@@ -1815,7 +1904,7 @@ export function AgentChatDrawer({
                 </button>
               ))}
             </div>
-            {s.codexEnabled && (s.antigravityEnabled ? (
+            {tab === "chat" && s.codexEnabled && (s.antigravityEnabled ? (
               <SelectField
                 label={t("settings.codex.provider")}
                 hideLabel
@@ -1858,6 +1947,29 @@ export function AgentChatDrawer({
             )}
           </div>
 
+          <input
+            type="file" hidden multiple ref={imageInput} accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => {
+              void attachImages(Array.from(e.target.files ?? []));
+              e.target.value = "";
+            }}
+          />
+          {readingImages && <span role="status">{t("agentDrawer.loadingImages")}</span>}
+          {images.length > 0 && (
+            <div className="agent-drawer__composer-top">
+              {images.map((image, i) => (
+                <button
+                  key={i} type="button" className="agent-drawer__attachment"
+                  aria-label={`${t("common.remove")} ${image.name}`} title={image.name}
+                  disabled={streaming || readingImages}
+                  onClick={() => setImages((prev) => prev.filter((_, index) => index !== i))}
+                >
+                  <img src={image.url} alt={image.name} />
+                  <Icon name="close" size={12} />
+                </button>
+              ))}
+            </div>
+          )}
           <label htmlFor={promptId} className="sr-only">
             {t("agentDrawer.composerLabel")}
           </label>
@@ -1872,6 +1984,13 @@ export function AgentChatDrawer({
                 : t("agentDrawer.composerPlaceholder")
             }
             value={prompt}
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData.files).filter((file) => file.type.startsWith("image/"));
+              if (files.length) {
+                e.preventDefault();
+                void attachImages(files);
+              }
+            }}
             onChange={(e) => {
               const nextVal = e.target.value;
               setPrompt(nextVal);
@@ -1889,7 +2008,7 @@ export function AgentChatDrawer({
                 setActionsMenuOpen(false);
                 return;
               }
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 void handleSubmit();
               }
@@ -1912,6 +2031,14 @@ export function AgentChatDrawer({
               <Icon name="add" size={17} />
             </button>
 
+            <button
+              type="button" className="agent-drawer__plus-btn"
+              aria-label={t("agentDrawer.attachImages")} title={t("agentDrawer.attachImages")}
+              disabled={streaming || readingImages || images.length >= 4}
+              onClick={() => imageInput.current?.click()}
+            >
+              <Icon name="add_photo_alternate" size={17} />
+            </button>
             <div className="agent-drawer__composer-right">
               {tab === "chat" && (
                 <AgentModelPicker
@@ -1952,7 +2079,7 @@ export function AgentChatDrawer({
                       ? t("agentDrawer.orchestrateSend")
                       : t("agentDrawer.send")
                   }
-                  disabled={!prompt.trim()}
+                  disabled={readingImages || compacting || (!prompt.trim() && !images.length)}
                 >
                   {tab === "orchestrate"
                     ? t("agentDrawer.orchestrateSend")

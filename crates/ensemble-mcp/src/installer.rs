@@ -176,10 +176,10 @@ Ensemble applies explicit user-controlled gates to every MCP call:
   - `mcp_require_chapter_revision`: requires `expectedRevision` on chapter mutations (even when OFF, a supplied `expectedRevision` is still checked).
   - `mcp_http_enabled`: exposes the loopback Bearer-authenticated Streamable HTTP endpoint alongside Local IPC.
 
-## Deprecated & Migrating Tools
+## Preview screenshots and project tools
 
 - `load_project` and `save_project` are deprecated from MCP and fail immediately. Open and save `.ao3proj` archives inside Ensemble.
-- `get_preview_screenshot` returns an explicit migrating-to-Tauri-v2-WebView unsupported error while preview capture finishes migrating.
+- `get_preview_screenshot` renders a PNG headlessly and shares it with the author. Use `chapterIndex`, `width`, `height` and `theme` (`default` or `reversi`). Remote media stays blocked.
 
 ## Project Resources (`ensemble://project/*`)
 

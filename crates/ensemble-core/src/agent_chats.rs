@@ -407,7 +407,7 @@ pub fn default_haa2a_participants() -> Vec<AgentParticipantConfig> {
             alias: "Drafter".to_string(),
             provider_id: "antigravity".to_string(),
             model: Some("gemini-helium-low".to_string()),
-            role: "Fast low-cost executor".to_string(),
+            role: "Draft and revise prose".to_string(),
             enabled: true,
         },
     ]

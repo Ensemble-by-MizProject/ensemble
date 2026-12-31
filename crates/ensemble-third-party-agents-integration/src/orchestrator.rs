@@ -149,6 +149,15 @@ pub async fn run_orchestrated_turn(
     req: OrchestratorRequest,
     on_event: StreamSink,
 ) -> Result<AgentTurnResult, AgentIntegrationError> {
+    run_with_worker_policy(registry, req, on_event, true).await
+}
+
+pub(crate) async fn run_with_worker_policy(
+    registry: &CloudAgentRegistry,
+    req: OrchestratorRequest,
+    on_event: StreamSink,
+    allow_worker_fallback: bool,
+) -> Result<AgentTurnResult, AgentIntegrationError> {
     let mut trace = Vec::new();
     let mut step_messages = Vec::new();
     let mut total_usage = TokenUsageCounts::default();
@@ -184,9 +193,12 @@ pub async fn run_orchestrated_turn(
         .get(&req.planner_provider)
         .ok_or_else(|| AgentIntegrationError::UnknownProvider(req.planner_provider.clone()))?;
 
-    let (chosen_worker_id, fallback_note) =
+    let (chosen_worker_id, fallback_note) = if allow_worker_fallback {
         choose_worker_provider(registry, &board, &req.worker_provider)
-            .ok_or_else(|| AgentIntegrationError::UnknownProvider(req.worker_provider.clone()))?;
+            .ok_or_else(|| AgentIntegrationError::UnknownProvider(req.worker_provider.clone()))?
+    } else {
+        (req.worker_provider.clone(), None)
+    };
     if let Some(note) = fallback_note {
         trace.push(note);
     }
@@ -329,7 +341,9 @@ pub async fn run_orchestrated_turn(
             revision_block
         );
 
-        let exec_alias = if max_rounds > 1 && round > 1 {
+        let exec_alias = if !allow_worker_fallback {
+            worker_alias.clone()
+        } else if max_rounds > 1 && round > 1 {
             format!("{} (Executor r{})", worker_alias, round)
         } else {
             format!("{} (Executor)", worker_alias)

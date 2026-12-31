@@ -1252,12 +1252,14 @@ name = "ensemble-mcp"
 version = "1.3.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "chrono",
  "dirs 5.0.1",
  "ensemble-core",
  "ensemble-html",
  "flate2",
  "http",
+ "image",
  "libc",
  "log",
  "once_cell",

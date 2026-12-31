@@ -51,7 +51,7 @@ export const DEFAULT_HAA2A_ROSTER: AgentParticipantConfigDto[] = [
     alias: "Drafter",
     providerId: "antigravity",
     model: "gemini-helium-low",
-    role: "Fast low-cost executor",
+    role: "Draft and revise prose",
     enabled: true,
   },
 ];
@@ -69,7 +69,9 @@ export interface ProjectChatSessionState {
   model: string;
   plannerModel: string;
   workerModel: string;
-  cheapExecutorModel: string;
+  plannerProvider: string;
+  workerProvider: string;
+  maxAutonomousCalls: number;
   maxReviewRounds: number;
   requireReview: boolean;
   haa2aOrder: Haa2aTurnOrder;
@@ -129,7 +131,9 @@ function createInitialSession(
     model: defaultModel,
     plannerModel: defaultModel || (codex ? "" : "gemini-4-neon-high"),
     workerModel,
-    cheapExecutorModel: workerModel,
+    plannerProvider: providerId,
+    workerProvider: providerId,
+    maxAutonomousCalls: 6,
     maxReviewRounds: 2,
     requireReview: true,
     haa2aOrder: "in-order",
@@ -466,22 +470,22 @@ export function getAgentChatDraft(sess: ProjectChatSessionState): string {
 export function switchSessionProvider(
   projectKey: string,
   id: string,
-  defaults: { antigravityDefaultModel: string; codexDefaultModel: string },
+  defaults: { antigravityDefaultModel: string; codexDefaultModel: string; onlyProvider: boolean },
 ) {
   const next = id === "codex" ? defaults.codexDefaultModel : defaults.antigravityDefaultModel;
-  const worker = id === "codex" ? next : "gemini-helium-low";
   updateSession(projectKey, (prev) => ({
     ...prev,
     providerId: id,
-    model: next,
-    plannerModel: next || (id === "codex" ? "" : "gemini-4-neon-high"),
-    workerModel: worker,
-    cheapExecutorModel: worker,
-    participants: prev.participants.map((p, index) => ({
-      ...p,
-      providerId: id,
-      model: id === "codex" ? next : DEFAULT_HAA2A_ROSTER[index]?.model ?? worker,
-    })),
+    model: prev.providerId === id ? prev.model : next,
+    ...(defaults.onlyProvider && {
+      plannerProvider: id,
+      workerProvider: id,
+      plannerModel: prev.plannerProvider === id ? prev.plannerModel : next,
+      workerModel: prev.workerProvider === id ? prev.workerModel : id === "codex" ? next : "gemini-helium-low",
+      participants: prev.participants.map((p) =>
+        p.providerId === id ? p : { ...p, providerId: id, model: next },
+      ),
+    }),
     contextDiag: null,
   }));
 }
@@ -599,9 +603,6 @@ export async function hydrateProjectSession(
           : [...win.messages].reverse().find((m) => m.role === "assistant")?.providerId;
       let nextProvider = prev.providerId;
       let nextModel = prev.model;
-      let nextPlanner = prev.plannerModel;
-      let nextWorker = prev.workerModel;
-      let nextCheap = prev.cheapExecutorModel;
       let nextParticipants = prev.participants;
 
       if (
@@ -611,9 +612,6 @@ export async function hydrateProjectSession(
         nextProvider = lastProvider;
         nextModel =
           lastProvider === "codex" ? flags.codexDefaultModel : flags.antigravityDefaultModel;
-        nextWorker = lastProvider === "codex" ? nextModel : "gemini-helium-low";
-        nextPlanner = nextModel || (lastProvider === "codex" ? "" : "gemini-4-neon-high");
-        nextCheap = nextWorker;
       }
 
       const nextTab: DrawerTab =
@@ -634,9 +632,6 @@ export async function hydrateProjectSession(
         tab: nextTab,
         providerId: nextProvider,
         model: nextModel,
-        plannerModel: nextPlanner,
-        workerModel: nextWorker,
-        cheapExecutorModel: nextCheap,
         participants: nextParticipants,
         referencedChatIds: prev.referencedChatIds.filter((id) => id !== win.chatId),
       };
@@ -823,12 +818,11 @@ export async function sendStoreMessage(
   projectKey: string,
   args: {
     trimmed: string;
+    images: string[];
     youLabel: string;
     initialPhase: string;
     isPlanSlash: boolean;
     isFollowUpSlash: boolean;
-    codex: boolean;
-    providerFor: (modelId: string) => string;
   },
 ) {
   ensureListenersAttached();
@@ -879,27 +873,18 @@ export async function sendStoreMessage(
 
   try {
     if (fresh.tab === "haa2a") {
-      const lead =
-        fresh.participants.find((p) => p.enabled) ??
-        fresh.participants[0] ??
-        DEFAULT_HAA2A_ROSTER[0];
-      const execAlias =
-        fresh.participants.find((p) => p.model === fresh.cheapExecutorModel)?.alias || "Drafter";
       const resp = await api.agentsRunHaa2aTurn({
         turnId,
         projectKey: key,
         chatId: fresh.conversation?.chatId,
         prompt: args.trimmed,
+        images: args.images,
+        maxAutonomousCalls: fresh.maxAutonomousCalls,
         order: fresh.haa2aOrder,
-        executionMode: args.codex ? "safe-mode" : fresh.execMode,
+        executionMode: fresh.participants.some((p) => p.enabled && p.providerId === "antigravity")
+          ? fresh.execMode : "safe-mode",
         participants: fresh.participants,
         planAndExecute: args.isPlanSlash,
-        leadAlias: lead.alias,
-        leadProvider: lead.providerId,
-        leadModel: lead.model || undefined,
-        executorAlias: execAlias,
-        executorProvider: args.providerFor(fresh.cheapExecutorModel),
-        executorModel: fresh.cheapExecutorModel || undefined,
         maxReviewRounds: fresh.maxReviewRounds,
         referencedChatIds: fresh.referencedChatIds,
       });
@@ -917,15 +902,17 @@ export async function sendStoreMessage(
         turnId,
         projectKey: key,
         chatId: fresh.conversation?.chatId,
-        providerId: fresh.providerId,
+        providerId: effectiveOrchestrate ? fresh.plannerProvider : fresh.providerId,
         prompt: args.trimmed,
-        model: fresh.model,
-        executionMode: args.codex ? "safe-mode" : fresh.execMode,
+        images: args.images,
+        model: effectiveOrchestrate ? fresh.plannerModel : fresh.model,
+        executionMode: (effectiveOrchestrate ? fresh.workerProvider : fresh.providerId) === "codex"
+          ? "safe-mode" : fresh.execMode,
         orchestrate: effectiveOrchestrate,
-        plannerProvider: args.providerFor(fresh.plannerModel),
+        plannerProvider: fresh.plannerProvider,
         plannerModel: fresh.plannerModel || undefined,
         plannerAlias: "Agent A",
-        workerProvider: args.providerFor(fresh.workerModel),
+        workerProvider: fresh.workerProvider,
         workerModel: fresh.workerModel || undefined,
         workerAlias: "Agent B",
         maxReviewRounds: fresh.maxReviewRounds,
@@ -943,11 +930,14 @@ export async function sendStoreMessage(
     }
     void refreshChats(key);
     void refreshContextDiagnostics(key, getOrCreateSession(key).activeChatId ?? undefined);
+    return true;
   } catch (err) {
     updateSession(key, (prev) => ({
       ...prev,
+      draftsByChat: prev.draftsByChat[draftKey] ? prev.draftsByChat : { ...prev.draftsByChat, [draftKey]: args.trimmed },
       error: err instanceof Error ? err.message : String(err),
     }));
+    return false;
   } finally {
     updateSession(key, (prev) =>
       prev.activeTurnId === turnId

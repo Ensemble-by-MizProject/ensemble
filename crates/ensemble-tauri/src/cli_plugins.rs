@@ -2256,6 +2256,7 @@ fn run_agent_cli(action: AgentCliAction) -> i32 {
                     run_haa2a_discussion(
                         &registry,
                         Haa2aTurnRequest {
+                            max_autonomous_calls: None,
                             turn_id: uuid::Uuid::new_v4().to_string(),
                             prompt: prompt_text,
                             order: Haa2aTurnOrder::from_setting(&order),

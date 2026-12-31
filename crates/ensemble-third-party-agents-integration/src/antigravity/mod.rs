@@ -140,10 +140,15 @@ impl CloudAgentProvider for AntigravityProvider {
     }
 
     fn cancel_turn(&self, turn_id: &str) -> bool {
-        if let Some(tx) = self.active_cancels.lock().remove(turn_id) {
-            tx.send(()).is_ok()
-        } else {
-            false
+        let mut active = self.active_cancels.lock();
+        let mut cancelled = false;
+        let children = active.keys().filter(|id| *id == turn_id ||
+            id.strip_prefix(turn_id).is_some_and(|s| s.starts_with('-'))).cloned().collect::<Vec<_>>();
+        for id in children {
+            if let Some(tx) = active.remove(&id) {
+                cancelled |= tx.send(()).is_ok();
+            }
         }
+        cancelled
     }
 }
