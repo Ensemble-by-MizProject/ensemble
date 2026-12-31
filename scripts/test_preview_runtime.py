@@ -97,7 +97,7 @@ class PreviewRuntimeTests(unittest.TestCase):
                     if windows:
                         with patch.object(builder, "package_inno", return_value=0) as inno:
                             self.assertEqual(builder.package_windows(), 0)
-                            inno.assert_called_once_with(self.root / "dist_win")
+                            inno.assert_called_once_with(self.root.resolve() / "dist_win")
                         with zipfile.ZipFile(next(self.root.glob("Ensemble-*.zip"))) as archive:
                             self.assertIn(shell, archive.namelist())
                     elif target == "appimage":
